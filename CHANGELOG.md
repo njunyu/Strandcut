@@ -2,7 +2,7 @@
 
 本文件记录 Strandcut 的重要变更，格式遵循
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [docs/release.md](docs/release.md) 的语义化版本策略。
+版本号遵循 [docs/release.md](docs/release.md) 的版本规则（0.1.0 起步，末位每发一版 +1，到 100 进中间位）。
 
 > **发布状态（如实说明）**：截至 2026-12-28，`0.1.0` **尚未
 > 发布**——无远程仓库、无发布产物、无 git tag。下文 `0.1.0`
@@ -23,6 +23,13 @@
 
 ### 新增（Added）
 
+- Windows 便携包打包：`scripts/package-windows.ps1` +
+  release workflow（手动/tag 触发）产出
+  `strandcut-<version>-windows-x86_64.zip`（libav 构建、
+  BtbN FFmpeg 8.1 DLL 与 ffmpeg/ffprobe、whisper.cpp b5907、
+  sherpa-onnx v2.0.4 + ONNX Runtime 随包，引擎归档固定
+  SHA-256 校验，模型不打包），见 docs/packaging-windows.md；
+  未签名、干净 Windows 环境未实机验证。
 - 工程规范文档与配置：贡献指南、安全策略、行为准则、发布与
   隐私文档、ADR 决策记录、Issue/PR 模板、Dependabot 与
   cargo-deny 配置（远程仓库相关项待建仓生效）。

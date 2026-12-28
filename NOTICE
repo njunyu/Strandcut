@@ -51,7 +51,13 @@ Third-party components
   build is GPL, and the corresponding source is available from
   the Ubuntu source package for ffmpeg 6.1.1
   (https://packages.ubuntu.com/source/noble/ffmpeg) and from
-  https://ffmpeg.org/releases/.
+  https://ffmpeg.org/releases/. The Windows zip
+  (docs/packaging-windows.md) bundles the BtbN
+  ffmpeg-n8.1-latest-win64-gpl-shared-8.1 DLLs plus ffmpeg.exe /
+  ffprobe.exe and its LICENSE.txt (as LICENSE-ffmpeg.txt);
+  corresponding source: the BtbN build scripts and pinned
+  sources at https://github.com/BtbN/FFmpeg-Builds and FFmpeg
+  8.1 source at https://ffmpeg.org/download.html.
 - ffmpeg-the-third and ffmpeg-sys-the-third (the Rust bindings used
   by the `libav` feature) are WTFPL licensed.
 - cpal (cross-platform audio output, `libav` feature) is
@@ -78,7 +84,8 @@ Third-party components
   2023-2026 The ggml authors). It is not linked into Strandcut;
   release bundles ship the binary beside the executable with
   its license notice (LICENSE-whisper.cpp in the Linux
-  tarball).
+  tarball and the Windows zip; Windows ships the official
+  b5907 whisper-bin-x64 build).
 - OpenAI Whisper model weights (https://github.com/openai/whisper)
   are MIT licensed (Copyright (c) 2022 OpenAI). Strandcut does
   not bundle or redistribute the weights: quantized ggml
@@ -107,7 +114,8 @@ Third-party components
   `sherpa-onnx-offline-denoiser` for DPDFNet denoise), is
   Apache-2.0 licensed. It is not linked into Strandcut;
   release bundles ship the binaries (and their ONNX Runtime
-  library) beside the executable with license notices.
+  library) beside the executable with license notices
+  (Windows: v2.0.4 win-x64 shared MT archive).
 - Kokoro-82M v1.1-zh model weights (hexgrad,
   https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) are
   Apache-2.0 licensed, as is the sherpa-onnx int8 ONNX

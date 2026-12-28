@@ -1,14 +1,22 @@
 # 发布工程（Release Engineering）
 
 本文定义 Strandcut 的版本、产物与发布流程。现状（如实）：
-`0.1.0` 未发布、无远程仓库、Windows 构建与 CI 未实跑验证；
-本文中涉及远程仓库与签名的环节在建仓/定案后生效，
-占位符集中列在文末。
+`0.1.0` 未正式发布；远程仓库 njunyu/Strandcut 已建，
+CI（Windows+Ubuntu）全绿；Linux tarball 已本机跑通，
+Windows zip 打包脚本与 release workflow 已备（见
+[packaging-windows.md](packaging-windows.md)），签名方案
+未定，占位符集中列在文末。
 
-## 语义化版本（Versioning）
+## 版本规则（Versioning，用户 2026-12-28 定）
 
-采用 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)，
-0.x 阶段按下表执行：
+**保持 0.1.0 起步，末位每发一版 +1，到 100 进中间位**：
+0.1.0 → 0.1.1 → … → 0.1.99 → 0.2.0 → 0.2.1 …，中间位
+同理到 100 进首位（0.99.99 → 1.0.0）。每发一版（含修复版）
+末位必 +1，不跳号、不复用；破坏性变更在发布说明中显式
+列出（不靠版本号区分）。
+
+兼容性口径参考 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)
+的 0.x 约定：
 
 | 阶段 | minor（0.**X**.0） | patch（0.x.**Y**） |
 |---|---|---|
@@ -47,7 +55,7 @@
 
 ```
 strandcut-<version>-windows-x86_64-setup.exe      # Windows 安装程序（MVP）
-strandcut-<version>-windows-x86_64.zip            # Windows 便携包（可选）
+strandcut-<version>-windows-x86_64.zip            # Windows 便携包（当前交付形式）
 strandcut-<version>-linux-x86_64.tar.gz           # Linux 包（后置）
 strandcut-<version>-SHA256SUMS.txt                # 校验和清单
 strandcut-<version>-sbom.spdx.json                # SBOM（见下）

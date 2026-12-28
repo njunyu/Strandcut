@@ -13,7 +13,7 @@
 libav 解码真预览 + 多轨合成/混音播放 + 逐帧渲染 libav 编码导出。
 目标平台为 **Windows x86_64 桌面**（MVP 只做 Windows，macOS /
 Android / Windows ARM 后置）；**Linux 包已先行落地并本机跑通**
-（见下「Linux 安装」），Windows 构建仍未实机验证。
+（见下「Linux 安装」），Windows 构建+测试已由 CI 验证（全绿），真机未验证。
 
 ## 仓库结构
 
@@ -528,7 +528,8 @@ libswscale-dev libswresample-dev libclang-dev pkg-config
 libasound2-dev`（24.04 为 FFmpeg 6.1）；Windows 用 BtbN
 `win64-gpl-shared` 共享构建并设置 `FFMPEG_DIR`（见下）。
 本机 Linux 已实测链接系统 FFmpeg 6.1 开发库跑通全部测试；
-Windows/BtbN 路径只有 CI 配置，尚未实跑验证。
+Windows/BtbN 8.1 路径已由 GitHub Actions CI 实跑验证
+（test 与 test-libav 全绿）。
 
 ## Linux 安装
 
@@ -566,8 +567,19 @@ cargo run -p strandcut-cli -- export demo.strandcut.json out.mp4
 `cargo clippy --workspace --all-targets [--features libav] -- -D warnings`
 与 `cargo test --workspace [--features libav]`。GitHub Actions 在
 `windows-latest` 与 `ubuntu-latest` 上跑默认与 libav 两套检查
-（libav 的 Windows 腿下载 BtbN 并设 `FFMPEG_DIR`）；CI 尚无远程仓库，
-配置未实跑。
+（libav 的 Windows 腿下载 BtbN 并设 `FFMPEG_DIR`）；CI 已在
+njunyu/Strandcut 实跑全绿。
+
+## Windows 安装
+
+便携包 `strandcut-<version>-windows-x86_64.zip`：解压后
+双击 `strandcut-app.exe`（GUI）或运行 `strandcut.exe`
+（CLI/MCP）。包内含 libav 构建、BtbN FFmpeg 8.1 DLL 与
+ffmpeg/ffprobe、AI 引擎（whisper-cli、sherpa-onnx、
+ONNX Runtime）；AI 模型权重不随包，首次使用时确认下载。
+包未签名，SmartScreen 提示时选「更多信息 → 仍要运行」，
+并核对 SHA-256 校验和。依赖矩阵、打包命令与验证状态见
+[docs/packaging-windows.md](docs/packaging-windows.md)。
 
 ## Windows 构建说明
 
@@ -580,7 +592,7 @@ cargo run -p strandcut-cli -- export demo.strandcut.json out.mp4
   swscale/swresample 及传递依赖）与 `strandcut.exe` 同目录打包，
   并在干净虚拟机验证。libav 导出编码不依赖 `ffmpeg.exe`，但标题
   预渲染与代理生成仍调用它，需一并随包或在 PATH。默认构建只需 `ffmpeg.exe` / `ffprobe.exe` 在 PATH 或 exe
-  同目录。以上 Windows 路径尚未实机验证。
+  同目录。Windows 构建+测试已由 CI 验证，真机运行未验证。
 - 发布构建：`cargo build --release -p strandcut-cli`
   （workspace 已配置 fat LTO + strip）。GUI：`cargo build --release
   -p strandcut-app`（真预览加 `--features libav`），Slint 在 Windows
