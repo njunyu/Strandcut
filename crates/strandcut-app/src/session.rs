@@ -2398,15 +2398,27 @@ mod tests {
     #[test]
     fn stored_media_path_relativizes_under_project_dir() {
         let project = Path::new("/home/user/proj/demo.strandcut.json");
+        // Stored paths use native separators; normalize for the
+        // assertion so it holds on Windows too.
+        let norm = |s: String| s.replace('\\', "/");
         assert_eq!(
-            stored_media_path(Some(project), Path::new("/home/user/proj/media/a.mp4")),
+            norm(stored_media_path(
+                Some(project),
+                Path::new("/home/user/proj/media/a.mp4")
+            )),
             "media/a.mp4"
         );
         assert_eq!(
-            stored_media_path(Some(project), Path::new("/elsewhere/a.mp4")),
+            norm(stored_media_path(
+                Some(project),
+                Path::new("/elsewhere/a.mp4")
+            )),
             "/elsewhere/a.mp4"
         );
-        assert_eq!(stored_media_path(None, Path::new("/x/a.mp4")), "/x/a.mp4");
+        assert_eq!(
+            norm(stored_media_path(None, Path::new("/x/a.mp4"))),
+            "/x/a.mp4"
+        );
     }
 
     #[test]

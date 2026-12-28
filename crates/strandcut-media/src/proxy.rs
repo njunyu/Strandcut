@@ -647,7 +647,7 @@ mod tests {
     #[test]
     fn proxy_args_shape() {
         let args = build_proxy_args(Path::new("/m/a b.mp4"), 960, 540, Path::new("/c/p.mp4"));
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(joined.contains("-i /m/a b.mp4"), "{joined}");
         assert!(joined.contains("scale=960:540"), "{joined}");
         assert!(joined.contains("-c:v libx264"), "{joined}");

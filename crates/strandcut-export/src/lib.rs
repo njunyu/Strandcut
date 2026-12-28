@@ -900,7 +900,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &ExportSettings::default(),
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(
             joined.contains("-ss 1.500000 -t 3.000000 -i /proj/a.mp4"),
             "{joined}"
@@ -928,7 +928,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &settings,
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(
             joined.contains("[v]scale=1280:720:flags=lanczos,fps=24[vout]"),
             "{joined}"
@@ -945,7 +945,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &ExportSettings::default(),
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(!joined.contains("scale="), "{joined}");
         assert!(joined.contains("-crf 18"), "{joined}");
         assert!(joined.contains("-b:a 160k"), "{joined}");
@@ -1104,7 +1104,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &ExportSettings::default(),
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(
             joined.contains("concat=n=2:v=1:a=1[v][a];[v]drawtext="),
             "{joined}"
@@ -1268,7 +1268,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &settings,
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(joined.contains("-t 6.000000 -i /proj/a.mp4"), "{joined}");
         assert!(joined.contains("[0:v]setpts=PTS/2.000000[v0]"), "{joined}");
         assert!(joined.contains("[0:a]atempo=2.000000[a0]"), "{joined}");
@@ -1291,7 +1291,7 @@ mod tests {
             Path::new("/proj/out.mp4"),
             &settings,
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(
             joined.contains("-c:v libsvtav1 -crf 30 -preset 8"),
             "{joined}"

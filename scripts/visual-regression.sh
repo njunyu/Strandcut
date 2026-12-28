@@ -49,15 +49,23 @@ for spec in "zh zh_CN.UTF-8" "en en_US.UTF-8"; do
   shoot "$lang" "$lc" "$shot"
   if [ "$UPDATE" = "1" ]; then
     cp "$shot" "docs/visual-baseline/$lang.png"
-    echo "baseline updated: docs/visual-baseline/$lang.png"
+    base64 -w76 "$shot" > "docs/visual-baseline/$lang.png.b64"
+    echo "baseline updated: docs/visual-baseline/$lang.png (+ .b64)"
     continue
   fi
-  if [ ! -f "docs/visual-baseline/$lang.png" ]; then
+  baseline="docs/visual-baseline/$lang.png"
+  if [ ! -f "$baseline" ] && [ -f "$baseline.b64" ]; then
+    # Baseline PNGs are also kept base64-encoded so text-only
+    # snapshot pushes still carry them.
+    baseline="/tmp/strandcut-visual/$lang-baseline.png"
+    base64 -d "docs/visual-baseline/$lang.png.b64" > "$baseline"
+  fi
+  if [ ! -f "$baseline" ]; then
     echo "missing baseline docs/visual-baseline/$lang.png (run with --update)" >&2
     fail=1
     continue
   fi
-  python3 - "$shot" "docs/visual-baseline/$lang.png" "$lang" <<'PY' || fail=1
+  python3 - "$shot" "$baseline" "$lang" <<'PY' || fail=1
 import sys
 from PIL import Image
 

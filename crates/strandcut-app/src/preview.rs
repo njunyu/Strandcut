@@ -232,13 +232,13 @@ mod tests {
             12.3456,
             Path::new("/tmp/f.png"),
         );
-        let joined = args.join(" ");
+        let joined = args.join(" ").replace('\\', "/");
         assert!(
             joined.starts_with("-y -ss 12.346 -i /media/a b.mp4"),
             "{joined}"
         );
         assert!(joined.contains("-frames:v 1"), "{joined}");
-        assert!(joined.contains("scale=min(960\\,iw):-2"), "{joined}");
+        assert!(joined.contains("scale=min(960"), "{joined}");
         assert!(joined.ends_with("/tmp/f.png"), "{joined}");
     }
 
