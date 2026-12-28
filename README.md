@@ -4,7 +4,7 @@
 （AGPL-3.0-or-later）的公开源码与架构独立开发，使用自有名称与品牌；
 许可与署名见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。（曾用名 Scrubline，2026-12-28 改名；旧项目文件/环境变量/用户目录兼容策略见 CHANGELOG。）
 
-**状态：P0 骨架 + GUI 壳层 + 波纹删除/标题/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/抠图/超分/视频稳定（模型用户确认后下载） + UI 布局结构对齐 Concat（素材库/预览/属性三栏 + 时间线工具条，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）。** 还不是可用的
+**状态：P0 骨架 + GUI 壳层 + 波纹删除/标题/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 时间线缩略图条/音频波形/帧调度优先级（[docs/timeline-media.md](docs/timeline-media.md)）+ 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/抠图/超分/视频稳定（模型用户确认后下载） + UI 布局结构对齐 Concat（素材库/预览/属性三栏 + 时间线工具条，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）。** 还不是可用的
 剪辑器：已有文档模型、命令层与撤销、媒体探测、导出（可烧录标题），
 以及 Slint 图形界面（工具栏、预览、时间线 scrub/选中/分割/删除/
 波纹删除、标题添加与编辑、播放、导出、自动保存与崩溃恢复）。
@@ -22,7 +22,7 @@ Rust workspace，依赖单向向下，核心层不知道 FFmpeg 与窗口的存�
 | Crate | 职责 |
 |---|---|
 | `crates/strandcut-core` | 文档模型（Project / Timeline / Track / Clip）、编辑命令与撤销/重做、项目文件读写。零 FFmpeg、零 UI 依赖 |
-| `crates/strandcut-media` | 媒体探测（时长、分辨率、帧率、音轨）、解码（帧精确取帧 RGBA、音频重采样）与代理生成/缓存；默认子进程实现，`libav` feature 切链接式 libav* |
+| `crates/strandcut-media` | 媒体探测（时长、分辨率、帧率、音轨）、解码（帧精确取帧 RGBA、音频重采样）、代理生成/缓存、帧调度优先级队列、时间线缩略图抽帧与波形峰值扫描；默认子进程实现，`libav` feature 切链接式 libav* |
 | `crates/strandcut-export` | MP4 导出（H.264/HEVC/AV1 + AAC，可选字幕烧录/内嵌 mov_text）：默认构建单轨扁平化 + ffmpeg 子进程拼接；`libav` 构建多轨逐帧合成 + libav 编码器（硬件编码器探测框架） |
 | `crates/strandcut-ai` | 本地 AI：模型目录（官方源+钉死 SHA-256）、下载管理、whisper.cpp 自动字幕、Kokoro TTS 配音、DPDFNet 降噪（sherpa-onnx 子进程）、MODNet 抠图、Real-ESRGAN 超分（ONNX Runtime 动态加载）、vidstab 视频稳定。模型不进仓库不随包 |
 | `crates/strandcut-mcp` | MCP server（stdio JSON-RPC 2.0，双时代协议 2026-07-28 + 旧版握手）：31 个工具覆盖项目/素材/时间线/导出/撤销/本地 AI，单项目会话、串行处理、覆盖保护、绝不自动下载模型。见 [docs/mcp.md](docs/mcp.md) |

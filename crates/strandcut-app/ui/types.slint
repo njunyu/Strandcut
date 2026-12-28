@@ -18,6 +18,32 @@ export struct ClipView {
     proxy-badge: string,
     // Transition-in band width at the clip head (0 = none).
     transition-width: length,
+    // Waveform band inside the clip (video: bottom overlay;
+    // audio: centred). False for titles/subtitles/images and
+    // for media whose peak scan failed (no fake flat line).
+    has-waveform: bool,
+    is-audio: bool,
+}
+
+// One timeline thumbnail slot. ready=false renders the
+// placeholder block (same geometry, so arrival never reflows
+// or flickers); ready=true renders the extracted image.
+export struct ThumbView {
+    x: length,
+    y: length,
+    width: length,
+    image: image,
+    ready: bool,
+    opacity: float,
+}
+
+// One waveform column (min/max bar) inside a clip's band.
+export struct WaveView {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    opacity: float,
 }
 
 export struct MarkerView {

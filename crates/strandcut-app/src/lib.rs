@@ -18,6 +18,7 @@ pub mod playback;
 pub mod preview;
 pub mod session;
 pub mod settings;
+pub mod timeline_media;
 
 /// Decode worker thread owning the libav decoder (bounded frame/
 /// audio channels, generation-guarded seeks).

@@ -18,7 +18,10 @@
 
 pub mod compose;
 pub mod decode;
+pub mod peaks;
 pub mod proxy;
+pub mod scheduler;
+pub mod thumbs;
 pub mod timestretch;
 
 #[cfg(feature = "libav")]

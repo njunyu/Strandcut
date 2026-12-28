@@ -35,6 +35,7 @@ use std::time::Duration;
 
 use strandcut_core::MediaId;
 use strandcut_media::decode::{AudioChunk, RgbaFrame};
+use strandcut_media::scheduler::{CancelToken, ForegroundGate, Priority, PriorityQueue};
 use strandcut_media::timestretch::TimeStretcher;
 use strandcut_media::LibavDecoder;
 
@@ -111,6 +112,10 @@ pub struct QueuedAudio {
 
 /// Handle to the decode worker thread.
 pub struct DecodeThread {
+    /// Foreground gate stamped on screen/prefetch requests so
+    /// background thumbnail/waveform work yields to decoding
+    /// (scheduler priorities, FilmCraft study #8).
+    gate: ForegroundGate,
     commands: Option<Sender<Command>>,
     video_rx: Receiver<QueuedFrame<RgbaFrame>>,
     audio_rx: Receiver<QueuedAudio>,
@@ -120,6 +125,12 @@ pub struct DecodeThread {
 
 impl DecodeThread {
     pub fn spawn() -> Self {
+        Self::spawn_with_gate(ForegroundGate::new())
+    }
+
+    /// Spawn sharing the GUI's foreground gate (the timeline
+    /// thumbnail/waveform worker yields while it is hot).
+    pub fn spawn_with_gate(gate: ForegroundGate) -> Self {
         let (command_tx, command_rx) = channel::<Command>();
         let (video_tx, video_rx) = sync_channel::<QueuedFrame<RgbaFrame>>(FRAME_QUEUE_CAPACITY);
         let (audio_tx, audio_rx) = sync_channel::<QueuedAudio>(AUDIO_CHANNEL_CAPACITY);
@@ -129,6 +140,7 @@ impl DecodeThread {
             .spawn(move || worker_loop(command_rx, video_tx, audio_tx, event_tx))
             .expect("spawn decode thread");
         DecodeThread {
+            gate,
             commands: Some(command_tx),
             video_rx,
             audio_rx,
@@ -147,6 +159,8 @@ impl DecodeThread {
     }
 
     pub fn play_segment(&self, request: SegmentRequest) {
+        // Playback decode-ahead: prefetch priority.
+        self.gate.note_foreground(Priority::Prefetch);
         self.send(Command::PlaySegment(Box::new(request)));
     }
 
@@ -158,6 +172,8 @@ impl DecodeThread {
         path: PathBuf,
         source_time_secs: f64,
     ) {
+        // The frame under the playhead: screen priority.
+        self.gate.note_foreground(Priority::Screen);
         self.send(Command::Still {
             generation,
             clip_id,
@@ -231,6 +247,62 @@ struct ActiveSegment {
     stretched_flushed: bool,
 }
 
+/// Coalesce + priority-order one command burst. Returns
+/// (shutdown, pause, work in execution order). Same-kind work
+/// keeps only the latest (a scrub burst's earlier stills are
+/// late work and are cancelled, never decoded); execution
+/// order comes from the shared [`PriorityQueue`]: screen
+/// stills before prefetch segment opens.
+fn order_commands(batch: Vec<Command>) -> (bool, bool, Vec<Command>) {
+    let mut pause = false;
+    let mut latest_still: Option<Command> = None;
+    let mut latest_segment: Option<Command> = None;
+    for command in batch {
+        match command {
+            Command::Shutdown => return (true, pause, Vec::new()),
+            Command::Pause => {
+                pause = true;
+                latest_still = None;
+                latest_segment = None;
+            }
+            still @ Command::Still { .. } => latest_still = Some(still),
+            segment @ Command::PlaySegment(_) => latest_segment = Some(segment),
+        }
+    }
+    // Estimated decoded bytes charged to the queue budget:
+    // one capped preview frame for a still, a full frame queue
+    // for a prefetch segment. Budget is unbounded here (at
+    // most two commands survive coalescing); the queue is the
+    // ordering/cancellation mechanism, not a memory gate.
+    const FRAME_BYTES: u64 = 960 * 540 * 4;
+    let mut queue = PriorityQueue::new(u64::MAX);
+    if let Some(segment) = latest_segment {
+        queue.push(
+            Priority::Prefetch,
+            0,
+            FRAME_BYTES * FRAME_QUEUE_CAPACITY as u64,
+            None,
+            CancelToken::new(),
+            segment,
+        );
+    }
+    if let Some(still) = latest_still {
+        queue.push(
+            Priority::Screen,
+            0,
+            FRAME_BYTES,
+            None,
+            CancelToken::new(),
+            still,
+        );
+    }
+    let mut work = Vec::new();
+    while let Some(scheduled) = queue.pop() {
+        work.push(scheduled.payload);
+    }
+    (false, pause, work)
+}
+
 fn worker_loop(
     commands: Receiver<Command>,
     video_tx: SyncSender<QueuedFrame<RgbaFrame>>,
@@ -263,21 +335,20 @@ fn worker_loop(
             batch.push(command);
         }
         if !batch.is_empty() {
-            let mut latest_work: Option<Command> = None;
-            for command in batch {
-                match command {
-                    Command::Shutdown => return,
-                    Command::Pause => {
-                        active = None;
-                        latest_work = None;
-                    }
-                    work @ (Command::PlaySegment(_) | Command::Still { .. }) => {
-                        latest_work = Some(work);
-                    }
-                }
+            // Priority scheduling (study #8): screen stills run
+            // before playback-prefetch segment opens; superseded
+            // same-kind commands are cancelled (only the latest
+            // still/segment in a burst matters); Pause clears
+            // queued work, Shutdown wins immediately.
+            let (shutdown, pause, work) = order_commands(batch);
+            if shutdown {
+                return;
             }
-            if let Some(work) = latest_work {
-                match work {
+            if pause {
+                active = None;
+            }
+            for command in work {
+                match command {
                     Command::PlaySegment(request) => {
                         active = open_segment(*request, &event_tx);
                     }
@@ -695,5 +766,43 @@ mod tests {
             started.elapsed()
         );
         let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn command_bursts_coalesce_and_screen_beats_prefetch() {
+        let segment = |generation: u64| {
+            let mut clip =
+                strandcut_core::Clip::basic(1, strandcut_core::ClipKind::Video, 0.0, 2.0);
+            clip.media_id = Some(1);
+            Command::PlaySegment(Box::new(SegmentRequest {
+                generation,
+                segment_index: 0,
+                segment: PlaybackSegment::from_clip(clip, PathBuf::from("/m/a.mp4"), 0, false),
+                audio_rate: 48_000,
+                audio_channels: 2,
+            }))
+        };
+        let still = |generation: u64| Command::Still {
+            generation,
+            clip_id: 1,
+            media_id: 1,
+            path: PathBuf::from("/m/a.mp4"),
+            source_time_secs: 0.5,
+        };
+        // Burst: segment, stale still, fresh still. Screen
+        // still runs first; the stale still is cancelled.
+        let (shutdown, pause, work) = order_commands(vec![segment(1), still(2), still(3)]);
+        assert!(!shutdown && !pause);
+        assert_eq!(work.len(), 2);
+        assert!(matches!(work[0], Command::Still { generation: 3, .. }));
+        assert!(matches!(work[1], Command::PlaySegment(_)));
+        // Pause clears work queued before it; work after a
+        // pause survives.
+        let (_, pause, work) = order_commands(vec![segment(1), Command::Pause]);
+        assert!(pause && work.is_empty());
+        let (_, pause, work) = order_commands(vec![Command::Pause, still(4)]);
+        assert!(pause && work.len() == 1);
+        // Shutdown wins immediately.
+        let (shutdown, _, work) = order_commands(vec![still(5), Command::Shutdown]);
+        assert!(shutdown && work.is_empty());
     }
 }

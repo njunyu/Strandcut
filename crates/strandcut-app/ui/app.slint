@@ -19,8 +19,8 @@ import { ExportPanel } from "panes/export-panel.slint";
 import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
 import { AiToolPanel } from "panes/ai-tool-panel.slint";
 import { SettingsPanel } from "panes/settings-panel.slint";
-import { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView, ModelRowView } from "types.slint";
-export { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView, ModelRowView } from "types.slint";
+import { ClipView, MarkerView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
+export { ClipView, MarkerView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -32,6 +32,8 @@ export component MainWindow inherits Window {
     background: Theme.bg-window;
 
     in-out property <[ClipView]> clips;
+    in-out property <[ThumbView]> thumbs;
+    in-out property <[WaveView]> waves;
     in-out property <[AssetView]> assets;
     in-out property <[MarkerView]> keyframe-markers;
     in-out property <[EffectView]> effects;
@@ -771,6 +773,8 @@ export component MainWindow inherits Window {
             }
             TimelinePane {
                 clips <=> root.clips;
+                thumbs <=> root.thumbs;
+                waves <=> root.waves;
                 keyframe-markers <=> root.keyframe-markers;
                 tracks <=> root.tracks;
                 ticks <=> root.ticks;

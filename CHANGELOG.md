@@ -23,6 +23,15 @@
 
 ### 新增（Added）
 
+- **时间线缩略图条 + 音频波形 + 帧调度优先级**（FilmCraft
+  研读第一档 #8/#1/#2，见 docs/timeline-media.md）：三级调度
+  （屏幕帧 > 播放预取 > 缩略图/波形后台，字节预算、迟到
+  取消/丢弃、可见集取消、前台门让行）；缩略图按缩放档位
+  源时间网格后台抽帧（代理优先、>FHD 只抽代理、未就绪占位
+  不闪烁），内存+磁盘指纹 LRU 缓存；波形 min/max 峰值后台
+  扫描+指纹缓存，裁剪/变速（含速度曲线）映射正确，视频
+  片段底部波形带、音频片段居中波形带。双构建一致
+  （ffmpeg 子进程），失败显式报状态栏（双语）。
 - Windows 便携包打包：`scripts/package-windows.ps1` +
   release workflow（手动/tag 触发）产出
   `strandcut-<version>-windows-x86_64.zip`（libav 构建、

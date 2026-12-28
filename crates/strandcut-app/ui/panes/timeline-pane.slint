@@ -2,10 +2,12 @@
 // keyframe markers, playhead, snap guide, scrollbar,
 // pointer surface. Geometry from Rust (geometry.rs).
 import { Theme } from "../theme.slint";
-import { ClipView, MarkerView, TrackView, TickView } from "../types.slint";
+import { ClipView, MarkerView, ThumbView, TrackView, TickView, WaveView } from "../types.slint";
 
 export component TimelinePane inherits Rectangle {
     in-out property <[ClipView]> clips;
+    in-out property <[ThumbView]> thumbs;
+    in-out property <[WaveView]> waves;
     in-out property <[MarkerView]> keyframe-markers;
     in-out property <[TrackView]> tracks;
     in-out property <[TickView]> ticks;
@@ -68,7 +70,8 @@ export component TimelinePane inherits Rectangle {
         font-size: 11px;
     }
 
-    // Clip blocks
+    // Clip blocks (base colour + border + waveform band
+    // background; thumbnails, bars and labels layer above).
     for clip in root.clips: Rectangle {
         x: clip.x;
         y: clip.y;
@@ -85,16 +88,54 @@ export component TimelinePane inherits Rectangle {
             ? Theme.accent-warn
             : clip.selected ? Theme.accent-light : Theme.clip-border;
         border-radius: 4px;
-        Text {
-            x: 6px;
-            width: parent.width - 12px;
-            height: 100%;
-            text: clip.label;
-            color: Theme.text-primary;
-            font-size: 12px;
-            vertical-alignment: center;
-            overflow: elide;
+        clip: true;
+        // Waveform band background (geometry mirrors
+        // timeline_media::wave_band in Rust).
+        if clip.has-waveform: Rectangle {
+            x: 0px;
+            y: clip.is-audio ? 8px : 29px;
+            width: parent.width;
+            height: clip.is-audio ? 28px : 14px;
+            background: Theme.waveform-bg;
         }
+    }
+
+    // Thumbnail strip (placeholder blocks until extracted;
+    // identical geometry either way, so no flicker/reflow).
+    for thumb in root.thumbs: Rectangle {
+        x: thumb.x;
+        y: thumb.y;
+        width: thumb.width;
+        height: 42px;
+        background: Theme.thumb-placeholder;
+        opacity: thumb.opacity;
+        clip: true;
+        if thumb.ready: Image {
+            width: parent.width;
+            height: parent.height;
+            source: thumb.image;
+            image-fit: cover;
+        }
+    }
+
+    // Waveform bars (min/max columns from the peak scan).
+    for wave in root.waves: Rectangle {
+        x: wave.x;
+        y: wave.y;
+        width: wave.width;
+        height: wave.height;
+        background: Theme.waveform;
+        opacity: wave.opacity;
+    }
+
+    // Clip labels + transition band + proxy badge, above the
+    // strip so they stay readable over thumbnails.
+    for clip in root.clips: Rectangle {
+        x: clip.x;
+        y: clip.y;
+        width: clip.width;
+        height: 44px;
+        opacity: clip.dragging ? 0.75 : 1.0;
         if clip.transition-width > 0px: Rectangle {
             x: 0px;
             y: 0px;
@@ -102,6 +143,25 @@ export component TimelinePane inherits Rectangle {
             height: 100%;
             background: Theme.transition-band;
             border-radius: 4px;
+        }
+        if clip.width > 36px: Rectangle {
+            x: 3px;
+            y: 3px;
+            width: min(parent.width - 6px, label-text.width + 10px);
+            height: 16px;
+            background: Theme.badge-bg;
+            border-radius: 3px;
+            clip: true;
+            label-text := Text {
+                x: 5px;
+                width: min(clip.width - 16px, self.preferred-width);
+                height: 100%;
+                text: clip.label;
+                color: Theme.text-primary;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
         if clip.proxy-badge != "": Rectangle {
             x: parent.width - self.width - 4px;

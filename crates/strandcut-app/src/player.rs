@@ -29,6 +29,7 @@ use strandcut_media::compose::{
     Layer,
 };
 use strandcut_media::decode::RgbaFrame;
+use strandcut_media::scheduler::{ForegroundGate, Priority};
 
 use crate::decode_thread::{DecodeEvent, DecodeThread, QueuedAudio, SegmentRequest};
 use crate::frame_queue::{FrameQueue, FRAME_QUEUE_CAPACITY};
@@ -138,9 +139,9 @@ struct Lane {
 }
 
 impl Lane {
-    fn new() -> Self {
+    fn with_gate(gate: &ForegroundGate) -> Self {
         Lane {
-            thread: DecodeThread::spawn(),
+            thread: DecodeThread::spawn_with_gate(gate.clone()),
             segment: None,
             generation: 0,
             frame_queue: FrameQueue::new(FRAME_QUEUE_CAPACITY),
@@ -182,6 +183,7 @@ pub struct Player {
     wall_clock: PlaybackClock,
     audio_clock: Option<AudioClock>,
     playing: bool,
+    gate: ForegroundGate,
     position_secs: f64,
     audio_queued_until: f64,
 }
@@ -195,6 +197,25 @@ impl Player {
         canvas_w: u32,
         canvas_h: u32,
     ) -> Self {
+        Self::with_gate(
+            segments,
+            duration_secs,
+            canvas_w,
+            canvas_h,
+            ForegroundGate::new(),
+        )
+    }
+
+    /// Player sharing the GUI foreground gate: lane prefetch
+    /// stamps it so background thumbnail/waveform work yields
+    /// during playback (scheduler priorities, study #8).
+    pub fn with_gate(
+        segments: Vec<PlaybackSegment>,
+        duration_secs: f64,
+        canvas_w: u32,
+        canvas_h: u32,
+        gate: ForegroundGate,
+    ) -> Self {
         let (audio, audio_error) = match AudioOutput::open() {
             Ok(output) => (Some(output), None),
             Err(message) => (None, Some(message)),
@@ -205,7 +226,7 @@ impl Player {
             duration_secs,
             canvas_w,
             canvas_h,
-            lanes: (0..MAX_LANES).map(|_| Lane::new()).collect(),
+            lanes: (0..MAX_LANES).map(|_| Lane::with_gate(&gate)).collect(),
             generation: 0,
             audio,
             audio_error,
@@ -213,6 +234,7 @@ impl Player {
             wall_clock: PlaybackClock::new(),
             audio_clock: None,
             playing: false,
+            gate,
             position_secs: 0.0,
             audio_queued_until: 0.0,
         }
@@ -244,6 +266,7 @@ impl Player {
     }
 
     pub fn play_from(&mut self, timeline_secs: f64, now: Instant) -> Result<(), String> {
+        self.gate.note_foreground(Priority::Prefetch);
         self.position_secs = timeline_secs.clamp(0.0, self.duration_secs);
         self.reset_lanes();
         if let Some(audio) = &self.audio {

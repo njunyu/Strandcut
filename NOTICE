@@ -27,6 +27,13 @@ Strandcut's branding; they are mentioned here only to state the
 project's provenance truthfully. Strandcut is not affiliated with or
 endorsed by the Concat project.
 
+The timeline frame-scheduling priorities, thumbnail strip and
+waveform peak design (docs/timeline-media.md) were informed by
+studying the design of FilmCraft (https://github.com/storytold/filmcraft,
+MIT OR Apache-2.0). No FilmCraft code, assets or text are copied;
+the implementation is original to Strandcut. The study notes are
+in docs/filmcraft-study.md.
+
 Third-party components
 ----------------------
 

@@ -46,13 +46,20 @@ use strandcut_app::preview::{FrameCache, FrameKey, ScrubDebouncer};
 use strandcut_app::session::{
     ensure_mp4_extension, ensure_project_extension, export_project_mp4_progress, Session,
 };
+use strandcut_app::timeline_media::{
+    plan_clip_media, wave_band, wave_bar_geometry, JobId, MediaRef, TimelineMediaEvent,
+    TimelineMediaManager,
+};
 use strandcut_core::{
     parse_subtitles, serialize_subtitles, ClipId, ClipKind, ClipP1, EffectKind, KeyframeProperty,
     MediaKind, SubtitleCue, SubtitleFormat, TextAlign, TextStyle, TitleAnchor, TransitionKind,
 };
 #[cfg(feature = "libav")]
 use strandcut_media::decode::RgbaFrame;
-use strandcut_media::proxy::{ProxyManager, ProxyState};
+use strandcut_media::peaks::{PeakData, PEAK_BUCKET_SECS, PEAK_MEMORY_CACHE_BYTES};
+use strandcut_media::proxy::{ProxyManager, ProxyState, SourceFingerprint};
+use strandcut_media::scheduler::{ByteLruCache, Priority};
+use strandcut_media::thumbs::{ThumbKey, ThumbSource, THUMB_MEMORY_CACHE_BYTES};
 
 /// Title color presets offered in the editor row (index = ComboBox).
 const TITLE_COLORS: [&str; 5] = ["#FFFFFF", "#FFCC00", "#000000", "#FF4444", "#33CCFF"];
@@ -157,6 +164,24 @@ struct AppState {
     /// subprocess). Preview/playback resolve through it; export
     /// never does.
     proxies: ProxyManager,
+    /// Background timeline thumbnails + waveform peaks
+    /// (priority-scheduled; see timeline_media.rs).
+    timeline_media: TimelineMediaManager,
+    /// Decoded thumbnail images, byte-budgeted LRU. Keeping the
+    /// Slint image handles here means refresh reuses them, so
+    /// the strip never flickers as models are rebuilt.
+    thumb_images: ByteLruCache<ThumbKey, slint::Image>,
+    /// Extracted thumbnail files by key (disk-cache hits and
+    /// worker results), loaded into `thumb_images` on refresh.
+    thumb_paths: std::collections::HashMap<ThumbKey, PathBuf>,
+    thumb_failed: std::collections::HashSet<ThumbKey>,
+    /// Waveform peak data by source fingerprint, byte LRU.
+    peaks_cache: ByteLruCache<SourceFingerprint, Arc<PeakData>>,
+    peaks_failed: std::collections::HashSet<SourceFingerprint>,
+    /// Fingerprint cache: path -> (len, mtime nanos, fingerprint).
+    fingerprint_cache: std::collections::HashMap<PathBuf, (u64, u64, SourceFingerprint)>,
+    /// Fingerprints already reported unavailable (status once).
+    timeline_media_notified: std::collections::HashSet<SourceFingerprint>,
     /// Last proxy summary shown, for transition detection.
     proxy_summary: String,
     /// Shared with the export thread (hence Arc<AtomicBool>, not Rc).
@@ -250,6 +275,9 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_else(|_| Session::new_project(i18n::tr(lang, Key::Untitled))),
         None => Session::new_project(i18n::tr(lang, Key::Untitled)),
     };
+    let timeline_media = TimelineMediaManager::new();
+    #[cfg_attr(not(feature = "libav"), allow(unused_variables))]
+    let foreground_gate = timeline_media.gate();
     let state: Shared = Rc::new(RefCell::new(AppState {
         session: initial_session,
         lang_pref,
@@ -272,7 +300,7 @@ fn main() -> Result<(), slint::PlatformError> {
         player: None,
         #[cfg(feature = "libav")]
         still_threads: (0..strandcut_app::player::MAX_LANES)
-            .map(|_| DecodeThread::spawn())
+            .map(|_| DecodeThread::spawn_with_gate(foreground_gate.clone()))
             .collect(),
         #[cfg(feature = "libav")]
         still_generation: 0,
@@ -281,6 +309,14 @@ fn main() -> Result<(), slint::PlatformError> {
         #[cfg(feature = "libav")]
         shown_libav_frame: None,
         proxies: ProxyManager::new(),
+        timeline_media,
+        thumb_images: ByteLruCache::new(THUMB_MEMORY_CACHE_BYTES),
+        thumb_paths: std::collections::HashMap::new(),
+        thumb_failed: std::collections::HashSet::new(),
+        peaks_cache: ByteLruCache::new(PEAK_MEMORY_CACHE_BYTES),
+        peaks_failed: std::collections::HashSet::new(),
+        fingerprint_cache: std::collections::HashMap::new(),
+        timeline_media_notified: std::collections::HashSet::new(),
         proxy_summary: String::new(),
         exporting: Arc::new(AtomicBool::new(false)),
         export_cancel: Arc::new(AtomicBool::new(false)),
@@ -406,8 +442,15 @@ fn tick(window: &MainWindow, state: &Shared) {
     // Scrub-still results from the decode thread (libav).
     #[cfg(feature = "libav")]
     poll_still_events(window, &mut st);
+    if st.playing {
+        // Playback prefetch is foreground work: background
+        // thumbnail/waveform jobs yield while it runs.
+        st.timeline_media.gate().note_foreground(Priority::Prefetch);
+    }
     // Proxy state transitions: badges + seamless preview switch.
     poll_proxies(window, &mut st);
+    // Thumbnail/waveform arrivals: refresh the strip/bands.
+    poll_timeline_media(window, &mut st);
     poll_ai(window, &mut st);
     poll_model_download(window, &mut st);
     poll_ai_tool(window, &mut st);
@@ -1244,6 +1287,91 @@ fn stop_playback(window: &MainWindow, st: &mut AppState) {
     }
 }
 
+/// Source fingerprint with a (len, mtime) validated cache, so
+/// refresh does not canonicalize/stat-hash every media file on
+/// every frame. A replaced file changes len/mtime and
+/// re-fingerprints (cache invalidation for thumbs/peaks).
+fn fingerprint_cached(
+    cache: &mut std::collections::HashMap<PathBuf, (u64, u64, SourceFingerprint)>,
+    path: &Path,
+) -> Option<SourceFingerprint> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let mtime_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    if let Some((len, mtime, fingerprint)) = cache.get(path) {
+        if *len == metadata.len() && *mtime == mtime_nanos {
+            return Some(*fingerprint);
+        }
+    }
+    let fingerprint = SourceFingerprint::of_file(path).ok()?;
+    cache.insert(
+        path.to_path_buf(),
+        (metadata.len(), mtime_nanos, fingerprint),
+    );
+    Some(fingerprint)
+}
+
+/// Thumbnail/waveform worker results: cache them and refresh
+/// the strip/bands. Failures are explicit (status line, once
+/// per source) and the slot/band stays placeholder/absent —
+/// never a fake image or flat line presented as data.
+fn poll_timeline_media(window: &MainWindow, st: &mut AppState) {
+    let mut changed = false;
+    while let Some(event) = st.timeline_media.poll_event() {
+        changed = true;
+        match event {
+            TimelineMediaEvent::ThumbReady { key, path } => {
+                st.thumb_failed.remove(&key);
+                st.thumb_paths.insert(key, path);
+            }
+            TimelineMediaEvent::ThumbFailed { key, message } => {
+                st.thumb_failed.insert(key);
+                if st.timeline_media_notified.insert(key.fingerprint) {
+                    set_status(
+                        window,
+                        i18n::trf(
+                            st.lang,
+                            Key::TimelineMediaUnavailable,
+                            &[&i18n::localize_error(st.lang, &message)],
+                        ),
+                    );
+                }
+            }
+            TimelineMediaEvent::PeaksReady {
+                fingerprint, data, ..
+            } => {
+                st.peaks_failed.remove(&fingerprint);
+                let bytes = data.byte_len();
+                st.peaks_cache.insert(fingerprint, data, bytes);
+            }
+            TimelineMediaEvent::PeaksFailed {
+                fingerprint,
+                message,
+                ..
+            } => {
+                st.peaks_failed.insert(fingerprint);
+                if st.timeline_media_notified.insert(fingerprint) {
+                    set_status(
+                        window,
+                        i18n::trf(
+                            st.lang,
+                            Key::TimelineMediaUnavailable,
+                            &[&i18n::localize_error(st.lang, &message)],
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    if changed {
+        refresh(window, st);
+    }
+}
+
 /// Rebuild clip/track/tick models and labels from the session.
 /// Clips outside the visible window are culled (not sent to the
 /// view); a clip being dragged renders at its preview placement.
@@ -1269,7 +1397,53 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 .map(|badge| (media_id, badge))
         })
         .collect();
+    // Media refs + proxy readiness for thumbnail/waveform
+    // planning (owned, so the clip loop can borrow freely).
+    let library: std::collections::HashMap<strandcut_core::MediaId, _> = st
+        .session
+        .library_items()
+        .into_iter()
+        .map(|item| (item.media_id, item))
+        .collect();
+    let mut media_refs: std::collections::HashMap<strandcut_core::MediaId, MediaRef> =
+        std::collections::HashMap::new();
+    let mut proxy_ready: std::collections::HashMap<strandcut_core::MediaId, bool> =
+        std::collections::HashMap::new();
+    let mut effective_paths: std::collections::HashMap<strandcut_core::MediaId, PathBuf> =
+        std::collections::HashMap::new();
+    for (media_id, path, _, _) in st.session.media_items() {
+        if let Some(item) = library.get(&media_id) {
+            media_refs.insert(
+                media_id,
+                MediaRef {
+                    path: path.clone(),
+                    kind: item.kind,
+                    width: item.width,
+                    height: item.height,
+                    duration_secs: item.duration_secs,
+                },
+            );
+        }
+        proxy_ready.insert(
+            media_id,
+            matches!(st.proxies.status_for(&path), Some(ProxyState::Ready(_))),
+        );
+        effective_paths.insert(media_id, st.proxies.effective_path(&path));
+    }
     let session = &st.session;
+    // Owned clip renders; thumbnail/waveform planning runs as a
+    // second pass that may mutate the media caches.
+    struct ClipRender {
+        clip: strandcut_core::Clip,
+        x: f32,
+        y: f32,
+        width: f32,
+        dragging: bool,
+        selected: bool,
+        proxy_badge: String,
+        transition_width: f32,
+    }
+    let mut renders: Vec<ClipRender> = Vec::new();
     let mut clips = Vec::new();
     let mut markers = Vec::new();
     let mut tracks = Vec::new();
@@ -1334,23 +1508,29 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                         });
                     }
                 }
-                clips.push(ClipView {
-                    id: i32::try_from(clip.id).unwrap_or(-1),
+                // Drag-adjusted clip snapshot for strip/band
+                // planning (ghost placement + preview trim).
+                let mut render_clip = clip.clone();
+                if dragging {
+                    if let Some(drag) = &drag_preview {
+                        render_clip.start_secs = drag.preview.0;
+                        render_clip.duration_secs = drag.preview.1;
+                        render_clip.source_in_secs = drag.preview.2;
+                    }
+                }
+                renders.push(ClipRender {
+                    clip: render_clip,
                     x,
                     y,
                     width,
-                    label: clip.name.clone().into(),
-                    selected: session.selected_clip == Some(clip.id),
-                    is_title: clip.kind == ClipKind::Text,
-                    is_subtitle: clip.kind == ClipKind::Subtitle,
                     dragging,
+                    selected: session.selected_clip == Some(clip.id),
                     proxy_badge: i18n::proxy_badge(
                         st.lang,
                         clip.media_id
                             .and_then(|id| proxy_badges.get(&id).copied())
                             .unwrap_or(""),
-                    )
-                    .into(),
+                    ),
                     transition_width: clip
                         .p1
                         .transition_in
@@ -1360,6 +1540,189 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
             }
         }
     }
+    // Thumbnail strip + waveform bands (study #1/#2): plan per
+    // visible clip, request missing background work, render
+    // placeholders for pending slots (identical geometry, no
+    // flicker), and cancel queued work that left the screen.
+    let mut thumbs: Vec<ThumbView> = Vec::new();
+    let mut waves: Vec<WaveView> = Vec::new();
+    let mut visible_jobs: std::collections::HashSet<JobId> = std::collections::HashSet::new();
+    for render in &renders {
+        let clip = &render.clip;
+        let media = clip.media_id.and_then(|id| media_refs.get(&id));
+        let ready = clip
+            .media_id
+            .and_then(|id| proxy_ready.get(&id).copied())
+            .unwrap_or(false);
+        let plan = plan_clip_media(clip, media, ready, offset, visible_end, st.px_per_sec, 64);
+        let opacity = if render.dragging { 0.75 } else { 1.0 };
+        // --- waveform band ---
+        let mut has_waveform = false;
+        if plan.wants_peaks {
+            if let (Some(media), Some(media_id)) = (media, clip.media_id) {
+                if let Some(fingerprint) =
+                    fingerprint_cached(&mut st.fingerprint_cache, &media.path)
+                {
+                    visible_jobs.insert(JobId::Peaks(fingerprint));
+                    if !st.peaks_failed.contains(&fingerprint) {
+                        has_waveform = true;
+                        let data = st.peaks_cache.get(&fingerprint).cloned();
+                        let columns = match &data {
+                            Some(data) => data.columns_for_clip(
+                                clip,
+                                offset,
+                                visible_end,
+                                st.px_per_sec,
+                                3.0,
+                                1024,
+                            ),
+                            None => {
+                                // Placeholder centre line while the
+                                // scan runs; request it (deduplicated
+                                // by the worker).
+                                let est = media
+                                    .duration_secs
+                                    .map(|d| (d / PEAK_BUCKET_SECS) as u64 * 8)
+                                    .unwrap_or(2 * 1024 * 1024);
+                                st.timeline_media.request_peaks(
+                                    media_id,
+                                    fingerprint,
+                                    media.path.clone(),
+                                    est,
+                                );
+                                PeakData {
+                                    bucket_secs: PEAK_BUCKET_SECS,
+                                    peaks: Vec::new(),
+                                }
+                                .columns_for_clip(
+                                    clip,
+                                    offset,
+                                    visible_end,
+                                    st.px_per_sec,
+                                    3.0,
+                                    1024,
+                                )
+                            }
+                        };
+                        let (band_offset, band_height) = wave_band(clip.kind);
+                        for column in columns {
+                            if waves.len() >= 4096 {
+                                break;
+                            }
+                            let (top, height) =
+                                wave_bar_geometry(column.min, column.max, band_height);
+                            waves.push(WaveView {
+                                x: geometry::time_to_x(
+                                    column.timeline_start_secs,
+                                    st.px_per_sec,
+                                    offset,
+                                ),
+                                y: render.y + band_offset + top,
+                                width: (((column.timeline_end_secs - column.timeline_start_secs)
+                                    as f32)
+                                    * st.px_per_sec
+                                    - 1.0)
+                                    .max(1.0),
+                                height,
+                                opacity,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        // --- thumbnail strip ---
+        if !plan.slots.is_empty() {
+            if let (Some(media), Some(media_id)) = (media, clip.media_id) {
+                // >FHD: thumbnails only from the proxy; while it
+                // is not ready the slots stay placeholders and no
+                // background decode of the original is queued.
+                let extract_path = match plan.thumb_source {
+                    ThumbSource::Proxy => effective_paths
+                        .get(&media_id)
+                        .cloned()
+                        .unwrap_or_else(|| media.path.clone()),
+                    ThumbSource::Original => media.path.clone(),
+                    ThumbSource::WaitForProxy => media.path.clone(),
+                };
+                let fingerprint = if plan.thumb_source == ThumbSource::WaitForProxy {
+                    None
+                } else {
+                    fingerprint_cached(&mut st.fingerprint_cache, &extract_path)
+                };
+                for slot in &plan.slots {
+                    if thumbs.len() >= 512 {
+                        break;
+                    }
+                    let slot_x =
+                        geometry::time_to_x(slot.timeline_start_secs, st.px_per_sec, offset);
+                    let slot_width = (((slot.timeline_end_secs - slot.timeline_start_secs) as f32)
+                        * st.px_per_sec)
+                        .max(2.0);
+                    // Inset 1px so the clip border stays visible;
+                    // never spill past the clip's right edge.
+                    let x = (slot_x + 1.0).max(render.x + 1.0);
+                    let width = (slot_width - 2.0)
+                        .min(render.x + render.width - 1.0 - x)
+                        .max(1.0);
+                    let mut image: Option<slint::Image> = None;
+                    if let Some(fingerprint) = fingerprint {
+                        let key = ThumbKey::new(fingerprint, slot.source_time_secs);
+                        visible_jobs.insert(JobId::Thumb(key));
+                        image = st.thumb_images.get(&key).cloned();
+                        if image.is_none() {
+                            let path = st.thumb_paths.get(&key).cloned().or_else(|| {
+                                strandcut_media::thumbs::cached_thumbnail(
+                                    st.timeline_media.thumb_dir(),
+                                    key,
+                                )
+                            });
+                            if let Some(path) = path {
+                                if let Ok(loaded) = slint::Image::load_from_path(&path) {
+                                    st.thumb_paths.insert(key, path);
+                                    st.thumb_images.insert(
+                                        key,
+                                        loaded.clone(),
+                                        key.est_decoded_bytes(),
+                                    );
+                                    image = Some(loaded);
+                                }
+                            }
+                        }
+                        if image.is_none() && !st.thumb_failed.contains(&key) {
+                            st.timeline_media.request_thumb(key, extract_path.clone());
+                        }
+                    }
+                    thumbs.push(ThumbView {
+                        x,
+                        y: render.y + 1.0,
+                        width,
+                        ready: image.is_some(),
+                        image: image.unwrap_or_default(),
+                        opacity,
+                    });
+                }
+            }
+        }
+        clips.push(ClipView {
+            id: i32::try_from(clip.id).unwrap_or(-1),
+            x: render.x,
+            y: render.y,
+            width: render.width,
+            label: clip.name.clone().into(),
+            selected: render.selected,
+            is_title: clip.kind == ClipKind::Text,
+            is_subtitle: clip.kind == ClipKind::Subtitle,
+            dragging: render.dragging,
+            proxy_badge: render.proxy_badge.clone().into(),
+            transition_width: render.transition_width,
+            has_waveform,
+            is_audio: clip.kind == ClipKind::Audio,
+        });
+    }
+    // Drop queued/running background work for slots that left
+    // the visible window (scroll/zoom/project switch).
+    st.timeline_media.cancel_except(&visible_jobs);
     // Library pane rows (import order; click appends a clip).
     let assets: Vec<AssetView> = session
         .library_items()
@@ -1387,6 +1750,8 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     window.set_audio_count(assets.iter().filter(|a| a.kind == 1).count() as i32);
     window.set_assets(ModelRc::new(VecModel::from(assets)));
     window.set_clips(ModelRc::new(VecModel::from(clips)));
+    window.set_thumbs(ModelRc::new(VecModel::from(thumbs)));
+    window.set_waves(ModelRc::new(VecModel::from(waves)));
     window.set_keyframe_markers(ModelRc::new(VecModel::from(markers)));
     window.set_tracks(ModelRc::new(VecModel::from(tracks)));
     let ticks: Vec<TickView> = geometry::ruler_ticks(st.px_per_sec, offset, viewport)
@@ -1624,6 +1989,8 @@ fn parse_hex_color(hex: &str) -> slint::Color {
 
 /// Show the preview frame at the playhead, honoring cache + debounce.
 fn update_preview(window: &MainWindow, st: &mut AppState) {
+    // The playhead frame is screen-priority work.
+    st.timeline_media.gate().note_foreground(Priority::Screen);
     #[cfg(feature = "libav")]
     {
         // While playing, the player drives preview frames.
@@ -2490,8 +2857,13 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                     return;
                 }
                 let (canvas_w, canvas_h, _) = st.session.canvas();
-                let mut player =
-                    Player::new(segments, st.session.duration_secs(), canvas_w, canvas_h);
+                let mut player = Player::with_gate(
+                    segments,
+                    st.session.duration_secs(),
+                    canvas_w,
+                    canvas_h,
+                    st.timeline_media.gate(),
+                );
                 if let Some(error) = &player.audio_error {
                     set_status(
                         window,

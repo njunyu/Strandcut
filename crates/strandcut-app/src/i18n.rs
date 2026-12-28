@@ -579,6 +579,8 @@ string_table! {
     ProxyBadgeGenerating => "proxy…", "代理生成中…";
     ProxyBadgeReady => "proxy", "代理";
     ProxyBadgeFailed => "proxy failed", "代理失败";
+    TimelineMediaUnavailable => "Timeline thumbnail/waveform unavailable: {0}",
+        "时间线缩略图/波形不可用：{0}";
     // Canvas panel
     CanvasSettings => "Canvas settings", "画布设置";
     Preset => "Preset", "预设";

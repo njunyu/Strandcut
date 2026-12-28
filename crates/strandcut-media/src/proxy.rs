@@ -284,13 +284,27 @@ fn is_proxy_file(path: &Path) -> bool {
 /// by touching mtime on use (see manager), so mtime order is
 /// approximately least-recently-used order.
 pub fn prune_cache(dir: &Path, cap_bytes: u64, keep: &[PathBuf]) -> u64 {
+    prune_named_cache(dir, cap_bytes, keep, is_proxy_file)
+}
+
+/// Generic form of [`prune_cache`] for the thumbnail/peak disk
+/// caches (same fingerprint naming + mtime-LRU discipline):
+/// delete oldest-modified files matching `is_cache_file` until
+/// their total size is at/under `cap_bytes`, never touching
+/// `keep`. Returns bytes freed.
+pub fn prune_named_cache(
+    dir: &Path,
+    cap_bytes: u64,
+    keep: &[PathBuf],
+    is_cache_file: impl Fn(&Path) -> bool,
+) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| is_proxy_file(p))
+        .filter(|p| is_cache_file(p))
         .filter_map(|p| {
             let m = std::fs::metadata(&p).ok()?;
             Some((m.modified().ok()?, m.len(), p))
@@ -432,7 +446,7 @@ impl ProxyManager {
                 .unwrap_or(false)
         {
             // Cache hit from an earlier session: touch for LRU.
-            touch(&dest);
+            touch_cache_file(&dest);
             let state = ProxyState::Ready(dest);
             self.states.lock().unwrap().insert(key, state.clone());
             return state;
@@ -555,7 +569,9 @@ impl Drop for ProxyManager {
     }
 }
 
-fn touch(path: &Path) {
+/// Mark a cache file as just-used (mtime = LRU clock for
+/// [`prune_named_cache`]).
+pub fn touch_cache_file(path: &Path) {
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
     }
