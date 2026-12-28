@@ -30,9 +30,12 @@ shoot() {
   local xvfb_pid=$!
   sleep 1
   DISPLAY=:99 LC_ALL="$lc" LANG="$lc" XDG_CONFIG_HOME=/tmp/strandcut-visual/config \
-    "$APP" /tmp/strandcut-visual/scene.strandcut.json >/dev/null 2>&1 &
+    "$APP" /tmp/strandcut-visual/scene.strandcut.json >"/tmp/strandcut-visual/app-$lang.log" 2>&1 &
   local app_pid=$!
   sleep 4
+  if ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "$lang: app exited early:" >&2; cat "/tmp/strandcut-visual/app-$lang.log" >&2
+  fi
   ffmpeg -y -v error -f x11grab -video_size 1280x800 -i :99 -frames:v 1 "$out"
   kill "$app_pid" "$xvfb_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
@@ -83,7 +86,11 @@ for y in range(shot.height):
         if max(abs(a[0]-b[0]), abs(a[1]-b[1]), abs(a[2]-b[2])) > 16:
             diff += 1
 ratio = diff / (shot.width * shot.height)
-print(f"{lang}: differing pixels {diff} ({ratio:.4%}), tolerance 0.5%")
+# Diagnostics: distinguish blank/offset window from font drift.
+px = list(shot.getdata())
+mean = tuple(sum(c[i] for c in px[::997]) // len(px[::997]) for i in range(3))
+nonblack = sum(1 for c in px[::101] if max(c) > 16) / len(px[::101])
+print(f"{lang}: differing pixels {diff} ({ratio:.4%}), tolerance 0.5% shot_mean={mean} nonblack={nonblack:.3f} corners={sp[0,0]},{sp[shot.width-1,0]},{sp[0,shot.height-1]}")
 sys.exit(1 if ratio > 0.005 else 0)
 PY
 done
