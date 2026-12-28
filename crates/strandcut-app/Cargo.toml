@@ -37,3 +37,7 @@ cpal = { version = "0.16", optional = true }
 [build-dependencies]
 slint-build = "1.19"
 
+
+[target.'cfg(windows)'.build-dependencies]
+# Embeds the .ico into the exe; MIT/Apache-2.0 (see NOTICE).
+winresource = "0.1"

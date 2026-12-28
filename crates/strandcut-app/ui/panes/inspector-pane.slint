@@ -232,7 +232,7 @@ export component InspectorPane inherits Panel {
                         minimum: 0.25;
                         maximum: 4;
                         step: 0.05;
-                        value: root.speed-value;
+                        value <=> root.speed-value;
                         changed value => { root.set-speed(self.value); }
                     }
                     HorizontalLayout {
@@ -302,6 +302,7 @@ export component InspectorPane inherits Panel {
                     }
                     SliderRow {
                                         label: root.t-scale;
+                                        value-label: root.scale-value.to-fixed(2) + "x";
                                         minimum: 0.1;
                                         maximum: 3;
                                         value: root.scale-value;
@@ -309,6 +310,7 @@ export component InspectorPane inherits Panel {
                                     }
                     SliderRow {
                                         label: root.t-prop-offset-x;
+                                        value-label: round(root.offset-x-value * 100) + "%";
                                         minimum: -0.5;
                                         maximum: 0.5;
                                         value: root.offset-x-value;
@@ -316,6 +318,7 @@ export component InspectorPane inherits Panel {
                                     }
                     SliderRow {
                                         label: root.t-prop-offset-y;
+                                        value-label: round(root.offset-y-value * 100) + "%";
                                         minimum: -0.5;
                                         maximum: 0.5;
                                         value: root.offset-y-value;
@@ -332,12 +335,13 @@ export component InspectorPane inherits Panel {
                                 colorize: Theme.text-secondary;
                             }
                         }
-                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: 12px; }
+                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: 12px; horizontal-stretch: 1; }
+                        Text { text: round(root.volume-value * 100) + "%"; color: Theme.text-secondary; font-size: 12px; }
                     }
                     Slider {
                         minimum: 0;
                         maximum: 2;
-                        value: root.volume-value;
+                        value <=> root.volume-value;
                         changed value => { root.set-property(4, self.value); }
                     }
                 }
