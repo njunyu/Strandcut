@@ -8,6 +8,7 @@
 mod common;
 
 use common::*;
+#[cfg(unix)]
 use serde_json::json;
 
 #[cfg(unix)]

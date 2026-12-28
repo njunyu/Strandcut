@@ -230,6 +230,7 @@ fn make_video(dir: &Path) -> PathBuf {
     path
 }
 
+#[cfg(unix)]
 fn make_wav(dir: &Path) -> PathBuf {
     let path = dir.join("tone.wav");
     ffmpeg(
@@ -249,6 +250,7 @@ fn make_wav(dir: &Path) -> PathBuf {
     path
 }
 
+#[cfg(unix)]
 fn make_png(dir: &Path) -> PathBuf {
     let path = dir.join("still.png");
     ffmpeg(

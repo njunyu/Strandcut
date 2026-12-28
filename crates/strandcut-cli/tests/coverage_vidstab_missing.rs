@@ -5,10 +5,14 @@
 //! must report NOT FOUND and `stabilize` must refuse
 //! with the explicit guidance.
 
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
 fn temp_dir(tag: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -21,6 +25,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+#[cfg(unix)]
 fn run(parts: &[&str]) -> Result<(), String> {
     strandcut_cli::run(&parts.iter().map(|s| s.to_string()).collect::<Vec<_>>())
 }

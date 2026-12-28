@@ -6,9 +6,12 @@
 //! result must be the explicit [`VIDSTAB_MISSING`] error,
 //! never a silent unstabilized copy.
 
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::sync::atomic::AtomicBool;
 
+#[cfg(unix)]
 use strandcut_ai::{stabilize_video_segment, vidstab_available, StabilizeParams, VIDSTAB_MISSING};
 
 #[cfg(unix)]

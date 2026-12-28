@@ -21,9 +21,10 @@ use std::sync::{Mutex, MutexGuard};
 
 use strandcut_ai::{
     find_onnxruntime, find_sherpa_binary, find_whisper_cli, generate_captions, models_dir,
-    stabilize_video_segment, vidstab_available, CaptionLanguage, CaptionRequest, CaptionScope,
-    StabilizeParams,
+    vidstab_available, CaptionLanguage, CaptionRequest, CaptionScope,
 };
+#[cfg(unix)]
+use strandcut_ai::{stabilize_video_segment, StabilizeParams};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -85,6 +86,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+#[cfg(unix)]
 fn real_ffmpeg_available() -> bool {
     Command::new("ffmpeg")
         .arg("-version")
@@ -100,6 +102,7 @@ fn real_ffmpeg_available() -> bool {
 
 /// Tiny real MP4 for ffprobe (the stabilize probe step);
 /// the passes themselves run the fake ffmpeg.
+#[cfg(unix)]
 fn make_input(dir: &Path) -> PathBuf {
     let path = dir.join("in.mp4");
     let status = Command::new("ffmpeg")

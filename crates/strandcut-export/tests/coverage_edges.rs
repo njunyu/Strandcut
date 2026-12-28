@@ -6,18 +6,22 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use strandcut_core::SubtitleExportMode;
 use strandcut_core::{
-    Clip, ClipKind, MediaItem, MediaKind, Project, SubtitleExportMode, TextAlign, TextStyle,
-    TimelineId, TitleAnchor, Track,
+    Clip, ClipKind, MediaItem, MediaKind, Project, TextAlign, TextStyle, TimelineId, TitleAnchor,
+    Track,
 };
 use strandcut_export::{
-    build_ffmpeg_args, discover_font, drawtext_filter, flatten_burn_text, flatten_subtitle_cues,
-    flatten_timeline, font_candidates, has_subtitles, run_export, ExportError, ExportSegment,
-    ExportSettings, ExportTitle,
+    build_ffmpeg_args, drawtext_filter, flatten_burn_text, flatten_subtitle_cues, flatten_timeline,
+    has_subtitles, run_export, ExportError, ExportSegment, ExportSettings, ExportTitle,
 };
+#[cfg(unix)]
+use strandcut_export::{discover_font, font_candidates};
 
 const BAD_TL: TimelineId = 999_999;
 
+#[cfg(unix)]
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "strandcut-export-edges-{tag}-{}-{}",

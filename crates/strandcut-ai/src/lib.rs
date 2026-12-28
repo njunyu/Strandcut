@@ -32,6 +32,7 @@ pub mod models;
 mod sha256;
 pub mod stabilize;
 #[cfg(test)]
+#[allow(dead_code)] // helpers used by unix-only tests are dead on Windows
 pub(crate) mod test_support;
 pub mod tts;
 pub mod upscale;
