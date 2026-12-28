@@ -450,14 +450,26 @@ pub fn discover_font(settings: &ExportSettings) -> Result<PathBuf> {
 }
 
 /// Escape a file path for use as an ffmpeg filter option value
-/// (fontfile=/textfile=). Filter syntax treats `\`, `:` and `'`
-/// specially; Windows drive letters (`C:\...`) must become
-/// `C\:/...`. Pure function, unit-tested with Windows-style paths.
+/// (fontfile=/textfile=). Filter option values are parsed twice,
+/// so the portable form is single-quoted with the drive colon
+/// escaped: `fontfile='C\:/Windows/Fonts/msyh.ttc'` (the
+/// unquoted `C\:/...` form is a parse error on Windows). An
+/// apostrophe is written as close-quote + `\\'` + reopen-quote,
+/// the same two-level escaping as stabilize's filter paths.
+/// Pure function, unit-tested with Windows-style paths.
 pub fn escape_filter_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('\\', "/")
-        .replace(':', "\\:")
-        .replace('\'', "\\'")
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let mut escaped = String::with_capacity(normalized.len() + 2);
+    escaped.push('\'');
+    for ch in normalized.chars() {
+        match ch {
+            ':' => escaped.push_str("\\:"),
+            '\'' => escaped.push_str("'\\\\\\''"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped.push('\'');
+    escaped
 }
 
 /// One drawtext filter for a title. Pure function.
@@ -1061,7 +1073,11 @@ mod tests {
         // Windows-style paths: drive colon and backslashes escaped.
         assert_eq!(
             escape_filter_path(Path::new(r"C:\Windows\Fonts\msyh.ttc")),
-            r"C\:/Windows/Fonts/msyh.ttc"
+            r"'C\:/Windows/Fonts/msyh.ttc'"
+        );
+        assert_eq!(
+            escape_filter_path(Path::new("/tmp/it's.txt")),
+            r#"'/tmp/it'\\\''s.txt'"#
         );
         let title = ExportTitle {
             // Every character that breaks inline drawtext text=.
@@ -1077,11 +1093,11 @@ mod tests {
         };
         let filter = drawtext_filter(&title, Path::new(r"C:\Windows\Fonts\msyh.ttc"));
         assert!(
-            filter.contains(r"fontfile=C\:/Windows/Fonts/msyh.ttc"),
+            filter.contains(r"fontfile='C\:/Windows/Fonts/msyh.ttc'"),
             "{filter}"
         );
         assert!(
-            filter.contains(r"textfile=C\:/Users/a b/title-0.txt"),
+            filter.contains(r"textfile='C\:/Users/a b/title-0.txt'"),
             "{filter}"
         );
         assert!(filter.contains("expansion=none"), "{filter}");
