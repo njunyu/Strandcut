@@ -23,7 +23,7 @@ jobs:
       - name: Install Windows FFmpeg (BtbN win64-gpl-shared 8.1)
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
+          $url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-shared-8.1.zip"
           Invoke-WebRequest $url -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
           $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
@@ -58,4 +58,3 @@ jobs:
             dist/strandcut-*-SHA256SUMS-windows.txt
             dist/strandcut-*-sbom.cdx.json
           if-no-files-found: error
-
