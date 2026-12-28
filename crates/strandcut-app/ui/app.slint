@@ -5,6 +5,7 @@
 // pushed in as properties/models from Rust, events go out as
 // callbacks; panes receive properties in / callbacks out.
 import { Theme } from "theme.slint";
+export { Theme }
 import { TitleBar } from "panes/title-bar.slint";
 import { RecoveryBanner } from "panes/recovery-banner.slint";
 import { LibraryPane } from "panes/library-pane.slint";
@@ -17,8 +18,9 @@ import { CanvasPanel } from "panes/canvas-panel.slint";
 import { ExportPanel } from "panes/export-panel.slint";
 import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
 import { AiToolPanel } from "panes/ai-tool-panel.slint";
-import { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView } from "types.slint";
-export { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView } from "types.slint";
+import { SettingsPanel } from "panes/settings-panel.slint";
+import { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView, ModelRowView } from "types.slint";
+export { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView, ModelRowView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -44,6 +46,19 @@ export component MainWindow inherits Window {
     in-out property <string> selected-label: "No clip selected";
     in-out property <bool> can-undo: false;
     in-out property <bool> snap-enabled: true;
+    // Inspector context section (tray/library driven).
+    in-out property <int> inspector-section: 0;
+    in-out property <int> audio-count: 0;
+    // Settings overlay + preferences.
+    in-out property <bool> settings-visible: false;
+    in-out property <bool> pref-click-seek: false;
+    in-out property <bool> pref-proxy: true;
+    in-out property <int> pref-log-level: 2;
+    in-out property <int> pref-accent: 0;
+    in-out property <[ModelRowView]> model-rows;
+    in-out property <int> model-busy-index: -1;
+    in-out property <string> model-progress: "";
+    in-out property <string> version-label: "";
     // Timeline viewport width, mirrored for fit-zoom callers.
     in-out property <length> timeline-width: 0px;
     in-out property <bool> can-redo: false;
@@ -322,6 +337,53 @@ export component MainWindow inherits Window {
     in-out property <string> t-snap: "Snapping";
     in-out property <string> t-zoom-in: "Zoom in";
     in-out property <string> t-zoom-out: "Zoom out";
+    in-out property <string> t-cat-media: "Media";
+    in-out property <string> t-cat-audio: "Audio";
+    in-out property <string> t-cat-text: "Text";
+    in-out property <string> t-cat-subtitles: "Subtitles";
+    in-out property <string> t-cat-transition: "Transition";
+    in-out property <string> t-cat-effects: "Effects";
+    in-out property <string> t-basic: "Basic";
+    in-out property <string> t-track-visible: "Track visible";
+    in-out property <string> t-track-muted: "Track muted";
+    in-out property <string> t-audio-empty: "No audio yet.";
+    in-out property <string> t-text-hint: "";
+    in-out property <string> t-transition-hint: "";
+    in-out property <string> t-effects-hint: "";
+    in-out property <string> t-settings: "Settings";
+    in-out property <string> t-set-general: "General";
+    in-out property <string> t-set-appearance: "Appearance";
+    in-out property <string> t-set-shortcuts: "Shortcuts";
+    in-out property <string> t-set-models: "Model downloads";
+    in-out property <string> t-set-about: "About";
+    in-out property <string> t-set-snap: "Timeline snapping";
+    in-out property <string> t-set-click-seek: "Clicking a clip moves the playhead";
+    in-out property <string> t-set-proxy: "Preview proxies";
+    in-out property <string> t-set-log-level: "Log level";
+    in-out property <string> t-set-accent: "Accent color";
+    in-out property <string> t-set-accent-blue: "Blue";
+    in-out property <string> t-set-accent-green: "Green";
+    in-out property <string> t-set-accent-purple: "Purple";
+    in-out property <string> t-set-theme-note: "";
+    in-out property <string> t-set-models-note: "";
+    in-out property <string> t-set-download: "Download";
+    in-out property <string> t-set-downloading: "Downloading…";
+    in-out property <string> t-set-delete-model: "Delete";
+    in-out property <string> t-set-model-ready: "Downloaded";
+    in-out property <string> t-set-model-missing: "Not downloaded";
+    in-out property <string> t-set-model-corrupt: "Corrupt";
+    in-out property <string> t-set-version: "Version";
+    in-out property <string> t-set-license: "";
+    in-out property <string> t-sc-play: "Play / pause";
+    in-out property <string> t-sc-split: "Split";
+    in-out property <string> t-sc-delete: "Delete clip";
+    in-out property <string> t-sc-ripple: "Ripple delete";
+    in-out property <string> t-sc-undo: "Undo";
+    in-out property <string> t-sc-redo: "Redo";
+    in-out property <string> t-sc-save: "Save";
+    in-out property <string> t-sc-home-end: "Start / end";
+    in-out property <string> t-sc-esc: "Cancel";
+    in-out property <string> t-sc-alt-snap: "Disable snapping";
 
     callback set-language(int);
     callback new-project();
@@ -400,12 +462,23 @@ export component MainWindow inherits Window {
     // Esc: cancel an in-progress clip drag.
     callback cancel-drag();
     callback toggle-snap();
+    callback toggle-track-visible(int);
+    callback toggle-track-muted(int);
+    callback open-settings();
+    callback set-pref-bool(int, bool);
+    callback set-log-level(int);
+    callback set-accent(int);
+    callback download-model(int);
+    callback delete-model(int);
+    callback cancel-model-download();
 
     FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape
                 && (root.canvas-panel-visible || root.export-panel-visible
-                    || root.ai-panel-visible || root.ai-tool-panel-visible)) {
+                    || root.ai-panel-visible || root.ai-tool-panel-visible
+                    || root.settings-visible)) {
+                root.settings-visible = false;
                 root.canvas-panel-visible = false;
                 root.export-panel-visible = false;
                 root.ai-panel-visible = false;
@@ -474,6 +547,7 @@ export component MainWindow inherits Window {
                 t-canvas <=> root.t-canvas;
                 t-export-mp4 <=> root.t-export-mp4;
                 t-cancel-export <=> root.t-cancel-export;
+                t-settings <=> root.t-settings;
                 new-project => { root.new-project(); }
                 open-project => { root.open-project(); }
                 save-project => { root.save-project(); }
@@ -482,6 +556,7 @@ export component MainWindow inherits Window {
                 open-canvas-settings => { root.open-canvas-settings(); }
                 open-export-settings => { root.open-export-settings(); }
                 cancel-export => { root.cancel-export(); }
+                open-settings => { root.open-settings(); }
             }
             if root.has-recovery: RecoveryBanner {
                 recovery-label <=> root.recovery-label;
@@ -497,6 +572,8 @@ export component MainWindow inherits Window {
                 padding-right: 6px;
                 LibraryPane {
                     assets <=> root.assets;
+                    audio-count <=> root.audio-count;
+                    transition-duration <=> root.transition-duration;
                     proxy-label <=> root.proxy-label;
                     t-import-media <=> root.t-import-media;
                     t-add-title <=> root.t-add-title;
@@ -514,6 +591,23 @@ export component MainWindow inherits Window {
                     t-media-library <=> root.t-media-library;
                     t-library-empty <=> root.t-library-empty;
                     t-library-hint <=> root.t-library-hint;
+                    t-cat-media <=> root.t-cat-media;
+                    t-cat-audio <=> root.t-cat-audio;
+                    t-cat-text <=> root.t-cat-text;
+                    t-cat-subtitles <=> root.t-cat-subtitles;
+                    t-cat-transition <=> root.t-cat-transition;
+                    t-cat-effects <=> root.t-cat-effects;
+                    t-audio-empty <=> root.t-audio-empty;
+                    t-text-hint <=> root.t-text-hint;
+                    t-transition-hint <=> root.t-transition-hint;
+                    t-effects-hint <=> root.t-effects-hint;
+                    t-transition-none <=> root.t-transition-none;
+                    t-transition-crossfade <=> root.t-transition-crossfade;
+                    t-transition-dip <=> root.t-transition-dip;
+                    t-add-brightness <=> root.t-add-brightness;
+                    t-add-contrast <=> root.t-add-contrast;
+                    t-add-saturation <=> root.t-add-saturation;
+                    t-add-blur <=> root.t-add-blur;
                     import-media => { root.import-media(); }
                     add-media-clip(a) => { root.add-media-clip(a); }
                     add-title => { root.add-title(); }
@@ -524,6 +618,9 @@ export component MainWindow inherits Window {
                     open-ai-tool(a) => { root.open-ai-tool(a); }
                     toggle-proxy => { root.toggle-proxy(); }
                     clear-proxies => { root.clear-proxies(); }
+                    select-section(a) => { root.inspector-section = a; }
+                    set-transition(a, b) => { root.set-transition(a, b); }
+                    add-effect(a) => { root.add-effect(a); }
                 }
                 PreviewPane {
                     timecode <=> root.timecode;
@@ -559,6 +656,8 @@ export component MainWindow inherits Window {
                 }
                 InspectorPane {
                     effects <=> root.effects;
+                    section <=> root.inspector-section;
+                    t-basic <=> root.t-basic;
                     selected-label <=> root.selected-label;
                     title-editor-visible <=> root.title-editor-visible;
                     title-editor-is-subtitle <=> root.title-editor-is-subtitle;
@@ -650,6 +749,12 @@ export component MainWindow inherits Window {
                 t-zoom-in <=> root.t-zoom-in;
                 t-zoom-out <=> root.t-zoom-out;
                 t-fit <=> root.t-fit;
+                section <=> root.inspector-section;
+                t-basic <=> root.t-basic;
+                t-speed <=> root.t-speed;
+                t-keyframes <=> root.t-keyframes;
+                t-transition <=> root.t-transition;
+                t-effects <=> root.t-effects;
                 timeline-width: root.timeline-width;
                 undo => { root.undo(); }
                 redo => { root.redo(); }
@@ -662,6 +767,7 @@ export component MainWindow inherits Window {
                 zoom-in => { root.zoom-in(); }
                 zoom-out => { root.zoom-out(); }
                 fit-zoom(a) => { root.fit-zoom(a); }
+                select-section(a) => { root.inspector-section = a; }
             }
             TimelinePane {
                 clips <=> root.clips;
@@ -676,12 +782,16 @@ export component MainWindow inherits Window {
                 has-snap-line <=> root.has-snap-line;
                 snap-line-x <=> root.snap-line-x;
                 timeline-cursor <=> root.timeline-cursor;
+                t-track-visible <=> root.t-track-visible;
+                t-track-muted <=> root.t-track-muted;
                 timeline-pointer-down(a, b, c) => { root.timeline-pointer-down(a, b, c); }
                 timeline-pointer-move(a, b, c) => { root.timeline-pointer-move(a, b, c); }
                 timeline-pointer-up(a, b, c) => { root.timeline-pointer-up(a, b, c); }
                 timeline-pointer-cancel => { root.timeline-pointer-cancel(); }
                 timeline-scroll(a, b, c, d) => { root.timeline-scroll(a, b, c, d); }
                 timeline-resized(a) => { root.timeline-width = a; root.timeline-resized(a); }
+                toggle-track-visible(a) => { root.toggle-track-visible(a); }
+                toggle-track-muted(a) => { root.toggle-track-muted(a); }
             }
             StatusBar {
                 status <=> root.status;
@@ -831,6 +941,63 @@ export component MainWindow inherits Window {
             ai-tool-start => { root.ai-tool-start(); }
             ai-tool-cancel => { root.ai-tool-cancel(); }
             ai-tool-delete-model => { root.ai-tool-delete-model(); }
+        }
+        if root.settings-visible: SettingsPanel {
+            settings-visible <=> root.settings-visible;
+            language-index <=> root.language-index;
+            pref-snap <=> root.snap-enabled;
+            pref-click-seek <=> root.pref-click-seek;
+            pref-proxy <=> root.pref-proxy;
+            pref-log-level <=> root.pref-log-level;
+            pref-accent <=> root.pref-accent;
+            model-rows <=> root.model-rows;
+            model-busy-index <=> root.model-busy-index;
+            model-progress <=> root.model-progress;
+            version-label <=> root.version-label;
+            t-settings <=> root.t-settings;
+            t-general <=> root.t-set-general;
+            t-appearance <=> root.t-set-appearance;
+            t-shortcuts <=> root.t-set-shortcuts;
+            t-models <=> root.t-set-models;
+            t-about <=> root.t-set-about;
+            t-language <=> root.t-language;
+            t-lang-system <=> root.t-lang-system;
+            t-snap <=> root.t-set-snap;
+            t-click-seek <=> root.t-set-click-seek;
+            t-proxy <=> root.t-set-proxy;
+            t-log-level <=> root.t-set-log-level;
+            t-accent <=> root.t-set-accent;
+            t-accent-blue <=> root.t-set-accent-blue;
+            t-accent-green <=> root.t-set-accent-green;
+            t-accent-purple <=> root.t-set-accent-purple;
+            t-theme-note <=> root.t-set-theme-note;
+            t-models-note <=> root.t-set-models-note;
+            t-download <=> root.t-set-download;
+            t-downloading <=> root.t-set-downloading;
+            t-delete-model <=> root.t-set-delete-model;
+            t-model-ready <=> root.t-set-model-ready;
+            t-model-missing <=> root.t-set-model-missing;
+            t-model-corrupt <=> root.t-set-model-corrupt;
+            t-version <=> root.t-set-version;
+            t-license <=> root.t-set-license;
+            t-close <=> root.t-close;
+            t-sc-play <=> root.t-sc-play;
+            t-sc-split <=> root.t-sc-split;
+            t-sc-delete <=> root.t-sc-delete;
+            t-sc-ripple <=> root.t-sc-ripple;
+            t-sc-undo <=> root.t-sc-undo;
+            t-sc-redo <=> root.t-sc-redo;
+            t-sc-save <=> root.t-sc-save;
+            t-sc-home-end <=> root.t-sc-home-end;
+            t-sc-esc <=> root.t-sc-esc;
+            t-sc-alt-snap <=> root.t-sc-alt-snap;
+            set-language(a) => { root.set-language(a); }
+            set-pref-bool(a, b) => { root.set-pref-bool(a, b); }
+            set-log-level(a) => { root.set-log-level(a); }
+            set-accent(a) => { root.set-accent(a); }
+            download-model(a) => { root.download-model(a); }
+            delete-model(a) => { root.delete-model(a); }
+            cancel-model-download => { root.cancel-model-download(); }
         }
     }
 }

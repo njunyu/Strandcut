@@ -21,7 +21,9 @@ export global Theme {
     out property <color> badge-bg: #00000099;
     out property <color> tooltip-bg: #101010;
     // Accent / primary
-    out property <color> primary: #3a6ea5;
+    // Accent (Settings > Appearance sets this from Rust;
+    // default brand blue).
+    in-out property <color> primary: #3a6ea5;
     out property <color> primary-hover: #4a80b8;
     out property <color> primary-pressed: #2f5c8a;
     out property <color> accent-warn: #ffd97a;

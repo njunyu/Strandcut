@@ -255,6 +255,86 @@ pub fn save_language_preference_to(path: &Path, pref: LangPref) -> Result<(), St
     std::fs::write(path, lines.join("\n") + "\n").map_err(|e| e.to_string())
 }
 
+/// App preferences beyond language, same `key=value` file.
+/// Defaults match the pre-settings behaviour (snap on, proxies
+/// on, click-selects-only, info logging, blue accent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppPrefs {
+    pub snap: bool,
+    pub click_seek: bool,
+    pub proxy: bool,
+    /// 0 error, 1 warn, 2 info, 3 debug.
+    pub log_level: i32,
+    /// 0 blue, 1 green, 2 purple.
+    pub accent: i32,
+}
+
+impl Default for AppPrefs {
+    fn default() -> Self {
+        AppPrefs {
+            snap: true,
+            click_seek: false,
+            proxy: true,
+            log_level: 2,
+            accent: 0,
+        }
+    }
+}
+
+pub fn parse_app_prefs(text: &str) -> AppPrefs {
+    let mut prefs = AppPrefs::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        match (key.trim(), value.trim()) {
+            ("snap", v) => prefs.snap = v != "0",
+            ("click_seek", v) => prefs.click_seek = v == "1",
+            ("proxy", v) => prefs.proxy = v != "0",
+            ("log_level", v) => {
+                if let Ok(n) = v.parse::<i32>() {
+                    prefs.log_level = n.clamp(0, 3);
+                }
+            }
+            ("accent", v) => {
+                if let Ok(n) = v.parse::<i32>() {
+                    prefs.accent = n.clamp(0, 2);
+                }
+            }
+            _ => {}
+        }
+    }
+    prefs
+}
+
+pub fn load_app_prefs() -> AppPrefs {
+    match preferences_path().and_then(|path| std::fs::read_to_string(path).ok()) {
+        Some(text) => parse_app_prefs(&text),
+        None => AppPrefs::default(),
+    }
+}
+
+/// Persist one preference key, preserving other lines.
+pub fn save_pref(key: &str, value: &str) -> Result<(), String> {
+    let path = preferences_path().ok_or_else(|| "no config directory".to_string())?;
+    let prefix = format!("{key}=");
+    let mut lines: Vec<String> = std::fs::read_to_string(&path)
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.trim_start().starts_with(&prefix))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    lines.push(format!("{key}={value}"));
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
 pub fn save_language_preference(pref: LangPref) -> Result<(), String> {
     let path = preferences_path().ok_or_else(|| "no config directory".to_string())?;
     save_language_preference_to(&path, pref)
@@ -399,6 +479,53 @@ string_table! {
     LibraryHint => "Click an item to append it to the timeline.", "点击素材将其追加到时间线。";
     InspectorEmpty => "Select a clip to edit its properties.", "选中片段后在此编辑属性。";
     JumpStart => "Go to start", "跳到开头";
+    CatMedia => "Media", "媒体";
+    CatAudio => "Audio", "音频";
+    CatText => "Text", "文本";
+    CatSubtitles => "Subtitles", "字幕";
+    CatTransition => "Transition", "转场";
+    CatEffects => "Effects", "效果";
+    BasicProps => "Basic", "基本";
+    TrackVisible => "Track visible", "轨道可见";
+    TrackMuted => "Track muted", "轨道静音";
+    AudioEmpty => "No audio yet. Import an audio file.", "暂无音频，导入音频文件。";
+    TextHint => "Add a title at the playhead; edit it in the inspector.", "在播放头添加标题，在属性栏编辑。";
+    TransitionHint => "Select a clip, then pick the transition into it. Duration lives in the inspector.", "选中片段后选择进入它的转场，时长在属性栏调整。";
+    EffectsHint => "Select a clip, then add an effect. Values live in the inspector.", "选中片段后添加效果，参数在属性栏调整。";
+    Settings => "Settings", "设置";
+    SetGeneral => "General", "通用";
+    SetAppearance => "Appearance", "外观";
+    SetShortcuts => "Shortcuts", "快捷键";
+    SetModels => "Model downloads", "模型下载";
+    SetAbout => "About", "关于";
+    SetSnap => "Timeline snapping", "时间线吸附";
+    SetClickSeek => "Clicking a clip moves the playhead", "点击片段移动播放头";
+    SetProxy => "Preview proxies for large media", "大素材预览代理";
+    SetLogLevel => "Log level", "日志级别";
+    SetAccent => "Accent color", "强调色";
+    SetAccentBlue => "Blue", "蓝";
+    SetAccentGreen => "Green", "绿";
+    SetAccentPurple => "Purple", "紫";
+    SetThemeNote => "Theme: dark (the only theme for now). Accent applies to selected tools and clips.", "主题：深色（目前唯一主题）。强调色作用于选中工具与片段。";
+    SetModelsNote => "Models download only when you click Download; size and SHA-256 are verified against the catalog. Nothing is bundled or auto-downloaded.", "模型仅在点击下载时获取，按目录校验大小与 SHA-256。不随包分发、不自动下载。";
+    SetDownload => "Download", "下载";
+    SetDownloading => "Downloading…", "下载中…";
+    SetDeleteModel => "Delete", "删除";
+    SetModelReady => "Downloaded", "已下载";
+    SetModelMissing => "Not downloaded", "未下载";
+    SetModelCorrupt => "Corrupt — re-download", "已损坏，需重新下载";
+    SetVersion => "Version", "版本";
+    SetLicense => "License: AGPL-3.0-or-later. Third-party notices in the bundled NOTICE file.", "许可证：AGPL-3.0-or-later。第三方声明见随包 NOTICE 文件。";
+    ScPlay => "Play / pause", "播放 / 暂停";
+    ScSplit => "Split clip at playhead", "在播放头分割片段";
+    ScDelete => "Delete clip", "删除片段";
+    ScRipple => "Ripple delete", "波纹删除";
+    ScUndo => "Undo", "撤销";
+    ScRedo => "Redo", "重做";
+    ScSave => "Save project", "保存工程";
+    ScHomeEnd => "Playhead to start / end", "播放头到开头 / 结尾";
+    ScEsc => "Cancel drag / close panel", "取消拖拽 / 关闭面板";
+    ScAltSnap => "Disable snapping while dragging", "拖拽时临时关闭吸附";
     JumpEnd => "Go to end", "跳到结尾";
     // Title editor row
     TitleLabel => "Title:", "标题：";
@@ -991,5 +1118,24 @@ mod tests {
         assert_eq!(track_display_name(Lang::En, "Track 2"), "Track 2");
         assert_eq!(proxy_badge(Lang::Zh, "proxy failed"), "代理失败");
         assert_eq!(effect_label(Lang::Zh, "saturation"), "饱和度");
+    }
+    #[test]
+    fn app_prefs_parse_defaults_and_clamps() {
+        assert_eq!(parse_app_prefs(""), AppPrefs::default());
+        let prefs =
+            parse_app_prefs("language=zh\nsnap=0\nclick_seek=1\nproxy=0\nlog_level=3\naccent=2\n");
+        assert_eq!(
+            prefs,
+            AppPrefs {
+                snap: false,
+                click_seek: true,
+                proxy: false,
+                log_level: 3,
+                accent: 2,
+            }
+        );
+        let clamped = parse_app_prefs("log_level=99\naccent=-1\nunknown=x\n");
+        assert_eq!(clamped.log_level, 3);
+        assert_eq!(clamped.accent, 0);
     }
 }

@@ -19,7 +19,10 @@ export component IconButton inherits Rectangle {
     in property <string> tooltip: root.label;
     in property <bool> enabled: true;
     in property <bool> primary: false;
-    // Toggle state (e.g. snapping): accent ring + lighter bg.
+    // Toggle/selected state (snapping, active tool/category):
+    // brand-primary background, the ONLY resting background an
+    // icon button gets — unselected buttons are flat
+    // (transparent), hover shows a faint wash.
     in property <bool> checked: false;
     // Right-edge buttons: align the tooltip to the button's
     // right edge so it does not overflow the window.
@@ -33,14 +36,13 @@ export component IconButton inherits Rectangle {
         : root.label == "" ? Theme.tool-button-size
         : content.preferred-width;
     border-radius: Theme.radius-m;
-    border-width: root.checked ? 1px : 0px;
-    border-color: Theme.accent-light;
-    background: root.primary
+    border-width: 0px;
+    background: root.primary || root.checked
         ? (touch.pressed ? Theme.primary-pressed
             : touch.has-hover ? Theme.primary-hover : Theme.primary)
         : touch.pressed ? Theme.bg-pressed
-        : touch.has-hover || root.checked ? Theme.bg-hover-strong
-        : Theme.bg-button;
+        : touch.has-hover ? Theme.bg-hover
+        : transparent;
     opacity: root.enabled ? 1.0 : 0.45;
     accessible-role: button;
     accessible-label: root.tooltip;
@@ -56,7 +58,7 @@ export component IconButton inherits Rectangle {
                 source: root.icon;
                 width: root.label == "" ? Theme.icon-l : Theme.icon-m;
                 height: root.label == "" ? Theme.icon-l : Theme.icon-m;
-                colorize: root.checked ? Theme.accent-light : Theme.text-primary;
+                colorize: Theme.text-primary;
             }
         }
         if root.label != "": Text {

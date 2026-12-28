@@ -20,6 +20,7 @@ export component TitleBar inherits HorizontalLayout {
     in-out property <string> t-canvas;
     in-out property <string> t-export-mp4;
     in-out property <string> t-cancel-export;
+    in-out property <string> t-settings;
     callback new-project();
     callback open-project();
     callback save-project();
@@ -28,6 +29,7 @@ export component TitleBar inherits HorizontalLayout {
     callback open-canvas-settings();
     callback open-export-settings();
     callback cancel-export();
+    callback open-settings();
 
     padding: Theme.space-s;
     spacing: Theme.space-s;
@@ -132,6 +134,12 @@ export component TitleBar inherits HorizontalLayout {
         icon: @image-url("../icons/x.svg");
         tooltip: root.t-cancel-export;
         clicked => { root.cancel-export(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/settings.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-settings;
+        clicked => { root.open-settings(); }
     }
     ToolButton {
         icon: @image-url("../icons/download.svg");

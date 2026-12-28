@@ -36,6 +36,19 @@ export struct EffectView {
 export struct TrackView {
     label: string,
     y: length,
+    // Model track index (display rows are reordered: media
+    // first, then titles/subtitles/voiceover).
+    index: int,
+    visible: bool,
+    muted: bool,
+}
+
+// One AI model row in Settings > Models.
+export struct ModelRowView {
+    name: string,
+    detail: string,
+    // 0 missing, 1 ready, 2 corrupt.
+    state: int,
 }
 
 export struct AssetView {

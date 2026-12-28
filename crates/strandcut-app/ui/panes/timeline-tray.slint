@@ -23,6 +23,12 @@ export component TimelineTray inherits HorizontalLayout {
     in-out property <string> t-zoom-in;
     in-out property <string> t-zoom-out;
     in-out property <string> t-fit;
+    in-out property <int> section;
+    in-out property <string> t-basic;
+    in-out property <string> t-speed;
+    in-out property <string> t-keyframes;
+    in-out property <string> t-transition;
+    in-out property <string> t-effects;
     callback undo();
     callback redo();
     callback split-clip();
@@ -34,6 +40,7 @@ export component TimelineTray inherits HorizontalLayout {
     callback zoom-in();
     callback zoom-out();
     callback fit-zoom(length);
+    callback select-section(int);
 
     padding-left: Theme.space-s;
     padding-right: Theme.space-s;
@@ -71,12 +78,46 @@ export component TimelineTray inherits HorizontalLayout {
     ToolButton {
         icon: @image-url("../icons/type.svg");
         tooltip: root.t-add-title;
-        clicked => { root.add-title(); }
+        checked: root.section == 5;
+        clicked => { root.add-title(); root.select-section(5); }
     }
     ToolButton {
         icon: @image-url("../icons/captions.svg");
         tooltip: root.t-add-subtitle;
-        clicked => { root.add-subtitle(); }
+        clicked => { root.add-subtitle(); root.select-section(5); }
+    }
+    Separator { }
+    // Inspector-section tools: click shows the property group
+    // in the inspector (selected = brand background).
+    ToolButton {
+        icon: @image-url("../icons/sliders-horizontal.svg");
+        tooltip: root.t-basic;
+        checked: root.section == 0;
+        clicked => { root.select-section(0); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/gauge.svg");
+        tooltip: root.t-speed;
+        checked: root.section == 1;
+        clicked => { root.select-section(1); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/diamond.svg");
+        tooltip: root.t-keyframes;
+        checked: root.section == 2;
+        clicked => { root.select-section(2); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/blend.svg");
+        tooltip: root.t-transition;
+        checked: root.section == 3;
+        clicked => { root.select-section(3); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/sparkles.svg");
+        tooltip: root.t-effects;
+        checked: root.section == 4;
+        clicked => { root.select-section(4); }
     }
     Rectangle { horizontal-stretch: 1; }
     Text {

@@ -32,6 +32,16 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
+    /// Severity rank: lower is more severe.
+    pub fn rank(self) -> u8 {
+        match self {
+            LogLevel::Error => 0,
+            LogLevel::Warn => 1,
+            LogLevel::Info => 2,
+            LogLevel::Debug => 3,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             LogLevel::Error => "error",
@@ -182,9 +192,30 @@ fn rotate(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Minimum level written by [`log`] (Settings > General).
+/// Default Info; Debug is opt-in.
+static MIN_LOG_RANK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+pub fn set_min_log_level(level: LogLevel) {
+    MIN_LOG_RANK.store(level.rank(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn min_log_level() -> LogLevel {
+    match MIN_LOG_RANK.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => LogLevel::Error,
+        1 => LogLevel::Warn,
+        3 => LogLevel::Debug,
+        _ => LogLevel::Info,
+    }
+}
+
 /// Log to the default log directory; silently no-ops when no data
-/// directory can be resolved. Never panics.
+/// directory can be resolved or the level is below the configured
+/// minimum. Never panics.
 pub fn log(level: LogLevel, target: &str, msg: &str) {
+    if level.rank() > MIN_LOG_RANK.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     if let Some(dir) = log_dir() {
         let _ = append_log(&dir, level, target, msg);
     }

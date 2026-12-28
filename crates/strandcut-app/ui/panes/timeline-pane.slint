@@ -23,6 +23,10 @@ export component TimelinePane inherits Rectangle {
     callback timeline-pointer-cancel();
     callback timeline-scroll(length, length, bool, length);
     callback timeline-resized(length);
+    callback toggle-track-visible(int);
+    callback toggle-track-muted(int);
+    in-out property <string> t-track-visible;
+    in-out property <string> t-track-muted;
     height: root.timeline-height;
     background: Theme.bg-pane;
     clip: true;
@@ -39,9 +43,9 @@ export component TimelinePane inherits Rectangle {
         background: Theme.bg-row;
     }
     for track in root.tracks: Text {
-        x: 8px;
+        x: 6px;
         y: track.y + 14px;
-        width: 84px;
+        width: 40px;
         text: track.label;
         color: Theme.text-track;
         font-size: 12px;
@@ -199,6 +203,58 @@ export component TimelinePane inherits Rectangle {
                 event.delta-x, event.delta-y,
                 event.modifiers.shift, root.width);
             return accept;
+        }
+    }
+
+    // Track-header eye / speaker toggles (flat icons; dimmed
+    // when the track is hidden/muted). Above the scrub surface
+    // so clicks land here, not on scrubbing.
+    for track in root.tracks: Rectangle {
+        x: 46px;
+        y: track.y + 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: Theme.radius-s;
+        background: eye-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-track-visible;
+        Image {
+            x: 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            source: track.visible
+                ? @image-url("../icons/eye.svg")
+                : @image-url("../icons/eye-off.svg");
+            colorize: track.visible ? Theme.text-secondary : Theme.text-faint;
+        }
+        eye-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-track-visible(track.index); }
+        }
+    }
+    for track in root.tracks: Rectangle {
+        x: 70px;
+        y: track.y + 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: Theme.radius-s;
+        background: mute-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-track-muted;
+        Image {
+            x: 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            source: track.muted
+                ? @image-url("../icons/volume-x.svg")
+                : @image-url("../icons/volume-2.svg");
+            colorize: track.muted ? Theme.text-faint : Theme.text-secondary;
+        }
+        mute-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-track-muted(track.index); }
         }
     }
 }

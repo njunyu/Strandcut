@@ -71,3 +71,33 @@ Concat `.slint` code, icon assets, or UI copy were copied.
   clip badges (unchanged).
 - Dirty marker: project label in the title bar and status bar.
 - Canvas settings: title-bar button + overlay panel (unchanged).
+
+## 2026-12-28 UI restructure (user-directed)
+
+- Timeline display rows: media tracks pinned at the top, then
+  Titles / Subtitles / Voiceover. Display-only reorder
+  (`display_track_order`); compositing keeps model order
+  (index 0 topmost), so titles still render above video.
+  Track headers carry eye (visible) / speaker (muted) toggles
+  wired to the undoable `SetTrackFlags` command. No lock
+  toggle: the model has no locked flag, so none is faked.
+- Library categories: Media / Audio / Text / Subtitles /
+  Transition / Effects (real functions only; no sticker or
+  filter placeholder tabs). AI entries live in their
+  category (captions→Subtitles, TTS/denoise→Audio,
+  matte/upscale/stabilize→Effects). Transition/Effects
+  categories act on the selected clip and open the matching
+  inspector section.
+- Inspector is a context panel: sections Basic / Speed /
+  Keyframes / Transition / Effects / Text, switched from the
+  editing tray or library categories; Basic is the default.
+- Editing tray holds all clip tools; icon buttons are flat
+  (transparent) until hovered, and the selected tool/category
+  carries the brand-primary background.
+- Settings overlay (title-bar gear): General (language,
+  snapping, click-to-seek, proxies, log level), Appearance
+  (accent color; dark is the only theme, stated in-panel),
+  Shortcuts (read-only list), Model downloads (whole AI
+  catalog, explicit download/delete, SHA-256 verified, never
+  auto-download), About (version/license). Preferences
+  persist in `preferences.txt` next to the language key.

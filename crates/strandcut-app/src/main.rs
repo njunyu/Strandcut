@@ -123,6 +123,10 @@ struct AppState {
     /// Timeline drag snapping toggle (tray magnet button;
     /// Alt during a drag also disables snapping momentarily).
     snap_enabled: bool,
+    /// Settings > General: clicking a clip also moves playhead.
+    click_seek: bool,
+    /// Settings > Models download worker events.
+    model_events: Option<std::sync::mpsc::Receiver<ModelEvent>>,
     pointer: PointerMode,
     /// Subprocess preview cache (default build; unused with libav).
     #[cfg_attr(feature = "libav", allow(dead_code))]
@@ -192,6 +196,11 @@ enum AiToolOutcome {
     },
 }
 
+enum ModelEvent {
+    Progress(String),
+    Done(Result<(), String>),
+}
+
 enum AiToolEvent {
     Progress(String),
     Done(Result<AiToolOutcome, String>),
@@ -227,6 +236,13 @@ fn main() -> Result<(), slint::PlatformError> {
     // UI language: persisted preference, default follow system.
     let lang_pref = i18n::load_language_preference();
     let lang = lang_pref.resolve();
+    let prefs = i18n::load_app_prefs();
+    strandcut_core::diag::set_min_log_level(match prefs.log_level {
+        0 => strandcut_core::diag::LogLevel::Error,
+        1 => strandcut_core::diag::LogLevel::Warn,
+        3 => strandcut_core::diag::LogLevel::Debug,
+        _ => strandcut_core::diag::LogLevel::Info,
+    });
     // Optional argv[1]: project file to open (Windows file
     // association will pass the double-clicked .strandcut.json here).
     let initial_session = match std::env::args().nth(1) {
@@ -242,7 +258,9 @@ fn main() -> Result<(), slint::PlatformError> {
         scroll_offset_secs: 0.0,
         viewport_width_px: 1280.0,
         follow_playhead: true,
-        snap_enabled: true,
+        snap_enabled: prefs.snap,
+        click_seek: prefs.click_seek,
+        model_events: None,
         pointer: PointerMode::Idle,
         frame_cache: FrameCache::new().expect("preview cache dir"),
         debouncer: ScrubDebouncer::new(Duration::from_millis(80)),
@@ -273,6 +291,18 @@ fn main() -> Result<(), slint::PlatformError> {
 
     wire_callbacks(&window, &state);
     apply_language(&window, &state.borrow());
+    {
+        let mut st = state.borrow_mut();
+        st.proxies.set_enabled(prefs.proxy);
+        window.set_snap_enabled(prefs.snap);
+        window.set_pref_click_seek(prefs.click_seek);
+        window.set_pref_proxy(prefs.proxy);
+        window.set_pref_log_level(prefs.log_level);
+        window.set_pref_accent(prefs.accent);
+        window.set_version_label(env!("CARGO_PKG_VERSION").into());
+        apply_accent(&window, prefs.accent);
+        refresh(&window, &mut st);
+    }
     // Unsaved-changes prompt on window close (Save / Discard /
     // Cancel). Slint's close-requested can keep the window shown;
     // verified at compile level here, real interaction needs a
@@ -379,6 +409,7 @@ fn tick(window: &MainWindow, state: &Shared) {
     // Proxy state transitions: badges + seamless preview switch.
     poll_proxies(window, &mut st);
     poll_ai(window, &mut st);
+    poll_model_download(window, &mut st);
     poll_ai_tool(window, &mut st);
 
     // Autosave debounce (2s after last edit, see autosave.rs).
@@ -711,6 +742,84 @@ fn set_status(window: &MainWindow, message: impl Into<String>) {
 /// Push every `t-*` UI string for the current language and
 /// refresh dynamic labels. Language switching is immediate:
 /// no restart, model/project state untouched.
+/// Settings > Appearance accent: brand blue / green / purple.
+/// Only Theme.primary changes (selected tools/clips/tabs).
+fn apply_accent(window: &MainWindow, accent: i32) {
+    let color = match accent {
+        1 => slint::Color::from_rgb_u8(0x2e, 0x8b, 0x57),
+        2 => slint::Color::from_rgb_u8(0x7a, 0x4a, 0x9e),
+        _ => slint::Color::from_rgb_u8(0x3a, 0x6e, 0xa5),
+    };
+    window.global::<Theme>().set_primary(color);
+}
+
+/// Settings > Models rows: whisper tiers + multi-file models,
+/// state from the catalog status checks (size-pinned).
+fn refresh_model_rows(window: &MainWindow) {
+    let dir = strandcut_ai::models_dir();
+    let mut rows: Vec<ModelRowView> = Vec::new();
+    for model in &strandcut_ai::SPEECH_MODELS {
+        let status = dir
+            .as_ref()
+            .map(|d| strandcut_ai::model_status(d, model))
+            .unwrap_or(strandcut_ai::ModelStatus::Missing);
+        rows.push(ModelRowView {
+            name: format!("Whisper {} ({})", model.label, model.params).into(),
+            detail: model.size_label().into(),
+            state: match status {
+                strandcut_ai::ModelStatus::Ready => 1,
+                strandcut_ai::ModelStatus::Corrupt { .. } => 2,
+                strandcut_ai::ModelStatus::Missing => 0,
+            },
+        });
+    }
+    for model in &strandcut_ai::AI_MODELS {
+        let status = dir
+            .as_ref()
+            .map(|d| strandcut_ai::ai_model_status(d, model))
+            .unwrap_or(strandcut_ai::ModelStatus::Missing);
+        rows.push(ModelRowView {
+            name: model.label.into(),
+            detail: model.size_label().into(),
+            state: match status {
+                strandcut_ai::ModelStatus::Ready => 1,
+                strandcut_ai::ModelStatus::Corrupt { .. } => 2,
+                strandcut_ai::ModelStatus::Missing => 0,
+            },
+        });
+    }
+    window.set_model_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+fn poll_model_download(window: &MainWindow, st: &mut AppState) {
+    let Some(receiver) = &st.model_events else {
+        return;
+    };
+    let mut done = None;
+    loop {
+        match receiver.try_recv() {
+            Ok(ModelEvent::Progress(message)) => {
+                window.set_model_progress(message.into());
+            }
+            Ok(ModelEvent::Done(result)) => {
+                done = Some(result);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    let Some(result) = done else { return };
+    st.model_events = None;
+    window.set_model_busy_index(-1);
+    window.set_model_progress("".into());
+    refresh_model_rows(window);
+    refresh_ai_panel(window, st);
+    match result {
+        Ok(()) => set_status(window, i18n::tr(st.lang, Key::SetModelReady)),
+        Err(message) => set_status(window, &message),
+    }
+}
+
 fn apply_language(window: &MainWindow, st: &AppState) {
     let lang = st.lang;
     let t = |key: Key| -> slint::SharedString { i18n::tr(lang, key).into() };
@@ -784,6 +893,53 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_snap(t(Key::Snap));
     window.set_t_zoom_in(t(Key::ZoomIn));
     window.set_t_zoom_out(t(Key::ZoomOut));
+    window.set_t_cat_media(t(Key::CatMedia));
+    window.set_t_cat_audio(t(Key::CatAudio));
+    window.set_t_cat_text(t(Key::CatText));
+    window.set_t_cat_subtitles(t(Key::CatSubtitles));
+    window.set_t_cat_transition(t(Key::CatTransition));
+    window.set_t_cat_effects(t(Key::CatEffects));
+    window.set_t_basic(t(Key::BasicProps));
+    window.set_t_track_visible(t(Key::TrackVisible));
+    window.set_t_track_muted(t(Key::TrackMuted));
+    window.set_t_audio_empty(t(Key::AudioEmpty));
+    window.set_t_text_hint(t(Key::TextHint));
+    window.set_t_transition_hint(t(Key::TransitionHint));
+    window.set_t_effects_hint(t(Key::EffectsHint));
+    window.set_t_settings(t(Key::Settings));
+    window.set_t_set_general(t(Key::SetGeneral));
+    window.set_t_set_appearance(t(Key::SetAppearance));
+    window.set_t_set_shortcuts(t(Key::SetShortcuts));
+    window.set_t_set_models(t(Key::SetModels));
+    window.set_t_set_about(t(Key::SetAbout));
+    window.set_t_set_snap(t(Key::SetSnap));
+    window.set_t_set_click_seek(t(Key::SetClickSeek));
+    window.set_t_set_proxy(t(Key::SetProxy));
+    window.set_t_set_log_level(t(Key::SetLogLevel));
+    window.set_t_set_accent(t(Key::SetAccent));
+    window.set_t_set_accent_blue(t(Key::SetAccentBlue));
+    window.set_t_set_accent_green(t(Key::SetAccentGreen));
+    window.set_t_set_accent_purple(t(Key::SetAccentPurple));
+    window.set_t_set_theme_note(t(Key::SetThemeNote));
+    window.set_t_set_models_note(t(Key::SetModelsNote));
+    window.set_t_set_download(t(Key::SetDownload));
+    window.set_t_set_downloading(t(Key::SetDownloading));
+    window.set_t_set_delete_model(t(Key::SetDeleteModel));
+    window.set_t_set_model_ready(t(Key::SetModelReady));
+    window.set_t_set_model_missing(t(Key::SetModelMissing));
+    window.set_t_set_model_corrupt(t(Key::SetModelCorrupt));
+    window.set_t_set_version(t(Key::SetVersion));
+    window.set_t_set_license(t(Key::SetLicense));
+    window.set_t_sc_play(t(Key::ScPlay));
+    window.set_t_sc_split(t(Key::ScSplit));
+    window.set_t_sc_delete(t(Key::ScDelete));
+    window.set_t_sc_ripple(t(Key::ScRipple));
+    window.set_t_sc_undo(t(Key::ScUndo));
+    window.set_t_sc_redo(t(Key::ScRedo));
+    window.set_t_sc_save(t(Key::ScSave));
+    window.set_t_sc_home_end(t(Key::ScHomeEnd));
+    window.set_t_sc_esc(t(Key::ScEsc));
+    window.set_t_sc_alt_snap(t(Key::ScAltSnap));
     window.set_t_title_label(t(Key::TitleLabel));
     window.set_t_subtitle_label(t(Key::SubtitleLabel));
     window.set_t_title_placeholder(t(Key::TitlePlaceholder));
@@ -1120,20 +1276,28 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     let mut track_count = 0;
     if let Ok(timeline) = session.project().active_timeline() {
         track_count = timeline.tracks.len();
-        for (index, track) in timeline.tracks.iter().enumerate() {
+        // Display rows: media tracks on top, then titles /
+        // subtitles / voiceover (model order unchanged).
+        let order = strandcut_app::session::display_track_order(timeline);
+        let row_of = |model_index: usize| order.iter().position(|&i| i == model_index).unwrap_or(0);
+        for (row, &index) in order.iter().enumerate() {
+            let track = &timeline.tracks[index];
             tracks.push(TrackView {
                 label: i18n::track_display_name(st.lang, &track.name).into(),
-                y: geometry::track_row_y(index),
+                y: geometry::track_row_y(row),
+                index: index as i32,
+                visible: track.visible,
+                muted: track.muted,
             });
             for clip in track.clips_sorted() {
                 let (start, duration, row, dragging) = match &drag_preview {
                     Some(drag) if drag.clip_id == clip.id => (
                         drag.preview.0,
                         drag.preview.1,
-                        drag.preview_track_index,
+                        row_of(drag.preview_track_index),
                         true,
                     ),
-                    _ => (clip.start_secs, clip.duration_secs, index, false),
+                    _ => (clip.start_secs, clip.duration_secs, row, false),
                 };
                 // Cull clips fully outside the visible window.
                 if start + duration < offset || start > visible_end {
@@ -1220,6 +1384,7 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
             }
         })
         .collect();
+    window.set_audio_count(assets.iter().filter(|a| a.kind == 1).count() as i32);
     window.set_assets(ModelRc::new(VecModel::from(assets)));
     window.set_clips(ModelRc::new(VecModel::from(clips)));
     window.set_keyframe_markers(ModelRc::new(VecModel::from(markers)));
@@ -3028,6 +3193,8 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     on!(on_toggle_proxy, |window: &MainWindow, st: &mut AppState| {
         let enabled = !st.proxies.is_enabled();
         st.proxies.set_enabled(enabled);
+        window.set_pref_proxy(enabled);
+        let _ = i18n::save_pref("proxy", if enabled { "1" } else { "0" });
         if enabled {
             request_proxies(st);
         }
@@ -3165,7 +3332,189 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     on!(on_toggle_snap, |window: &MainWindow, st: &mut AppState| {
         st.snap_enabled = !st.snap_enabled;
         window.set_snap_enabled(st.snap_enabled);
+        let _ = i18n::save_pref("snap", if st.snap_enabled { "1" } else { "0" });
     });
+
+    // Track-header eye / speaker toggles (undoable command).
+    for visible in [true, false] {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let handler = move |index: i32| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            match st.session.toggle_track_flag(index.max(0) as usize, visible) {
+                Ok(()) => after_edit(&window, &mut st),
+                Err(message) => set_status(&window, i18n::localize_error(st.lang, &message)),
+            }
+        };
+        if visible {
+            window.on_toggle_track_visible(handler);
+        } else {
+            window.on_toggle_track_muted(handler);
+        }
+    }
+
+    on!(
+        on_open_settings,
+        |window: &MainWindow, st: &mut AppState| {
+            refresh_model_rows(window);
+            window.set_settings_visible(true);
+            let _ = st;
+        }
+    );
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_pref_bool(move |key, value| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let name = match key {
+                0 => {
+                    st.snap_enabled = value;
+                    window.set_snap_enabled(value);
+                    "snap"
+                }
+                1 => {
+                    st.click_seek = value;
+                    "click_seek"
+                }
+                _ => {
+                    st.proxies.set_enabled(value);
+                    if value {
+                        request_proxies(&mut st);
+                    }
+                    st.proxy_summary = String::new();
+                    "proxy"
+                }
+            };
+            let _ = i18n::save_pref(name, if value { "1" } else { "0" });
+            refresh(&window, &mut st);
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_log_level(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let _st = state.borrow_mut();
+            strandcut_core::diag::set_min_log_level(match index {
+                0 => strandcut_core::diag::LogLevel::Error,
+                1 => strandcut_core::diag::LogLevel::Warn,
+                3 => strandcut_core::diag::LogLevel::Debug,
+                _ => strandcut_core::diag::LogLevel::Info,
+            });
+            let _ = i18n::save_pref("log_level", &index.to_string());
+            window.set_pref_log_level(index);
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_accent(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let _st = state.borrow_mut();
+            apply_accent(&window, index);
+            let _ = i18n::save_pref("accent", &index.to_string());
+            window.set_pref_accent(index);
+        });
+    }
+
+    // Settings > Models: explicit download only (click =
+    // confirmation, size shown in the row), catalog-verified
+    // by strandcut-ai; delete removes files + partials.
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_download_model(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            if st.model_events.is_some() {
+                return;
+            }
+            let Some(dir) = strandcut_ai::models_dir() else {
+                set_status(&window, i18n::tr(st.lang, Key::AiModelCorrupt));
+                return;
+            };
+            st.ai_cancel
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            let cancel = st.ai_cancel.clone();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            st.model_events = Some(receiver);
+            window.set_model_busy_index(index);
+            let idx = index.max(0) as usize;
+            std::thread::spawn(move || {
+                let progress_sender = sender.clone();
+                let mut progress = move |phase: strandcut_ai::DownloadPhase| {
+                    let message = match phase {
+                        strandcut_ai::DownloadPhase::Downloading { received, total } => format!(
+                            "{:.0} / {:.0} MB",
+                            received as f64 / 1_000_000.0,
+                            total as f64 / 1_000_000.0
+                        ),
+                        strandcut_ai::DownloadPhase::Verifying => "SHA-256…".to_string(),
+                    };
+                    let _ = progress_sender.send(ModelEvent::Progress(message));
+                };
+                let result = if idx < strandcut_ai::SPEECH_MODELS.len() {
+                    strandcut_ai::download_model(
+                        &dir,
+                        &strandcut_ai::SPEECH_MODELS[idx],
+                        &cancel,
+                        &mut progress,
+                    )
+                    .map(|_| ())
+                } else if let Some(model) =
+                    strandcut_ai::AI_MODELS.get(idx - strandcut_ai::SPEECH_MODELS.len())
+                {
+                    strandcut_ai::download_ai_model(&dir, model, &cancel, &mut progress)
+                } else {
+                    Err(format!("no model at index {idx}"))
+                };
+                let _ = sender.send(ModelEvent::Done(result));
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_delete_model(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let st = state.borrow_mut();
+            if st.model_events.is_some() {
+                return;
+            }
+            let idx = index.max(0) as usize;
+            let result = strandcut_ai::models_dir()
+                .ok_or_else(|| "no models directory".to_string())
+                .and_then(|dir| {
+                    if idx < strandcut_ai::SPEECH_MODELS.len() {
+                        strandcut_ai::delete_model(&dir, &strandcut_ai::SPEECH_MODELS[idx])
+                    } else if let Some(model) =
+                        strandcut_ai::AI_MODELS.get(idx - strandcut_ai::SPEECH_MODELS.len())
+                    {
+                        strandcut_ai::delete_ai_model(&dir, model)
+                    } else {
+                        Err(format!("no model at index {idx}"))
+                    }
+                });
+            match result {
+                Ok(()) => refresh_model_rows(&window),
+                Err(message) => set_status(&window, &message),
+            }
+        });
+    }
+
+    on!(
+        on_cancel_model_download,
+        |_window: &MainWindow, st: &mut AppState| {
+            st.ai_cancel
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    );
 
     on!(on_zoom_in, |window: &MainWindow, st: &mut AppState| {
         zoom_by(window, st, 1.25);
@@ -3348,7 +3697,8 @@ fn clip_hit(
         return None;
     }
     let timeline = st.session.project().active_timeline().ok()?;
-    let track_index = geometry::track_index_at_y(y_px, timeline.tracks.len())?;
+    let row = geometry::track_index_at_y(y_px, timeline.tracks.len())?;
+    let track_index = *strandcut_app::session::display_track_order(timeline).get(row)?;
     let time = geometry::x_to_time(x_px, st.px_per_sec, st.scroll_offset_secs);
     let track = &timeline.tracks[track_index];
     let clip = track
@@ -3365,7 +3715,7 @@ fn clip_hit(
     let (clip_x, _, clip_width, _) = geometry::clip_rect(
         clip.start_secs,
         clip.duration_secs,
-        track_index,
+        row,
         st.px_per_sec,
         st.scroll_offset_secs,
     );
@@ -3438,6 +3788,9 @@ fn pointer_down(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32) {
             // move (scrubbing is the ruler/empty area's job). The
             // drag itself starts past the movement threshold.
             st.session.selected_clip = Some(clip.id);
+            if st.click_seek {
+                scrub_to(window, st, x_px);
+            }
             let time = geometry::x_to_time(x_px, st.px_per_sec, st.scroll_offset_secs);
             st.pointer = PointerMode::Clip(Box::new(ClipDrag {
                 clip_id: clip.id,
@@ -3556,6 +3909,10 @@ fn update_drag_preview(st: &AppState, drag_state: &mut ClipDrag, x_px: f32, y_px
             // clip visually bounces off illegal rows).
             if let Ok(timeline) = st.session.project().active_timeline() {
                 if let Some(row) = geometry::track_index_at_y(y_px, timeline.tracks.len()) {
+                    let row = strandcut_app::session::display_track_order(timeline)
+                        .get(row)
+                        .copied()
+                        .unwrap_or(row);
                     let kind = timeline
                         .find_clip(drag_state.clip_id)
                         .map(|(_, c)| c.kind)

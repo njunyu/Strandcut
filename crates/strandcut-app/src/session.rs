@@ -41,6 +41,25 @@ pub const SUBTITLE_CLIP_DURATION_SECS: f64 = 2.0;
 /// of the track list on first AI-TTS clip; reused afterwards).
 pub const VOICEOVER_TRACK_NAME: &str = "Voiceover";
 
+/// Timeline DISPLAY order (model indices, top row first): media
+/// tracks pinned at the top, then Titles, Subtitles, Voiceover.
+/// Display-only — compositing/mixing keep model order (index 0
+/// topmost), so titles still render above video even though
+/// their row sits below it. Stable within each group.
+pub fn display_track_order(timeline: &strandcut_core::Timeline) -> Vec<usize> {
+    fn rank(name: &str) -> usize {
+        match name {
+            TITLE_TRACK_NAME => 1,
+            SUBTITLE_TRACK_NAME => 2,
+            VOICEOVER_TRACK_NAME => 3,
+            _ => 0,
+        }
+    }
+    let mut order: Vec<usize> = (0..timeline.tracks.len()).collect();
+    order.sort_by_key(|&i| rank(&timeline.tracks[i].name));
+    order
+}
+
 /// One media-library row (library pane).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryItem {
@@ -372,6 +391,37 @@ impl Session {
             .map_err(|e| e.to_string())?;
         self.mark_dirty();
         Ok(true)
+    }
+
+    /// Toggle a track's visible (eye) or muted (speaker) switch
+    /// from the track header, as one undoable command.
+    pub fn toggle_track_flag(&mut self, track_index: usize, visible: bool) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let track = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .tracks
+            .get(track_index)
+            .ok_or_else(|| format!("no track at index {track_index}"))?;
+        let old = (track.visible, track.muted);
+        let new = if visible {
+            (!old.0, old.1)
+        } else {
+            (old.0, !old.1)
+        };
+        let track_id = track.id;
+        self.editor
+            .execute(Command::SetTrackFlags {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
     }
 
     /// Match the canvas to the first video item in the media
@@ -3085,5 +3135,40 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn display_order_media_first_then_named_tracks() {
+        let mut session = Session::new_project("test");
+        session.add_title_at_playhead("t").unwrap();
+        session.add_subtitle_at_playhead("s").unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        let names: Vec<&str> = display_track_order(timeline)
+            .iter()
+            .map(|&i| timeline.tracks[i].name.as_str())
+            .collect();
+        // Media track pinned top; titles/subtitles below even
+        // though model order keeps titles first for compositing.
+        assert_eq!(names.first().copied(), Some("Track 1"));
+        assert_eq!(names[1], TITLE_TRACK_NAME);
+        assert_eq!(names[2], SUBTITLE_TRACK_NAME);
+    }
+
+    #[test]
+    fn toggle_track_flag_undoable() {
+        let mut session = Session::new_project("test");
+        let flags = |s: &Session| {
+            let t = &s.project().active_timeline().unwrap().tracks[0];
+            (t.visible, t.muted)
+        };
+        assert_eq!(flags(&session), (true, false));
+        session.toggle_track_flag(0, true).unwrap();
+        assert_eq!(flags(&session), (false, false));
+        session.toggle_track_flag(0, false).unwrap();
+        assert_eq!(flags(&session), (false, true));
+        assert!(session.undo().unwrap());
+        assert_eq!(flags(&session), (false, false));
+        assert!(session.undo().unwrap());
+        assert_eq!(flags(&session), (true, false));
+        assert!(session.toggle_track_flag(99, true).is_err());
     }
 }

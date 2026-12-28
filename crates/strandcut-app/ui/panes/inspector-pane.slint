@@ -7,6 +7,11 @@ import { EffectView } from "../types.slint";
 
 export component InspectorPane inherits Panel {
     in-out property <[EffectView]> effects;
+    // Context section: 0 basic, 1 speed, 2 keyframes,
+    // 3 transition, 4 effects, 5 text. Set from the editing
+    // tray / library categories; default basic.
+    in-out property <int> section;
+    in-out property <string> t-basic;
     in-out property <string> selected-label;
     in-out property <bool> title-editor-visible;
     in-out property <bool> title-editor-is-subtitle;
@@ -110,6 +115,18 @@ export component InspectorPane inherits Panel {
             font-size: 12px;
             wrap: word-wrap;
         }
+        Text {
+            text: root.section == 1 ? root.t-speed
+                : root.section == 2 ? root.t-keyframes
+                : root.section == 3 ? root.t-transition
+                : root.section == 4 ? root.t-effects
+                : root.section == 5 ? (root.title-editor-is-subtitle
+                    ? root.t-subtitle-label : root.t-title-label)
+                : root.t-basic;
+            color: Theme.accent-light;
+            font-size: 12px;
+            font-weight: 700;
+        }
         if !root.p1-visible && !root.title-editor-visible: Text {
             text: root.t-inspector-empty;
             color: Theme.text-faint;
@@ -124,7 +141,7 @@ export component InspectorPane inherits Panel {
                 alignment: start;
 
                 // Title editor (selected title clip)
-                if root.title-editor-visible: VerticalLayout {
+                if root.title-editor-visible && (root.section == 5 || root.section == 0): VerticalLayout {
                     spacing: 6px;
                     Text {
                         text: root.title-editor-is-subtitle
@@ -189,7 +206,7 @@ export component InspectorPane inherits Panel {
                 }
 
                 // Opacity (compositing)
-                                if root.opacity-visible: SliderRow {
+                                if root.opacity-visible && root.section == 0: SliderRow {
                                     label: root.t-opacity;
                                     value-label: round(root.opacity-value * 100) + "%";
                                     minimum: 0;
@@ -200,7 +217,7 @@ export component InspectorPane inherits Panel {
 
                 // Constant speed (span-preserving;
                 // curve editing via Speed keyframes)
-                if root.speed-visible: VerticalLayout {
+                if root.speed-visible && root.section == 1: VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -261,10 +278,11 @@ export component InspectorPane inherits Panel {
                     }
                 }
 
-                // P1: keyframes / transform / volume
-                if root.p1-visible: VerticalLayout {
+                // P1: keyframes (section 2) / transform+volume
+                // (section 0 basic)
+                if root.p1-visible && (root.section == 0 || root.section == 2): VerticalLayout {
                     spacing: 6px;
-                    HorizontalLayout {
+                    if root.section == 2: HorizontalLayout {
                         spacing: 6px;
                         VerticalLayout {
                             alignment: center;
@@ -283,11 +301,11 @@ export component InspectorPane inherits Panel {
                             vertical-alignment: center;
                         }
                     }
-                    ComboBox {
+                    if root.section == 2: ComboBox {
                         model: [root.t-prop-opacity, root.t-prop-scale, root.t-prop-offset-x, root.t-prop-offset-y, root.t-prop-volume, root.t-prop-speed];
                         current-index <=> root.keyframe-property-index;
                     }
-                    HorizontalLayout {
+                    if root.section == 2: HorizontalLayout {
                         spacing: 6px;
                         IconButton {
                             icon: @image-url("../icons/plus.svg");
@@ -300,7 +318,7 @@ export component InspectorPane inherits Panel {
                             clicked => { root.delete-keyframe(root.keyframe-property-index); }
                         }
                     }
-                    SliderRow {
+                    if root.section == 0: SliderRow {
                                         label: root.t-scale;
                                         value-label: root.scale-value.to-fixed(2) + "x";
                                         minimum: 0.1;
@@ -308,7 +326,7 @@ export component InspectorPane inherits Panel {
                                         value: root.scale-value;
                                         changed(v) => { root.set-property(1, v); }
                                     }
-                    SliderRow {
+                    if root.section == 0: SliderRow {
                                         label: root.t-prop-offset-x;
                                         value-label: round(root.offset-x-value * 100) + "%";
                                         minimum: -0.5;
@@ -316,7 +334,7 @@ export component InspectorPane inherits Panel {
                                         value: root.offset-x-value;
                                         changed(v) => { root.set-property(2, v); }
                                     }
-                    SliderRow {
+                    if root.section == 0: SliderRow {
                                         label: root.t-prop-offset-y;
                                         value-label: round(root.offset-y-value * 100) + "%";
                                         minimum: -0.5;
@@ -324,7 +342,7 @@ export component InspectorPane inherits Panel {
                                         value: root.offset-y-value;
                                         changed(v) => { root.set-property(3, v); }
                                     }
-                    HorizontalLayout {
+                    if root.section == 0: HorizontalLayout {
                         spacing: 6px;
                         VerticalLayout {
                             alignment: center;
@@ -338,7 +356,7 @@ export component InspectorPane inherits Panel {
                         Text { text: root.t-volume; color: Theme.text-secondary; font-size: 12px; horizontal-stretch: 1; }
                         Text { text: round(root.volume-value * 100) + "%"; color: Theme.text-secondary; font-size: 12px; }
                     }
-                    Slider {
+                    if root.section == 0: Slider {
                         minimum: 0;
                         maximum: 2;
                         value <=> root.volume-value;
@@ -347,7 +365,7 @@ export component InspectorPane inherits Panel {
                 }
 
                 // Transition into the selected clip
-                if root.p1-visible: VerticalLayout {
+                if root.p1-visible && root.section == 3: VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -398,7 +416,7 @@ export component InspectorPane inherits Panel {
                 }
 
                 // Effects chain
-                if root.p1-visible: VerticalLayout {
+                if root.p1-visible && root.section == 4: VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
                         spacing: 6px;

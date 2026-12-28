@@ -156,6 +156,16 @@ pub enum Command {
         old: ClipMediaRef,
         new: ClipMediaRef,
     },
+    /// Set a track's visible/muted switches (track-header eye /
+    /// speaker toggles in the GUI) as one undo step. The flags
+    /// already existed in the model and drive compositing/mixing;
+    /// this gives them the same command path as every other edit.
+    SetTrackFlags {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        old: (bool, bool),
+        new: (bool, bool),
+    },
 }
 
 impl Command {
@@ -647,6 +657,23 @@ impl Command {
                     clip_id: *clip_id,
                     old: new.clone(),
                     new: old.clone(),
+                })
+            }
+            Command::SetTrackFlags {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            } => {
+                let timeline = project.timeline_mut(*timeline_id)?;
+                let track = timeline.track_mut(*track_id)?;
+                track.visible = new.0;
+                track.muted = new.1;
+                Ok(Command::SetTrackFlags {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    old: *new,
+                    new: *old,
                 })
             }
         }

@@ -7,8 +7,7 @@ fn main() {
     {
         let b64 = include_str!("../../packaging/windows/strandcut.ico.b64");
         let bytes = decode_base64(b64);
-        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap())
-            .join("strandcut.ico");
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("strandcut.ico");
         std::fs::write(&out, bytes).expect("write ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon(out.to_str().unwrap());
