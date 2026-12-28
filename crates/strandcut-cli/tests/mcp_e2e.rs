@@ -7,6 +7,10 @@
 //! policy). Needs ffmpeg/ffprobe on PATH (same assumption
 //! as the export tests); skips cleanly without them.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

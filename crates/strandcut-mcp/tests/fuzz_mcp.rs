@@ -16,6 +16,10 @@
 //! tool that touches the filesystem, so no seed carries a path
 //! and the token pool contains no tool names.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::collections::VecDeque;
 
 use serde_json::Value;

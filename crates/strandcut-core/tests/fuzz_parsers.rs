@@ -11,6 +11,10 @@
 //! default 2000. Longer campaigns:
 //! `STRANDCUT_FUZZ_ITERS=200000 cargo test -p strandcut-core fuzz_`
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 mod common;
 
 use common::{fuzz_iterations, mutate, random_project, Rng};

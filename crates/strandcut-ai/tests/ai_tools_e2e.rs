@@ -16,6 +16,10 @@
 //! noise-only head) and `portrait.jpg`. The ONNX Runtime
 //! library is found through `STRANDCUT_SHERPA_DIR/../lib`.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 

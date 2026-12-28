@@ -2,6 +2,10 @@
 //! command surface is covered without spawning the binary (the MCP
 //! subprocess path is covered separately by mcp_e2e.rs).
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};

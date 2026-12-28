@@ -6,6 +6,10 @@
 //! CI without FFmpeg stays green; the logic is covered by unit tests
 //! regardless.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
