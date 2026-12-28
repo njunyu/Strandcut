@@ -161,7 +161,7 @@ jobs:
           bash scripts/visual-regression.sh 2>&1 | tee visual.log || { msg=$(cat visual.log | tail -20 | sed 's/%/%25/g' | paste -sd'|' -); echo "::error title=visual regression::$msg"; exit 1; }
       - name: Upload visual shots
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-shots
           path: /tmp/strandcut-visual/*.png
