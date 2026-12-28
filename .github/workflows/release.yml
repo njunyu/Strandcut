@@ -1,1 +1,61 @@
+name: Release
+
+# Windows portable zip packaging (docs/packaging-windows.md).
+# Manual dispatch for test builds; pushing a v* tag builds the
+# same artifact. Publishing to GitHub Releases is deliberately
+# not automated yet (signing scheme undecided, see
+# docs/release.md) — download the artifact and attach it by hand.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  windows-zip:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+      # BtbN win64-gpl-shared FFmpeg 8.1: build-time headers/import
+      # libs (FFMPEG_DIR) and the DLLs + ffmpeg/ffprobe that ship
+      # in the zip. Same pin as the CI libav leg.
+      - name: Install Windows FFmpeg (BtbN win64-gpl-shared 8.1)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
+          $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
+          "FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
+          "$dir\bin" >> $env:GITHUB_PATH
+      # bindgen (ffmpeg-sys-the-third) needs libclang; the runner
+      # image ships LLVM, point LIBCLANG_PATH at it if present.
+      - name: Locate libclang
+        shell: pwsh
+        run: |
+          $llvm = 'C:\Program Files\LLVM\bin'
+          if (Test-Path "$llvm\libclang.dll") {
+            "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          } else {
+            choco install llvm -y --no-progress
+            "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          }
+      - name: Package Windows zip
+        shell: pwsh
+        run: .\scripts\package-windows.ps1
+      - name: SBOM
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          bash scripts/sbom.sh "dist/strandcut-${version}-sbom.cdx.json" || echo "WARNING: SBOM generation failed"
+      - name: Upload Windows zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: strandcut-windows-x86_64
+          path: |
+            dist/strandcut-*-windows-x86_64.zip
+            dist/strandcut-*-SHA256SUMS-windows.txt
+            dist/strandcut-*-sbom.cdx.json
+          if-no-files-found: error
 
