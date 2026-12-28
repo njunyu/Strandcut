@@ -676,7 +676,10 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, vec![0u8; bytes]).unwrap();
             let when = SystemTime::now() - Duration::from_secs(age_secs);
-            std::fs::File::open(&path)
+            // Windows requires a write handle to set times.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
                 .unwrap()
                 .set_modified(when)
                 .unwrap();
