@@ -645,9 +645,13 @@ mod tests {
     fn wav_info_directory_and_output_parent_blocker() {
         use crate::test_support::{place_ready_ai_model, temp_dir};
         let dir = temp_dir("tts-blocker");
-        // Opening a directory succeeds, reading fails.
+        // Unix: opening a directory succeeds, reading fails.
+        // Windows: opening a directory fails with access denied.
         let err = wav_info(&dir).unwrap_err();
-        assert!(err.contains("cannot read"), "{err}");
+        assert!(
+            err.contains("cannot read") || err.contains("cannot open"),
+            "{err}"
+        );
         // Output parent is a regular file.
         let models = dir.join("models");
         place_ready_ai_model(&models, ai_model(TTS_MODEL_ID).unwrap());
