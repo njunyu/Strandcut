@@ -16,9 +16,6 @@
 // unused on Windows. Non-test builds still run with -D warnings.
 #![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
-// Temporary CI diagnostic include (see build.rs); empty off Windows.
-include!(concat!(env!("OUT_DIR"), "/ci_diag.rs"));
-
 mod command;
 pub mod diag;
 mod model;
