@@ -17,6 +17,10 @@
 //! builder and its tests cover the encoder names now; probing which
 //! encoders the local FFmpeg actually has is a P0 follow-up.
 
+// Test-only exemption: unix-only unit tests leave imports/helpers/variables
+// unused on Windows. Non-test builds still run with -D warnings.
+#![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

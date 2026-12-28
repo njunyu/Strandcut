@@ -5,6 +5,10 @@
 //! and `info`). The Windows GUI shell will sit on the same crates;
 //! a JSON-RPC `api`/`serve` mode is P1 (spec section 7).
 
+// Test-only exemption: unix-only unit tests leave imports/helpers/variables
+// unused on Windows. Non-test builds still run with -D warnings.
+#![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 

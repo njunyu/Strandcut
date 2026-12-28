@@ -12,6 +12,10 @@
 //! save/load cycles. Exact rational frame time belongs to the future
 //! render layer, not to this document model.
 
+// Test-only exemption: unix-only unit tests leave imports/helpers/variables
+// unused on Windows. Non-test builds still run with -D warnings.
+#![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 mod command;
 pub mod diag;
 mod model;

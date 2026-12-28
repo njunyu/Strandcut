@@ -12,6 +12,10 @@
 //!   executable). Probe, preview decoding and audio decoding all run
 //!   in-process; export still uses the ffmpeg subprocess for now.
 
+// Test-only exemption: unix-only unit tests leave imports/helpers/variables
+// unused on Windows. Non-test builds still run with -D warnings.
+#![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 pub mod compose;
 pub mod decode;
 pub mod proxy;
