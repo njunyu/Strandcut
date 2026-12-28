@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-shared-7.1.zip"
           Invoke-WebRequest $url -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
           $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace 2>&1 | tee test.log || { msg=$( { grep -E '^test .* FAILED$|panicked at|error|FAILED|failures:' test.log | head -20; tail -25 test.log; } | sed 's/%/%25/g; s/\r//g' | paste -sd'|' -); echo "::error title=Windows/default test failures::$msg"; grep -E 'FAILED|panicked' -A 6 test.log | head -200 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          cargo test --workspace 2>&1 | tee test.log || { msg=$( { grep -E '^test .* FAILED$|panicked at|^error|error\[|LNK[0-9]+|undefined|cannot open|FAILED|failures:' test.log | head -20; tail -25 test.log; } | sed 's/%/%25/g; s/\r//g' | paste -sd'|' -); echo "::error title=Windows/default test failures::$msg"; grep -E 'FAILED|panicked' -A 6 test.log | head -200 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
   # Linked libav build (feature `libav`): in-process decode for
   # preview + audio playback. Separate job because it needs FFmpeg
@@ -94,7 +94,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-shared-7.1.zip"
           Invoke-WebRequest $url -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
           $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace --features libav 2>&1 | tee test-libav.log || { msg=$( { grep -E '^test .* FAILED$|panicked at|error|FAILED|failures:' test-libav.log | head -20; tail -25 test-libav.log; } | sed 's/%/%25/g; s/\r//g' | paste -sd'|' -); echo "::error title=libav test failures::$msg"; grep -E 'FAILED|panicked' -A 6 test-libav.log | head -200 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          cargo test --workspace --features libav 2>&1 | tee test-libav.log || { msg=$( { grep -E '^test .* FAILED$|panicked at|^error|error\[|LNK[0-9]+|undefined|cannot open|FAILED|failures:' test-libav.log | head -20; tail -25 test-libav.log; } | sed 's/%/%25/g; s/\r//g' | paste -sd'|' -); echo "::error title=libav test failures::$msg"; grep -E 'FAILED|panicked' -A 6 test-libav.log | head -200 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
   # Engineering-standards gates (docs/quality.md). Configuration
   # only until a remote repository exists; first real run may need
