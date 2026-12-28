@@ -41,7 +41,10 @@ jobs:
       # The headless GUI flow test uses ffmpeg/ffprobe when present
       # and skips itself when they are absent.
       - name: Test (default build, ffmpeg subprocess media layer)
-        run: cargo test --workspace
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee test.log || { grep -E 'FAILED|panicked|failures:|^error' -A 4 test.log | head -120 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
 
   # Linked libav build (feature `libav`): in-process decode for
   # preview + audio playback. Separate job because it needs FFmpeg
@@ -91,7 +94,10 @@ jobs:
       - name: Clippy (libav, zero warnings)
         run: cargo clippy --workspace --all-targets --features libav -- -D warnings
       - name: Test (libav)
-        run: cargo test --workspace --features libav
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --features libav 2>&1 | tee test-libav.log || { grep -E 'FAILED|panicked|failures:|^error' -A 4 test-libav.log | head -120 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
 
   # Engineering-standards gates (docs/quality.md). Configuration
   # only until a remote repository exists; first real run may need
@@ -110,7 +116,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Coverage gate (ratchet floor, target 95%)
-        run: scripts/coverage.sh
+        run: bash scripts/coverage.sh
 
   supply-chain:
     runs-on: ubuntu-latest
@@ -120,9 +126,12 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
       - name: cargo-deny (licenses/advisories/bans/sources)
-        run: cargo deny check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo deny check 2>&1 | tee deny.log || { grep -E 'error|denied|unmatched|advisory' deny.log | head -60 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - name: SBOM generation smoke test
-        run: scripts/sbom.sh /tmp/sbom.json
+        run: bash scripts/sbom.sh /tmp/sbom.json
 
   visual-regression:
     runs-on: ubuntu-latest
@@ -136,7 +145,7 @@ jobs:
       - name: Build GUI
         run: cargo build -p strandcut-app
       - name: Visual regression (zh + en, Xvfb)
-        run: scripts/visual-regression.sh
+        run: bash scripts/visual-regression.sh
 
   # Performance budgets (docs/performance.md): manual/scheduled
   # only — shared runners are too noisy for a PR gate until a
@@ -152,5 +161,4 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev ffmpeg
       - name: Performance bench
-        run: scripts/perf-bench.sh
-
+        run: bash scripts/perf-bench.sh
