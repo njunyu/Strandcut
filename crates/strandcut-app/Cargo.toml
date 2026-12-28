@@ -32,7 +32,7 @@ slint = "1.19"
 # xdg-desktop-portal on Linux. MIT licensed.
 rfd = "0.18"
 # Audio output for libav playback. Apache-2.0 (see NOTICE).
-cpal = { version = "0.16", optional = true }
+cpal = { version = "0.18", optional = true }
 
 [build-dependencies]
 slint-build = "1.19"
