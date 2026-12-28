@@ -1,1 +1,156 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # GUI build dependencies:
+      # - Windows (the P0 target): none beyond MSVC; Slint uses the
+      #   system windowing/font stack and rfd uses Win32 dialogs.
+      # - Ubuntu: Slint/winit link against fontconfig and the
+      #   Wayland/X11 client libraries; rfd uses xdg-desktop-portal
+      #   at runtime (no build-time dependency).
+      # NOTE: this workflow is configuration only so far — it has not
+      # run yet (no remote repository). First real run may need the
+      # apt list adjusted.
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev
+      - name: Format check
+        run: cargo fmt --all --check
+      - name: Clippy (zero warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # The headless GUI flow test uses ffmpeg/ffprobe when present
+      # and skips itself when they are absent.
+      - name: Test (default build, ffmpeg subprocess media layer)
+        run: cargo test --workspace
+
+  # Linked libav build (feature `libav`): in-process decode for
+  # preview + audio playback. Separate job because it needs FFmpeg
+  # development libraries at build time and its DLLs/shared libs at
+  # run time.
+  # NOTE: configuration only, not yet run (no remote repository).
+  # The Windows leg in particular (BtbN download layout, FFMPEG_DIR,
+  # DLL discovery for test binaries) is expected to need adjustment
+  # on first real run.
+  test-libav:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Ubuntu: distro FFmpeg dev packages (6.1 on 24.04) +
+      # libclang for bindgen (ffmpeg-sys-the-third) + ALSA headers
+      # for cpal. Runtime ffmpeg binary for export/tests.
+      - name: Install Linux libav build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libclang-dev pkg-config libasound2-dev ffmpeg
+      # Windows: BtbN win64-gpl-shared build (FFmpeg + libav*
+      # headers/import libs/DLLs). FFMPEG_DIR points the binding's
+      # build script at it; DLLs go on PATH so test binaries load.
+      # The shipped product instead copies the DLLs next to
+      # strandcut.exe (see README packaging section).
+      - name: Install Windows FFmpeg (BtbN win64-gpl-shared)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
+          $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
+          "FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
+          "$dir\bin" >> $env:GITHUB_PATH
+      - name: Clippy (libav, zero warnings)
+        run: cargo clippy --workspace --all-targets --features libav -- -D warnings
+      - name: Test (libav)
+        run: cargo test --workspace --features libav
+
+  # Engineering-standards gates (docs/quality.md). Configuration
+  # only until a remote repository exists; first real run may need
+  # adjustment (runner fonts for visual regression in particular).
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev ffmpeg
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Coverage gate (ratchet floor, target 95%)
+        run: scripts/coverage.sh
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+      - name: cargo-deny (licenses/advisories/bans/sources)
+        run: cargo deny check
+      - name: SBOM generation smoke test
+        run: scripts/sbom.sh /tmp/sbom.json
+
+  visual-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GUI + screenshot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev ffmpeg xvfb fonts-noto-cjk python3-pil
+      - name: Build GUI
+        run: cargo build -p strandcut-app
+      - name: Visual regression (zh + en, Xvfb)
+        run: scripts/visual-regression.sh
+
+  # Performance budgets (docs/performance.md): manual/scheduled
+  # only — shared runners are too noisy for a PR gate until a
+  # runner-specific baseline is calibrated.
+  perf:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev ffmpeg
+      - name: Performance bench
+        run: scripts/perf-bench.sh
 
