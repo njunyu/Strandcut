@@ -118,6 +118,7 @@ impl EnvGuard {
         file.set_len(size).unwrap();
     }
 
+    #[cfg(unix)] // only unix fake-engine tests use it; dead on Windows
     fn place_speech_model(&self, id: &str) {
         let model = strandcut_ai::speech_model(id).unwrap();
         self.place_sparse(model.file_name, model.size_bytes);
@@ -275,6 +276,7 @@ fn project_with_video_and_image(media: &Media) -> (Client, Value, Value) {
 /// Send one tools/call (id 99, with a progress token)
 /// while `queued` lines are already waiting on the input
 /// channel, as a client pipelining mid-call would.
+#[cfg(unix)] // only unix fake-engine tests use it; dead on Windows
 fn call_queued(
     client: &mut Client,
     name: &str,
@@ -305,6 +307,7 @@ fn call_queued(
     (out, pending)
 }
 
+#[cfg(unix)] // only unix fake-engine tests use it; dead on Windows
 fn cancel_line(request_id: u64) -> String {
     json!({
         "jsonrpc": "2.0",
@@ -316,6 +319,7 @@ fn cancel_line(request_id: u64) -> String {
 
 /// The id-99 response from a queued call, asserting it is
 /// a tool error whose message contains `needle`.
+#[cfg(unix)] // only unix fake-engine tests use it; dead on Windows
 fn expect_queued_tool_err(out: &[Value], needle: &str) -> String {
     let response = out
         .iter()
