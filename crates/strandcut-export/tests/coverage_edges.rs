@@ -4,6 +4,10 @@
 //! silent speed args, and run_export failure injection via a
 //! fake `ffmpeg` on PATH. Every test asserts real behavior.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]

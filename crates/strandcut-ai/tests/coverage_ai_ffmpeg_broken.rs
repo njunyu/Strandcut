@@ -6,6 +6,10 @@
 //! result must be the explicit [`VIDSTAB_MISSING`] error,
 //! never a silent unstabilized copy.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 #[cfg(unix)]
 use std::path::Path;
 #[cfg(unix)]

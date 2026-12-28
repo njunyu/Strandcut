@@ -4,6 +4,10 @@
 //! Every test asserts real behavior (error variant, unchanged
 //! project, exact value), not just that code ran.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 use std::path::{Path, PathBuf};
 
 use strandcut_core::diag::{self, LogLevel};

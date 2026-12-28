@@ -5,6 +5,10 @@
 //! status tool must report the hint and stabilize must
 //! refuse explicitly — never silently pass through.
 
+// Test-only exemption: unix-only tests leave helpers/imports/variables
+// unused on Windows; this does not mask production code warnings.
+#![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+
 mod common;
 
 use common::*;
