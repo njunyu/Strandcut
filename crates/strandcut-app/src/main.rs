@@ -532,7 +532,8 @@ fn update_meters(window: &MainWindow, st: &mut AppState) {
 #[cfg(windows)]
 fn tint_window_caption(window: &MainWindow) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = window.window().window_handle().window_handle() else {
+    let adapter = window.window().window_handle();
+    let Ok(handle) = adapter.window_handle() else {
         return false;
     };
     let RawWindowHandle::Win32(win32) = handle.as_raw() else {

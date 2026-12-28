@@ -40,8 +40,10 @@ slint-build = "1.19"
 
 [target.'cfg(windows)'.dependencies]
 # HWND access for DWM caption tinting (top-bar fusion).
-# MIT/Apache-2.0 (see NOTICE).
+# MIT/Apache-2.0 (see NOTICE). The slint feature exposes
+# Window::window_handle() (raw-window-handle 0.6 traits).
 raw-window-handle = "0.6"
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
 
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the .ico into the exe; MIT/Apache-2.0 (see NOTICE).
