@@ -37,7 +37,8 @@ use std::time::{Duration, Instant};
 use slint::{CloseRequestResponse, ModelRc, Timer, TimerMode, VecModel};
 #[cfg(feature = "libav")]
 use strandcut_app::decode_thread::{DecodeEvent, DecodeThread};
-use strandcut_app::drag::{self, GrabZone};
+use strandcut_app::drag::{self, GrabZone, ToolMode};
+use strandcut_app::frame_queue::{MonitorFrameRequests, MonitorKind};
 use strandcut_app::geometry;
 use strandcut_app::i18n::{self, Key, Lang, LangPref};
 use strandcut_app::layout::{LayoutState, WORKSPACE_COMMANDS};
@@ -98,6 +99,10 @@ enum DragKind {
     Move,
     TrimLeft,
     TrimRight,
+    Roll,
+    Slip,
+    Slide,
+    RateStretch,
 }
 
 /// In-progress clip drag. The model is NOT mutated while dragging:
@@ -124,6 +129,13 @@ struct ClipDrag {
     preview_track_index: usize,
     preview: drag::Placement,
     snap_line_secs: Option<f64>,
+    /// Trim-tool delta: clamped (preview/commit) and raw
+    /// (so a fully-clamped drag still surfaces the core
+    /// error, e.g. roll with no adjacent clip).
+    tool_delta_secs: f64,
+    tool_raw_delta_secs: f64,
+    /// Neighbour preview placements for roll/slide ghosts.
+    preview_overrides: Vec<(ClipId, drag::Placement)>,
 }
 
 struct AppState {
@@ -155,8 +167,17 @@ struct AppState {
     #[cfg_attr(feature = "libav", allow(dead_code))]
     frame_cache: FrameCache,
     debouncer: ScrubDebouncer,
-    /// Latest debounced preview request waiting for its slot.
-    pending_preview: Option<(FrameKey, PathBuf)>,
+    /// Source-monitor scrub debouncer (separate slot from
+    /// Program so the two monitors never block each other).
+    source_debouncer: ScrubDebouncer,
+    /// Debounced monitor frame requests waiting for their
+    /// slot, drained Program (screen) before Source
+    /// (prefetch) — frame scheduling priorities (#2/#8).
+    pending_frames: MonitorFrameRequests<(FrameKey, PathBuf)>,
+    /// Last source frame shown (avoid re-extracting).
+    shown_source_frame: Option<FrameKey>,
+    /// Active timeline tool (selection / trim group).
+    tool: ToolMode,
     #[cfg_attr(feature = "libav", allow(dead_code))]
     shown_frame: Option<FrameKey>,
     playing: bool,
@@ -181,6 +202,13 @@ struct AppState {
     still_pending: Option<StillPending>,
     #[cfg(feature = "libav")]
     shown_libav_frame: Option<u64>,
+    /// Dedicated decode worker for Source-monitor stills
+    /// (libav): prefetch priority, never queues behind the
+    /// Program still workers.
+    #[cfg(feature = "libav")]
+    source_thread: Option<DecodeThread>,
+    #[cfg(feature = "libav")]
+    source_generation: u64,
     /// Background proxy generation/cache (both builds: ffmpeg
     /// subprocess). Preview/playback resolve through it; export
     /// never does.
@@ -341,7 +369,10 @@ fn main() -> Result<(), slint::PlatformError> {
         pointer: PointerMode::Idle,
         frame_cache: FrameCache::new().expect("preview cache dir"),
         debouncer: ScrubDebouncer::new(Duration::from_millis(80)),
-        pending_preview: None,
+        source_debouncer: ScrubDebouncer::new(Duration::from_millis(80)),
+        pending_frames: MonitorFrameRequests::new(),
+        shown_source_frame: None,
+        tool: ToolMode::Selection,
         shown_frame: None,
         playing: false,
         shuttle: Shuttle::new(),
@@ -359,6 +390,10 @@ fn main() -> Result<(), slint::PlatformError> {
         still_pending: None,
         #[cfg(feature = "libav")]
         shown_libav_frame: None,
+        #[cfg(feature = "libav")]
+        source_thread: None,
+        #[cfg(feature = "libav")]
+        source_generation: 0,
         proxies: ProxyManager::new(),
         timeline_media,
         thumb_images: ByteLruCache::new(THUMB_MEMORY_CACHE_BYTES),
@@ -605,23 +640,66 @@ fn tick(window: &MainWindow, state: &Shared) {
         }
         follow_playhead(window, &mut st);
         update_preview(window, &mut st);
-    } else if let Some(key) = st.debouncer.poll(now) {
-        if let Some((pending_key, path)) = st.pending_preview.take() {
-            if pending_key == key {
-                #[cfg(feature = "libav")]
-                {
-                    let _ = &path;
-                    request_stills_libav(&mut st);
+    } else {
+        // Debounced monitor frames: Program (screen priority)
+        // drains before Source (prefetch) when both slots
+        // open in the same tick.
+        let program_ready = st.debouncer.poll(now);
+        let source_ready = st.source_debouncer.poll(now);
+        if program_ready.is_some() || source_ready.is_some() {
+            let mut deferred = Vec::new();
+            while let Some((monitor, (key, path))) = st.pending_frames.pop() {
+                let ready = match monitor {
+                    MonitorKind::Program => program_ready == Some(key),
+                    MonitorKind::Source => source_ready == Some(key),
+                };
+                if !ready {
+                    deferred.push((monitor, (key, path)));
+                    continue;
                 }
-                #[cfg(not(feature = "libav"))]
-                extract_and_show(window, &mut st, key, &path);
+                match monitor {
+                    MonitorKind::Program => {
+                        #[cfg(feature = "libav")]
+                        {
+                            let _ = &path;
+                            request_stills_libav(&mut st);
+                        }
+                        #[cfg(not(feature = "libav"))]
+                        extract_and_show(window, &mut st, key, &path);
+                    }
+                    MonitorKind::Source => {
+                        #[cfg(feature = "libav")]
+                        {
+                            let _ = &path;
+                            request_source_still_libav(&mut st);
+                        }
+                        #[cfg(not(feature = "libav"))]
+                        extract_and_show_source(window, &mut st, key, &path);
+                    }
+                }
+            }
+            for (monitor, request) in deferred {
+                st.pending_frames.push(monitor, request);
             }
         }
     }
 
+    // Source-monitor silent playback (#2): position advances
+    // on the tick, frames follow through the same debounced
+    // prefetch-priority path as source scrubbing.
+    if st.session.source.playing {
+        let still_playing = st.session.advance_source_playback(elapsed);
+        window.set_source_playing(still_playing);
+        refresh_source_monitor(window, &st);
+        update_source_preview(window, &mut st);
+    }
+
     // Scrub-still results from the decode thread (libav).
     #[cfg(feature = "libav")]
-    poll_still_events(window, &mut st);
+    {
+        poll_still_events(window, &mut st);
+        poll_source_still_events(window, &mut st);
+    }
     if st.playing {
         // Playback prefetch is foreground work: background
         // thumbnail/waveform jobs yield while it runs.
@@ -1300,6 +1378,8 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ws_effects(ws_label(3));
     window.set_t_ws_audio(ws_label(4));
     window.set_t_ws_subtitles(ws_label(5));
+    window.set_t_source_title(i18n::tr(lang, Key::SourceMonitor).into());
+    window.set_t_program_title(i18n::tr(lang, Key::ProgramMonitor).into());
     refresh_command_tooltips(window, st);
     refresh_shortcut_rows(window, st);
     window.set_status(i18n::tr(lang, Key::Ready).into());
@@ -1320,6 +1400,7 @@ fn command_context(st: &AppState) -> CommandContext {
         can_redo: st.session.can_redo(),
         has_selection: st.session.selected_clip().is_some(),
         has_markers: !st.session.markers().is_empty(),
+        has_source: st.session.source.media_id.is_some(),
         exporting: st.exporting.load(Ordering::SeqCst),
     }
 }
@@ -1376,6 +1457,21 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
     window.set_t_zoom_in(tip("view.zoom_in"));
     window.set_t_zoom_out(tip("view.zoom_out"));
     window.set_t_fit(tip("view.fit"));
+    window.set_t_mark_in(tip("source.mark_in"));
+    window.set_t_mark_out(tip("source.mark_out"));
+    window.set_t_clear_marks(tip("source.clear_marks"));
+    window.set_t_insert_edit(tip("edit.insert"));
+    window.set_t_overwrite_edit(tip("edit.overwrite"));
+    window.set_t_append_source(tip("source.append"));
+    window.set_t_patch_video(tip("source.patch_video"));
+    window.set_t_patch_audio(tip("source.patch_audio"));
+    window.set_t_tool_selection(tip("tool.selection"));
+    window.set_t_tool_roll(tip("tool.roll"));
+    window.set_t_tool_slip(tip("tool.slip"));
+    window.set_t_tool_slide(tip("tool.slide"));
+    window.set_t_tool_rate_stretch(tip("tool.rate_stretch"));
+    window.set_t_track_lock(tip("track.toggle_lock"));
+    window.set_t_track_sync_lock(tip("track.toggle_sync_lock"));
     window.set_t_jump_start(tip("playback.jump_start"));
     window.set_t_jump_end(tip("playback.jump_end"));
     // Play/pause keep their state labels, with the registry
@@ -1953,8 +2049,20 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 index: index as i32,
                 visible: track.visible,
                 muted: track.muted,
+                locked: track.locked,
+                sync_lock: track.sync_lock,
+                is_target: session
+                    .target_track_id(MediaKind::Video)
+                    .map(|id| id == track.id)
+                    .unwrap_or(false),
             });
             for clip in track.clips_sorted() {
+                let override_placement = drag_preview.as_ref().and_then(|drag| {
+                    drag.preview_overrides
+                        .iter()
+                        .find(|(id, _)| *id == clip.id)
+                        .map(|(_, placement)| *placement)
+                });
                 let (start, duration, row, dragging) = match &drag_preview {
                     Some(drag) if drag.clip_id == clip.id => (
                         drag.preview.0,
@@ -1962,7 +2070,10 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                         row_of(drag.preview_track_index),
                         true,
                     ),
-                    _ => (clip.start_secs, clip.duration_secs, row, false),
+                    _ => match override_placement {
+                        Some(placement) => (placement.0, placement.1, row, true),
+                        None => (clip.start_secs, clip.duration_secs, row, false),
+                    },
                 };
                 // Cull clips fully outside the visible window.
                 if start + duration < offset || start > visible_end {
@@ -2004,9 +2115,14 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 let mut render_clip = clip.clone();
                 if dragging {
                     if let Some(drag) = &drag_preview {
-                        render_clip.start_secs = drag.preview.0;
-                        render_clip.duration_secs = drag.preview.1;
-                        render_clip.source_in_secs = drag.preview.2;
+                        let placement = if drag.clip_id == clip.id {
+                            drag.preview
+                        } else {
+                            override_placement.unwrap_or(drag.preview)
+                        };
+                        render_clip.start_secs = placement.0;
+                        render_clip.duration_secs = placement.1;
+                        render_clip.source_in_secs = placement.2;
                     }
                 }
                 renders.push(ClipRender {
@@ -2494,6 +2610,7 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
         None => i18n::tr(st.lang, Key::NoClipSelected).to_string(),
     };
     window.set_selected_label(selected_label.into());
+    refresh_source_monitor(window, st);
     refresh_playhead(window, st);
 }
 
@@ -2576,11 +2693,247 @@ fn update_preview(window: &MainWindow, st: &mut AppState) {
     update_preview_subprocess(window, st);
 }
 
+/// Push Source-monitor state (labels, scrub fractions,
+/// patch targets, active flag) into the window. Called from
+/// refresh() and from source playback/scrub ticks.
+fn refresh_source_monitor(window: &MainWindow, st: &AppState) {
+    let session = &st.session;
+    window.set_source_active(session.source.source_active);
+    window.set_tool_index(st.tool.index());
+    let video_target = i18n::track_display_name(st.lang, &session.target_track_name(true));
+    let audio_target = i18n::track_display_name(st.lang, &session.target_track_name(false));
+    window.set_video_target_label(i18n::trf(st.lang, Key::PatchVideo, &[&video_target]).into());
+    window.set_audio_target_label(i18n::trf(st.lang, Key::PatchAudio, &[&audio_target]).into());
+    match session.source_item() {
+        Some(item) => {
+            window.set_has_source(true);
+            let label = if item.kind == MediaKind::Audio {
+                format!(
+                    "{} · {}",
+                    item.name,
+                    i18n::tr(st.lang, Key::SourceAudioOnly)
+                )
+            } else {
+                item.name.clone()
+            };
+            window.set_source_label(label.into());
+            let duration = session.source_duration_secs().unwrap_or(0.0);
+            window.set_source_timecode(
+                geometry::format_timecode(session.source.position_secs, session.fps()).into(),
+            );
+            window.set_source_duration_label(geometry::format_clock(duration).into());
+            window.set_source_playing(session.source.playing);
+            if duration > 0.0 {
+                window.set_source_position_frac(
+                    (session.source.position_secs / duration).clamp(0.0, 1.0) as f32,
+                );
+                match session.source_range() {
+                    Ok((start, end)) => {
+                        window.set_source_has_range(true);
+                        window.set_source_range_start_frac((start / duration) as f32);
+                        window.set_source_range_end_frac((end / duration) as f32);
+                    }
+                    Err(_) => window.set_source_has_range(false),
+                }
+            } else {
+                window.set_source_position_frac(0.0);
+                window.set_source_has_range(false);
+            }
+            let mut range_label = match session.source_range() {
+                Ok((start, end)) => i18n::trf(
+                    st.lang,
+                    Key::SourceRange,
+                    &[&format!("{start:.2}"), &format!("{end:.2}")],
+                ),
+                Err(message) => i18n::localize_error(st.lang, &message),
+            };
+            if let Some((start, end)) = session.program_range() {
+                range_label.push_str(" · ");
+                range_label.push_str(&i18n::trf(
+                    st.lang,
+                    Key::ProgramRange,
+                    &[&format!("{start:.2}"), &format!("{end:.2}")],
+                ));
+            }
+            window.set_source_range_label(range_label.into());
+        }
+        None => {
+            window.set_has_source(false);
+            window.set_has_source_image(false);
+            window.set_source_label(i18n::tr(st.lang, Key::SourceEmpty).into());
+            window.set_source_timecode("00:00:00:00".into());
+            window.set_source_duration_label("0:00".into());
+            window.set_source_range_label("".into());
+            window.set_source_playing(false);
+            window.set_source_position_frac(0.0);
+            window.set_source_has_range(false);
+        }
+    }
+}
+
+/// Show the Source frame at the source position. Frame work
+/// is prefetch priority: it yields to Program screen frames
+/// and stamps the foreground gate so background thumbnail/
+/// waveform work yields to it (scheduler, study #8).
+fn update_source_preview(window: &MainWindow, st: &mut AppState) {
+    st.timeline_media.gate().note_foreground(Priority::Prefetch);
+    let Some(item) = st.session.source_item() else {
+        st.shown_source_frame = None;
+        window.set_has_source_image(false);
+        return;
+    };
+    if item.kind == MediaKind::Audio {
+        st.shown_source_frame = None;
+        window.set_has_source_image(false);
+        return;
+    }
+    let Some(path) = st.session.media_path(item.media_id) else {
+        window.set_has_source_image(false);
+        return;
+    };
+    let key = FrameKey::new(item.media_id, st.session.source.position_secs);
+    if st.shown_source_frame == Some(key) {
+        return;
+    }
+    #[cfg(not(feature = "libav"))]
+    {
+        if let Some(cached) = st.frame_cache.cached(key).map(|p| p.to_path_buf()) {
+            show_source_frame(window, st, key, &cached);
+            return;
+        }
+        let effective = st.proxies.effective_path(&path);
+        match st.source_debouncer.request(key, Instant::now()) {
+            Some(key) => extract_and_show_source(window, st, key, &effective),
+            None => st
+                .pending_frames
+                .push(MonitorKind::Source, (key, effective)),
+        }
+    }
+    #[cfg(feature = "libav")]
+    {
+        let effective = st.proxies.effective_path(&path);
+        match st.source_debouncer.request(key, Instant::now()) {
+            Some(_) => request_source_still_libav(st),
+            None => st
+                .pending_frames
+                .push(MonitorKind::Source, (key, effective)),
+        }
+    }
+}
+
+#[cfg_attr(feature = "libav", allow(dead_code))]
+fn extract_and_show_source(window: &MainWindow, st: &mut AppState, key: FrameKey, source: &Path) {
+    match st.frame_cache.get_or_extract(key, source) {
+        Ok(path) => show_source_frame(window, st, key, &path),
+        Err(message) => {
+            window.set_has_source_image(false);
+            set_status(window, i18n::localize_error(st.lang, &message));
+        }
+    }
+}
+
+#[cfg_attr(feature = "libav", allow(dead_code))]
+fn show_source_frame(window: &MainWindow, st: &mut AppState, key: FrameKey, path: &Path) {
+    match slint::Image::load_from_path(path) {
+        Ok(image) => {
+            window.set_source_image(image);
+            window.set_has_source_image(true);
+            st.shown_source_frame = Some(key);
+        }
+        Err(e) => {
+            window.set_has_source_image(false);
+            set_status(
+                window,
+                i18n::trf(st.lang, Key::PreviewLoadFailed, &[&e.to_string()]),
+            );
+        }
+    }
+}
+
+/// libav Source still: dedicated decode worker, prefetch
+/// priority (Program stills are screen priority on their
+/// own workers, so source scrubbing cannot delay them).
+#[cfg(feature = "libav")]
+fn request_source_still_libav(st: &mut AppState) {
+    let Some(item) = st.session.source_item() else {
+        return;
+    };
+    if item.kind == MediaKind::Audio {
+        return;
+    }
+    let Some(path) = st.session.media_path(item.media_id) else {
+        return;
+    };
+    let effective = st.proxies.effective_path(&path);
+    if st.source_thread.is_none() {
+        st.source_thread = Some(DecodeThread::spawn_with_gate(
+            st.timeline_media.gate().clone(),
+        ));
+    }
+    st.source_generation += 1;
+    let generation = st.source_generation;
+    let position = st.session.source.position_secs;
+    st.shown_source_frame = Some(FrameKey::new(item.media_id, position));
+    if let Some(thread) = &st.source_thread {
+        thread.request_still_prioritized(
+            generation,
+            0,
+            item.media_id,
+            effective,
+            position,
+            Priority::Prefetch,
+        );
+    }
+}
+
+#[cfg(feature = "libav")]
+fn poll_source_still_events(window: &MainWindow, st: &mut AppState) {
+    let Some(thread) = &st.source_thread else {
+        return;
+    };
+    let mut events = Vec::new();
+    while let Some(event) = thread.try_recv_event() {
+        events.push(event);
+    }
+    for event in events {
+        match event {
+            DecodeEvent::StillFrame {
+                generation, frame, ..
+            } => {
+                if generation != st.source_generation {
+                    continue; // stale source position
+                }
+                match frame {
+                    Some(frame) => {
+                        let buffer =
+                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                &frame.data,
+                                frame.width,
+                                frame.height,
+                            );
+                        window.set_source_image(slint::Image::from_rgba8(buffer));
+                        window.set_has_source_image(true);
+                    }
+                    None => window.set_has_source_image(false),
+                }
+            }
+            DecodeEvent::Error {
+                generation,
+                message,
+            } if generation == st.source_generation => {
+                window.set_has_source_image(false);
+                set_status(window, i18n::localize_error(st.lang, &message));
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(not(feature = "libav"))]
 fn update_preview_subprocess(window: &MainWindow, st: &mut AppState) {
     let Some(source) = st.session.preview_source_at(st.session.playhead_secs) else {
         st.shown_frame = None;
-        st.pending_preview = None;
+        st.pending_frames.clear();
         window.set_has_preview(false);
         window.set_preview_label(i18n::tr(st.lang, Key::NoClipAtPlayhead).into());
         return;
@@ -2597,7 +2950,9 @@ fn update_preview_subprocess(window: &MainWindow, st: &mut AppState) {
     let effective = st.proxies.effective_path(&source.path);
     match st.debouncer.request(key, Instant::now()) {
         Some(key) => extract_and_show(window, st, key, &effective),
-        None => st.pending_preview = Some((key, effective)),
+        None => st
+            .pending_frames
+            .push(MonitorKind::Program, (key, effective)),
     }
 }
 
@@ -2649,7 +3004,9 @@ fn update_preview_libav(window: &MainWindow, st: &mut AppState) {
     let effective = st.proxies.effective_path(&sources[0].path);
     match st.debouncer.request(frame_key, Instant::now()) {
         Some(_) => request_stills_libav(st),
-        None => st.pending_preview = Some((frame_key, effective)),
+        None => st
+            .pending_frames
+            .push(MonitorKind::Program, (frame_key, effective)),
     }
 }
 
@@ -3043,7 +3400,20 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 }
             }
             request_proxies(st);
+            // Load the last imported item into the Source
+            // monitor so it can be marked/inserted right away.
+            if imported > 0 {
+                if let Some(media_id) = st
+                    .session
+                    .selected_clip()
+                    .and_then(|(_, clip)| clip.media_id)
+                {
+                    let _ = st.session.select_source_media(media_id);
+                    st.shown_source_frame = None;
+                }
+            }
             after_edit(window, st);
+            update_source_preview(window, st);
             match last_error {
                 Some(message) => set_status(window, i18n::localize_error(st.lang, &message)),
                 None => set_status(
@@ -3055,8 +3425,9 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     });
 
     {
-        // Library pane: click an asset to append it to the
-        // timeline (undoable, same as import's clip add).
+        // Library pane: click an asset to load it into the
+        // Source monitor (#2); insert/overwrite/append from
+        // there place it on the timeline.
         let weak = window.as_weak();
         let state = state.clone();
         window.on_add_media_clip(move |index| {
@@ -3070,10 +3441,15 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             else {
                 return;
             };
-            match st.session.append_media_clip(item.media_id) {
-                Ok(_) => {
-                    after_edit(&window, &mut st);
-                    set_status(&window, item.name);
+            match st.session.select_source_media(item.media_id) {
+                Ok(item) => {
+                    st.shown_source_frame = None;
+                    refresh(&window, &mut st);
+                    update_source_preview(&window, &mut st);
+                    set_status(
+                        &window,
+                        i18n::trf(st.lang, Key::SourceLoaded, &[&item.name]),
+                    );
                 }
                 Err(message) => {
                     set_status(&window, i18n::localize_error(st.lang, &message));
@@ -3531,6 +3907,252 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     on!(on_nudge_right, |window: &MainWindow, st: &mut AppState| {
         nudge(window, st, 1);
     });
+
+    // ---- Dual monitors / three-point editing / trim tools ----
+    on!(
+        on_source_activate,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.source.source_active = true;
+            refresh_source_monitor(window, st);
+        }
+    );
+    on!(
+        on_program_activate,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.source.source_active = false;
+            refresh_source_monitor(window, st);
+        }
+    );
+    on!(
+        on_source_play_pause,
+        |window: &MainWindow, st: &mut AppState| {
+            if st.session.source.media_id.is_none() {
+                set_status(window, i18n::tr(st.lang, Key::ErrNoSource));
+                return;
+            }
+            st.session.source.source_active = true;
+            st.session.source.playing = !st.session.source.playing;
+            if st.session.source.playing {
+                // Restart from the in point when parked at the end.
+                let end = st
+                    .session
+                    .source
+                    .out_secs
+                    .or_else(|| st.session.source_duration_secs());
+                if let Some(end) = end {
+                    if st.session.source.position_secs >= end - 1e-9 {
+                        st.session.source.position_secs = st.session.source.in_secs.unwrap_or(0.0);
+                    }
+                }
+            }
+            refresh_source_monitor(window, st);
+            update_source_preview(window, st);
+        }
+    );
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_source_scrub(move |fraction| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            if let Some(duration) = st.session.source_duration_secs() {
+                st.session.source.playing = false;
+                st.session
+                    .set_source_position(fraction.clamp(0.0, 1.0) as f64 * duration);
+                refresh_source_monitor(&window, &st);
+                update_source_preview(&window, &mut st);
+            }
+        });
+    }
+    on!(
+        on_source_mark_in,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.mark_source_in() {
+                Ok(()) => {
+                    refresh_source_monitor(window, st);
+                    let at = format!("{:.2}", st.session.source.position_secs);
+                    set_status(window, i18n::trf(st.lang, Key::MarkedIn, &[&at]));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_source_mark_out,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.mark_source_out() {
+                Ok(()) => {
+                    refresh_source_monitor(window, st);
+                    let at = format!("{:.2}", st.session.source.position_secs);
+                    set_status(window, i18n::trf(st.lang, Key::MarkedOut, &[&at]));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_source_clear_marks,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.clear_source_marks();
+            refresh_source_monitor(window, st);
+            set_status(window, i18n::tr(st.lang, Key::MarksCleared));
+        }
+    );
+    on!(
+        on_program_mark_in,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.mark_program_in();
+            refresh_source_monitor(window, st);
+            let at = format!("{:.2}", st.session.playhead_secs);
+            set_status(window, i18n::trf(st.lang, Key::MarkedIn, &[&at]));
+        }
+    );
+    on!(
+        on_program_mark_out,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.mark_program_out();
+            refresh_source_monitor(window, st);
+            let at = format!("{:.2}", st.session.playhead_secs);
+            set_status(window, i18n::trf(st.lang, Key::MarkedOut, &[&at]));
+        }
+    );
+    on!(
+        on_program_clear_marks,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.clear_program_marks();
+            refresh_source_monitor(window, st);
+            set_status(window, i18n::tr(st.lang, Key::MarksCleared));
+        }
+    );
+    on!(on_insert_edit, |window: &MainWindow, st: &mut AppState| {
+        st.session.source.playing = false;
+        match st.session.insert_source_at_playhead() {
+            Ok(_) => {
+                after_edit(window, st);
+                set_status(window, i18n::tr(st.lang, Key::Inserted));
+            }
+            Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    });
+    on!(
+        on_overwrite_edit,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.source.playing = false;
+            match st.session.overwrite_source_at_playhead() {
+                Ok(_) => {
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::Overwritten));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_append_source,
+        |window: &MainWindow, st: &mut AppState| {
+            st.session.source.playing = false;
+            match st.session.append_source() {
+                Ok(_) => {
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::Appended));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(on_lift_range, |window: &MainWindow, st: &mut AppState| {
+        match st.session.lift_range() {
+            Ok(()) => {
+                after_edit(window, st);
+                set_status(window, i18n::tr(st.lang, Key::Lifted));
+            }
+            Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    });
+    on!(
+        on_extract_range,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.extract_range() {
+                Ok(()) => {
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::Extracted));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_cycle_video_target,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.cycle_target_track(true) {
+                Ok(name) => {
+                    refresh(window, st);
+                    let name = i18n::track_display_name(st.lang, &name);
+                    set_status(window, i18n::trf(st.lang, Key::PatchVideo, &[&name]));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_cycle_audio_target,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.cycle_target_track(false) {
+                Ok(name) => {
+                    refresh(window, st);
+                    let name = i18n::track_display_name(st.lang, &name);
+                    set_status(window, i18n::trf(st.lang, Key::PatchAudio, &[&name]));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_select_tool(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.tool = ToolMode::from_index(index);
+            window.set_tool_index(st.tool.index());
+            let label = registry_command(st.tool.registry_id())
+                .map(|meta| meta.label(ui_lang(st.lang)))
+                .unwrap_or_default();
+            set_status(&window, i18n::trf(st.lang, Key::ToolSet, &[label]));
+        });
+    }
+    // Track-header lock / sync-lock toggles (undoable).
+    for sync in [false, true] {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let handler = move |index: i32| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            match st.session.toggle_track_lock(index.max(0) as usize, sync) {
+                Ok(on) => {
+                    after_edit(&window, &mut st);
+                    set_status(
+                        &window,
+                        i18n::tr(
+                            st.lang,
+                            match (sync, on) {
+                                (false, true) => Key::TrackLockedOn,
+                                (false, false) => Key::TrackLockedOff,
+                                (true, true) => Key::TrackSyncOn,
+                                (true, false) => Key::TrackSyncOff,
+                            },
+                        ),
+                    );
+                }
+                Err(message) => set_status(&window, i18n::localize_error(st.lang, &message)),
+            }
+        };
+        if sync {
+            window.on_toggle_track_sync_lock(handler);
+        } else {
+            window.on_toggle_track_lock(handler);
+        }
+    }
 
     on!(on_add_marker, |window: &MainWindow, st: &mut AppState| {
         add_marker_at_playhead(window, st);
@@ -4970,6 +5592,22 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "edit.ripple_trim_tail" => window.invoke_ripple_trim_tail(),
         "edit.nudge_left" => window.invoke_nudge_left(),
         "edit.nudge_right" => window.invoke_nudge_right(),
+        "edit.insert" => window.invoke_insert_edit(),
+        "edit.overwrite" => window.invoke_overwrite_edit(),
+        "edit.lift" => window.invoke_lift_range(),
+        "edit.extract" => window.invoke_extract_range(),
+        "edit.mark_in" => window.invoke_program_mark_in(),
+        "edit.mark_out" => window.invoke_program_mark_out(),
+        "edit.clear_marks" => window.invoke_program_clear_marks(),
+        "source.mark_in" => window.invoke_source_mark_in(),
+        "source.mark_out" => window.invoke_source_mark_out(),
+        "source.clear_marks" => window.invoke_source_clear_marks(),
+        "source.play_pause" => window.invoke_source_play_pause(),
+        "tool.selection" => window.invoke_select_tool(0),
+        "tool.roll" => window.invoke_select_tool(1),
+        "tool.slip" => window.invoke_select_tool(2),
+        "tool.slide" => window.invoke_select_tool(3),
+        "tool.rate_stretch" => window.invoke_select_tool(4),
         "playback.play_pause" => window.invoke_play_pause(),
         "playback.shuttle_reverse" => window.invoke_shuttle_j(),
         "playback.shuttle_stop" => window.invoke_shuttle_k(),
@@ -5002,6 +5640,8 @@ fn reset_view(st: &mut AppState) {
     st.follow_playhead = true;
     st.shuttle.set_rate(0.0);
     st.selected_marker = None;
+    st.shown_source_frame = None;
+    st.pending_frames.clear();
 }
 
 /// Zoom by `factor`, anchored on the playhead when it is visible.
@@ -5175,10 +5815,16 @@ fn pointer_down(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32) {
             let time = geometry::x_to_time(x_px, st.px_per_sec, st.scroll_offset_secs);
             st.pointer = PointerMode::Clip(Box::new(ClipDrag {
                 clip_id: clip.id,
-                kind: match zone {
-                    GrabZone::Body => DragKind::Move,
-                    GrabZone::LeftEdge => DragKind::TrimLeft,
-                    GrabZone::RightEdge => DragKind::TrimRight,
+                kind: match st.tool {
+                    ToolMode::Selection => match zone {
+                        GrabZone::Body => DragKind::Move,
+                        GrabZone::LeftEdge => DragKind::TrimLeft,
+                        GrabZone::RightEdge => DragKind::TrimRight,
+                    },
+                    ToolMode::Roll => DragKind::Roll,
+                    ToolMode::Slip => DragKind::Slip,
+                    ToolMode::Slide => DragKind::Slide,
+                    ToolMode::RateStretch => DragKind::RateStretch,
                 },
                 active: false,
                 press_x_px: x_px,
@@ -5191,6 +5837,9 @@ fn pointer_down(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32) {
                 preview_track_index: track_index,
                 preview: (clip.start_secs, clip.duration_secs, clip.source_in_secs),
                 snap_line_secs: None,
+                tool_delta_secs: 0.0,
+                tool_raw_delta_secs: 0.0,
+                preview_overrides: Vec::new(),
             }));
             refresh(window, st);
         }
@@ -5259,6 +5908,24 @@ fn pointer_move(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32, al
                         &format!("{duration:.2}"),
                     ],
                 ),
+                DragKind::Roll => i18n::trf(
+                    st.lang,
+                    Key::Rolled,
+                    &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                ),
+                DragKind::Slip => i18n::trf(
+                    st.lang,
+                    Key::Slipped,
+                    &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                ),
+                DragKind::Slide => i18n::trf(
+                    st.lang,
+                    Key::Slid,
+                    &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                ),
+                DragKind::RateStretch => {
+                    i18n::trf(st.lang, Key::RateStretched, &[&format!("{duration:.2}")])
+                }
             };
             st.pointer = PointerMode::Clip(drag_state);
             window.set_timeline_cursor(2);
@@ -5364,6 +6031,114 @@ fn update_drag_preview(st: &AppState, drag_state: &mut ClipDrag, x_px: f32, y_px
             drag_state.preview = placement;
             drag_state.snap_line_secs = snap_line;
         }
+        DragKind::Roll | DragKind::Slip | DragKind::Slide | DragKind::RateStretch => {
+            // Trim tool group (#4): delta from the press point,
+            // clamped so preview and commit agree; the core
+            // command revalidates source limits exactly.
+            let press_time = drag_state.orig.0 + drag_state.grab_offset_secs;
+            let raw_delta = time - press_time;
+            drag_state.tool_raw_delta_secs = raw_delta;
+            drag_state.snap_line_secs = None;
+            drag_state.preview_overrides.clear();
+            let timeline = st.session.project().active_timeline().ok();
+            let track_clips: Vec<strandcut_core::Clip> = timeline
+                .and_then(|t| t.tracks.get(drag_state.orig_track_index))
+                .map(|track| {
+                    track
+                        .clips_sorted()
+                        .into_iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let orig_end = drag_state.orig.0 + drag_state.orig.1;
+            let prev = track_clips
+                .iter()
+                .find(|c| (c.end_secs() - drag_state.orig.0).abs() <= 1e-9)
+                .cloned();
+            let next = track_clips
+                .iter()
+                .find(|c| (c.start_secs - orig_end).abs() <= 1e-9)
+                .cloned();
+            let min_dur = drag::MIN_CLIP_DURATION_SECS;
+            match drag_state.kind {
+                DragKind::Roll => {
+                    let (min_delta, max_delta) = match &next {
+                        Some(next) => (
+                            (-(drag_state.orig.1 - min_dur)).max(-next.source_in_secs),
+                            next.duration_secs - min_dur,
+                        ),
+                        None => (0.0, 0.0),
+                    };
+                    let delta = drag::clamp_tool_delta(raw_delta, min_delta, max_delta);
+                    drag_state.tool_delta_secs = delta;
+                    if let Some(next) = &next {
+                        let (left, right) = drag::roll_preview(
+                            drag_state.orig,
+                            (next.start_secs, next.duration_secs, next.source_in_secs),
+                            delta,
+                        );
+                        drag_state.preview = left;
+                        drag_state.preview_overrides = vec![(next.id, right)];
+                    } else {
+                        drag_state.preview = drag_state.orig;
+                    }
+                }
+                DragKind::Slip => {
+                    let span = drag_state.orig_p1.source_span_secs(drag_state.orig.1);
+                    let max_delta = drag_state
+                        .source_duration_secs
+                        .map(|duration| duration - drag_state.orig.2 - span)
+                        .unwrap_or(f64::MAX);
+                    let delta = drag::clamp_tool_delta(raw_delta, -drag_state.orig.2, max_delta);
+                    drag_state.tool_delta_secs = delta;
+                    drag_state.preview = drag::slip_preview(drag_state.orig, delta);
+                }
+                DragKind::Slide => {
+                    let (min_delta, max_delta) = match (&prev, &next) {
+                        (Some(prev), Some(next)) => (
+                            (-(prev.duration_secs - min_dur)).max(-next.source_in_secs),
+                            next.duration_secs - min_dur,
+                        ),
+                        _ => (0.0, 0.0),
+                    };
+                    let delta = drag::clamp_tool_delta(raw_delta, min_delta, max_delta);
+                    drag_state.tool_delta_secs = delta;
+                    if let (Some(prev), Some(next)) = (&prev, &next) {
+                        let (prev_p, clip_p, next_p) = drag::slide_preview(
+                            (prev.start_secs, prev.duration_secs, prev.source_in_secs),
+                            drag_state.orig,
+                            (next.start_secs, next.duration_secs, next.source_in_secs),
+                            delta,
+                        );
+                        drag_state.preview = clip_p;
+                        drag_state.preview_overrides = vec![(prev.id, prev_p), (next.id, next_p)];
+                    } else {
+                        drag_state.preview = drag_state.orig;
+                    }
+                }
+                DragKind::RateStretch => {
+                    // Slower stretch may not overlap the next
+                    // clip (core rejects); clamp flush to it.
+                    let spans = st.session.track_clip_spans(drag_state.orig_track_index);
+                    let (_, next_start) = drag::neighbour_bounds(
+                        &spans,
+                        drag_state.clip_id,
+                        drag_state.orig.0,
+                        orig_end,
+                    );
+                    let max_delta = next_start.map(|start| start - orig_end).unwrap_or(f64::MAX);
+                    let delta = drag::clamp_tool_delta(
+                        raw_delta,
+                        -(drag_state.orig.1 - min_dur),
+                        max_delta,
+                    );
+                    drag_state.tool_delta_secs = delta;
+                    drag_state.preview = drag::rate_stretch_preview(drag_state.orig, delta);
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }
 
@@ -5376,6 +6151,16 @@ fn pointer_up(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32, alt:
             // ONE command (one undo step, dirty + autosave debounce
             // start here — never during the drag).
             update_drag_preview(st, &mut drag_state, x_px, y_px, alt);
+            // Trim tools commit the clamped delta; a fully
+            // clamped drag (missing neighbour) commits the raw
+            // delta so the core error surfaces explicitly.
+            let tool_delta = if drag_state.tool_delta_secs.abs() < 1e-9
+                && drag_state.tool_raw_delta_secs.abs() >= 1e-9
+            {
+                drag_state.tool_raw_delta_secs
+            } else {
+                drag_state.tool_delta_secs
+            };
             let result = match drag_state.kind {
                 DragKind::Move => st.session.move_clip(
                     drag_state.clip_id,
@@ -5385,19 +6170,40 @@ fn pointer_up(window: &MainWindow, st: &mut AppState, x_px: f32, y_px: f32, alt:
                 DragKind::TrimLeft | DragKind::TrimRight => {
                     st.session.trim_clip(drag_state.clip_id, drag_state.preview)
                 }
+                DragKind::Roll => st.session.roll_selected(tool_delta),
+                DragKind::Slip => st.session.slip_selected(tool_delta),
+                DragKind::Slide => st.session.slide_selected(tool_delta),
+                DragKind::RateStretch => st.session.rate_stretch_selected(drag_state.preview.1),
             };
             match result {
                 Ok(true) => {
                     after_edit(window, st);
                     set_status(
                         window,
-                        i18n::tr(
-                            st.lang,
-                            match drag_state.kind {
-                                DragKind::Move => Key::ClipMoved,
-                                _ => Key::ClipTrimmed,
-                            },
-                        ),
+                        match drag_state.kind {
+                            DragKind::Roll => i18n::trf(
+                                st.lang,
+                                Key::Rolled,
+                                &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                            ),
+                            DragKind::Slip => i18n::trf(
+                                st.lang,
+                                Key::Slipped,
+                                &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                            ),
+                            DragKind::Slide => i18n::trf(
+                                st.lang,
+                                Key::Slid,
+                                &[&format!("{:+.2}", drag_state.tool_delta_secs)],
+                            ),
+                            DragKind::RateStretch => i18n::trf(
+                                st.lang,
+                                Key::RateStretched,
+                                &[&format!("{:.2}", drag_state.preview.1)],
+                            ),
+                            DragKind::Move => i18n::tr(st.lang, Key::ClipMoved).to_string(),
+                            _ => i18n::tr(st.lang, Key::ClipTrimmed).to_string(),
+                        },
                     );
                 }
                 Ok(false) => refresh(window, st),

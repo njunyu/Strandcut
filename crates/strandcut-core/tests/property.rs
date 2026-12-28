@@ -117,6 +117,17 @@ fn free_start(
     intervals.iter().map(|(_, e)| *e).fold(0.0, f64::max)
 }
 
+/// Always-legal no-op-ish step for generator fallbacks
+/// (canvas set to its current value; undoable, no state change).
+fn fallback_command(editor: &Editor, timeline_id: u64) -> Command {
+    let timeline = &editor.project.timelines[0];
+    Command::SetCanvas {
+        timeline_id,
+        old: (timeline.width, timeline.height, timeline.fps),
+        new: (timeline.width, timeline.height, timeline.fps),
+    }
+}
+
 /// Build one random legal command (or a batch). Returns the
 /// commands to execute as ONE undo step.
 #[allow(clippy::too_many_arguments)]
@@ -145,7 +156,155 @@ fn random_step(
     let roll = rng.below(100);
     match roll {
         // Add (also the fallback when a precondition is missing).
-        0..=24 => vec![add_clip(rng, editor)],
+        0..=14 => vec![add_clip(rng, editor)],
+        // Three-point + trim-tool group + sync-lock toggle
+        // (adaptation #3/#4/#13). Builders that reject (no
+        // neighbour, source limit) fall back to an add; tracks
+        // whose clips carry transitions are skipped where a
+        // trimmed piece could outgrow its transition.
+        15..=24 => {
+            let track_id = *rng.pick(track_ids);
+            let track = editor.project.timelines[0].track(track_id).unwrap();
+            let track_has_transition = track.clips.iter().any(|c| c.p1.transition_in.is_some());
+            match rng.below(8) {
+                0 => {
+                    // Insert at a random quarter point.
+                    let duration = rng.quarters(1, 12);
+                    let start = rng.quarters(0, 64);
+                    let straddle_ok = track.clips.iter().all(|c| {
+                        !(c.start_secs < start && start < c.end_secs())
+                            || c.p1
+                                .transition_in
+                                .map(|t| start - c.start_secs >= t.duration_secs)
+                                .unwrap_or(true)
+                    });
+                    if !straddle_ok {
+                        return vec![fallback_command(editor, timeline_id)];
+                    }
+                    let clip = random_clip(rng, *next_clip_id, start, duration, media_ids);
+                    *next_clip_id += 1;
+                    let split_id = *next_clip_id;
+                    *next_clip_id += 1;
+                    match Command::insert_clip(
+                        &editor.project,
+                        timeline_id,
+                        track_id,
+                        clip,
+                        split_id,
+                    ) {
+                        Ok(command) => vec![command],
+                        Err(_) => vec![fallback_command(editor, timeline_id)],
+                    }
+                }
+                1 if !track_has_transition => {
+                    let duration = rng.quarters(1, 12);
+                    let start = rng.quarters(0, 64);
+                    let clip = random_clip(rng, *next_clip_id, start, duration, media_ids);
+                    *next_clip_id += 1;
+                    let split_id = *next_clip_id;
+                    *next_clip_id += 1;
+                    match Command::overwrite_clip(
+                        &editor.project,
+                        timeline_id,
+                        track_id,
+                        clip,
+                        split_id,
+                    ) {
+                        Ok(command) => vec![command],
+                        Err(_) => vec![fallback_command(editor, timeline_id)],
+                    }
+                }
+                2 if !track_has_transition => {
+                    let start = rng.quarters(0, 64);
+                    let end = start + rng.quarters(1, 16);
+                    let split_id = *next_clip_id;
+                    *next_clip_id += 1;
+                    let built = if rng.chance(50) {
+                        Command::lift_range(
+                            &editor.project,
+                            timeline_id,
+                            track_id,
+                            start,
+                            end,
+                            split_id,
+                        )
+                    } else if editor.project.timelines[0]
+                        .tracks
+                        .iter()
+                        .any(|t| t.sync_lock)
+                    {
+                        // Sync-shift overlap cases are unit-tested;
+                        // keep the random sequence always-legal.
+                        Command::lift_range(
+                            &editor.project,
+                            timeline_id,
+                            track_id,
+                            start,
+                            end,
+                            split_id,
+                        )
+                    } else {
+                        Command::extract_range(
+                            &editor.project,
+                            timeline_id,
+                            track_id,
+                            start,
+                            end,
+                            split_id,
+                        )
+                    };
+                    match built {
+                        Ok(command) => vec![command],
+                        Err(_) => vec![fallback_command(editor, timeline_id)],
+                    }
+                }
+                3..=6 if !clips.is_empty() => {
+                    let (_, clip) = rng.pick(&clips).clone();
+                    if clip.p1.transition_in.is_some() {
+                        return vec![fallback_command(editor, timeline_id)];
+                    }
+                    let delta = rng.quarters(-4, 4);
+                    let built = match rng.below(4) {
+                        0 => Command::roll_edit(&editor.project, timeline_id, clip.id, delta),
+                        1 => Command::slip_clip(&editor.project, timeline_id, clip.id, delta),
+                        2 => Command::slide_clip(&editor.project, timeline_id, clip.id, delta),
+                        _ => Command::rate_stretch_clip(
+                            &editor.project,
+                            timeline_id,
+                            clip.id,
+                            (clip.duration_secs + delta).max(0.25),
+                        ),
+                    };
+                    match built {
+                        Ok(command) => {
+                            // Rate-stretch into a neighbour is a
+                            // legal-build/illegal-apply case; the
+                            // sequence needs always-legal steps.
+                            let mut probe = editor.project.clone();
+                            if command.apply(&mut probe).is_ok() {
+                                vec![command]
+                            } else {
+                                vec![fallback_command(editor, timeline_id)]
+                            }
+                        }
+                        Err(_) => vec![fallback_command(editor, timeline_id)],
+                    }
+                }
+                _ => {
+                    // Sync-lock toggle (never `locked`: locking
+                    // mid-sequence would make later steps and
+                    // undo-all fail by design; unit tests cover it).
+                    let track = editor.project.timelines[0].track(track_id).unwrap();
+                    vec![Command::SetTrackLock {
+                        timeline_id,
+                        track_id,
+                        old: (track.locked, track.sync_lock),
+                        new: (track.locked, !track.sync_lock),
+                    }]
+                }
+            }
+        }
+
         25..=34 if !clips.is_empty() => {
             let (track_id, clip) = rng.pick(&clips).clone();
             vec![Command::RemoveClip {

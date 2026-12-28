@@ -366,6 +366,119 @@ pub fn neighbour_bounds(
     (prev_end, next_start)
 }
 
+/// Timeline tool mode (adaptation #4/#5): selection (move +
+/// edge trim) plus the trim tool group. The tray flyout
+/// shows one slot for the group; the registry ids are
+/// `tool.selection` / `tool.roll` / `tool.slip` /
+/// `tool.slide` / `tool.rate_stretch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolMode {
+    #[default]
+    Selection,
+    Roll,
+    Slip,
+    Slide,
+    RateStretch,
+}
+
+impl ToolMode {
+    /// Tray slot index (0 selection, 1 roll, 2 slip, 3 slide,
+    /// 4 rate stretch).
+    pub fn index(self) -> i32 {
+        match self {
+            ToolMode::Selection => 0,
+            ToolMode::Roll => 1,
+            ToolMode::Slip => 2,
+            ToolMode::Slide => 3,
+            ToolMode::RateStretch => 4,
+        }
+    }
+
+    pub fn from_index(index: i32) -> ToolMode {
+        match index {
+            1 => ToolMode::Roll,
+            2 => ToolMode::Slip,
+            3 => ToolMode::Slide,
+            4 => ToolMode::RateStretch,
+            _ => ToolMode::Selection,
+        }
+    }
+
+    pub fn registry_id(self) -> &'static str {
+        match self {
+            ToolMode::Selection => "tool.selection",
+            ToolMode::Roll => "tool.roll",
+            ToolMode::Slip => "tool.slip",
+            ToolMode::Slide => "tool.slide",
+            ToolMode::RateStretch => "tool.rate_stretch",
+        }
+    }
+}
+
+/// Clamp a tool-drag delta so no affected clip drops below
+/// the minimum duration. `min_delta`/`max_delta` are the
+/// caller's geometric limits (neighbour durations, source
+/// head room); the result is the delta the preview shows
+/// and the commit applies, so preview and commit agree.
+pub fn clamp_tool_delta(delta_secs: f64, min_delta: f64, max_delta: f64) -> f64 {
+    if min_delta > max_delta {
+        return 0.0;
+    }
+    delta_secs.clamp(min_delta, max_delta)
+}
+
+/// Roll preview placements for (left, right) at `delta`
+/// (already clamped): left tail and right head move
+/// together; right source_in follows at unity speed for the
+/// ghost (the core command recomputes it speed-exactly).
+pub fn roll_preview(left: Placement, right: Placement, delta_secs: f64) -> (Placement, Placement) {
+    (
+        (left.0, left.1 + delta_secs, left.2),
+        (
+            right.0 + delta_secs,
+            right.1 - delta_secs,
+            (right.2 + delta_secs).max(0.0),
+        ),
+    )
+}
+
+/// Slip preview: placement fixed, source window moves.
+pub fn slip_preview(placement: Placement, delta_source_secs: f64) -> Placement {
+    (
+        placement.0,
+        placement.1,
+        (placement.2 + delta_source_secs).max(0.0),
+    )
+}
+
+/// Slide preview placements for (prev, clip, next).
+pub fn slide_preview(
+    prev: Placement,
+    clip: Placement,
+    next: Placement,
+    delta_secs: f64,
+) -> (Placement, Placement, Placement) {
+    (
+        (prev.0, prev.1 + delta_secs, prev.2),
+        (clip.0 + delta_secs, clip.1, clip.2),
+        (
+            next.0 + delta_secs,
+            next.1 - delta_secs,
+            (next.2 + delta_secs).max(0.0),
+        ),
+    )
+}
+
+/// Rate-stretch preview: duration follows the drag (clamped
+/// to the minimum), start/source_in fixed.
+pub fn rate_stretch_preview(placement: Placement, delta_secs: f64) -> Placement {
+    (
+        placement.0,
+        (placement.1 + delta_secs).max(MIN_CLIP_DURATION_SECS),
+        placement.2,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,5 +675,36 @@ mod tests {
         );
         assert_eq!(neighbour_bounds(&spans, 1, 0.0, 4.0), (None, Some(4.0)));
         assert_eq!(neighbour_bounds(&spans, 3, 10.0, 12.0), (Some(8.0), None));
+    }
+    #[test]
+    fn tool_modes_and_previews() {
+        for (index, mode, id) in [
+            (0, ToolMode::Selection, "tool.selection"),
+            (1, ToolMode::Roll, "tool.roll"),
+            (2, ToolMode::Slip, "tool.slip"),
+            (3, ToolMode::Slide, "tool.slide"),
+            (4, ToolMode::RateStretch, "tool.rate_stretch"),
+        ] {
+            assert_eq!(ToolMode::from_index(index), mode);
+            assert_eq!(mode.index(), index);
+            assert_eq!(mode.registry_id(), id);
+        }
+        assert_eq!(ToolMode::from_index(99), ToolMode::Selection);
+        assert_eq!(clamp_tool_delta(5.0, -1.0, 2.0), 2.0);
+        assert_eq!(clamp_tool_delta(-5.0, -1.0, 2.0), -1.0);
+        assert_eq!(clamp_tool_delta(1.0, 2.0, -2.0), 0.0);
+        let (left, right) = roll_preview((0.0, 4.0, 1.0), (4.0, 4.0, 2.0), 1.5);
+        assert_eq!(left, (0.0, 5.5, 1.0));
+        assert_eq!(right, (5.5, 2.5, 3.5));
+        assert_eq!(slip_preview((4.0, 4.0, 1.0), -3.0), (4.0, 4.0, 0.0));
+        let (prev, clip, next) =
+            slide_preview((0.0, 4.0, 0.0), (4.0, 4.0, 1.0), (8.0, 4.0, 0.0), -1.0);
+        assert_eq!(prev, (0.0, 3.0, 0.0));
+        assert_eq!(clip, (3.0, 4.0, 1.0));
+        assert_eq!(next, (7.0, 5.0, 0.0));
+        assert_eq!(
+            rate_stretch_preview((4.0, 4.0, 1.0), -10.0),
+            (4.0, MIN_CLIP_DURATION_SECS, 1.0)
+        );
     }
 }

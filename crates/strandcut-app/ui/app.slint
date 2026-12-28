@@ -10,6 +10,7 @@ import { TitleBar } from "panes/title-bar.slint";
 import { RecoveryBanner } from "panes/recovery-banner.slint";
 import { LibraryPane } from "panes/library-pane.slint";
 import { PreviewPane } from "panes/preview-pane.slint";
+import { SourceMonitor } from "panes/source-monitor.slint";
 import { InspectorPane } from "panes/inspector-pane.slint";
 import { TimelineTray } from "panes/timeline-tray.slint";
 import { TimelinePane } from "panes/timeline-pane.slint";
@@ -54,7 +55,7 @@ export component MainWindow inherits Window {
     in-out property <[EffectView]> effects;
     in-out property <[TrackView]> tracks;
     in-out property <[TickView]> ticks;
-    in-out property <length> playhead-x: 96px;
+    in-out property <length> playhead-x: 140px;
     in-out property <length> timeline-height: 140px;
     in-out property <string> timecode: "00:00:00:00";
     in-out property <string> duration-label: "0:00";
@@ -134,12 +135,12 @@ export component MainWindow inherits Window {
     // Horizontal scrollbar thumb (computed in Rust; hidden when the
     // whole timeline fits the viewport).
     in-out property <bool> has-scrollbar: false;
-    in-out property <length> scrollbar-thumb-x: 96px;
+    in-out property <length> scrollbar-thumb-x: 140px;
     in-out property <length> scrollbar-thumb-width: 100px;
     // Snap guide line while dragging a clip edge/start onto a
     // candidate (playhead / clip edge / 0).
     in-out property <bool> has-snap-line: false;
-    in-out property <length> snap-line-x: 96px;
+    in-out property <length> snap-line-x: 140px;
     // Pointer cursor over the timeline: 0 default, 1 ew-resize
     // (trim edge), 2 grabbing (dragging a clip).
     in-out property <int> timeline-cursor: 0;
@@ -446,6 +447,43 @@ export component MainWindow inherits Window {
     in-out property <string> t-color-purple: "Purple";
     in-out property <string> t-history: "History";
     in-out property <string> t-history-empty: "No edits yet.";
+    // Dual monitors (adaptation #2): Source state pushed
+    // from Rust; Program reuses preview-* above. Dual in
+    // editing/assembly/effects, Program-only elsewhere.
+    in-out property <bool> source-active: false;
+    in-out property <bool> has-source: false;
+    in-out property <image> source-image;
+    in-out property <bool> has-source-image: false;
+    in-out property <string> source-label: "";
+    in-out property <string> source-timecode: "00:00:00:00";
+    in-out property <string> source-duration-label: "0:00";
+    in-out property <string> source-range-label: "";
+    in-out property <bool> source-playing: false;
+    in-out property <float> source-position-frac: 0;
+    in-out property <bool> source-has-range: false;
+    in-out property <float> source-range-start-frac: 0;
+    in-out property <float> source-range-end-frac: 1;
+    in-out property <string> video-target-label: "";
+    in-out property <string> audio-target-label: "";
+    in-out property <int> tool-index: 0;
+    in-out property <string> t-source-title: "Source";
+    in-out property <string> t-program-title: "Program";
+    in-out property <string> t-track-lock: "Lock / unlock track";
+    in-out property <string> t-track-sync-lock: "Sync-lock track";
+    in-out property <string> t-mark-in: "Mark source in point (I)";
+    in-out property <string> t-mark-out: "Mark source out point (O)";
+    in-out property <string> t-clear-marks: "Clear source in/out";
+    in-out property <string> t-insert-edit: "Insert edit (F9)";
+    in-out property <string> t-overwrite-edit: "Overwrite edit (F10)";
+    in-out property <string> t-append-source: "Append source to timeline";
+    in-out property <string> t-patch-video: "Cycle video target track";
+    in-out property <string> t-patch-audio: "Cycle audio target track";
+    in-out property <string> t-tool-selection: "Selection tool (V)";
+    in-out property <string> t-tool-roll: "Rolling edit tool (N)";
+    in-out property <string> t-tool-slip: "Slip tool (Y)";
+    in-out property <string> t-tool-slide: "Slide tool (U)";
+    in-out property <string> t-tool-rate-stretch: "Rate stretch tool (R)";
+
 
     callback set-language(int);
     callback new-project();
@@ -542,6 +580,27 @@ export component MainWindow inherits Window {
     callback toggle-snap();
     callback toggle-track-visible(int);
     callback toggle-track-muted(int);
+    callback source-activate();
+    callback program-activate();
+    callback source-play-pause();
+    callback source-scrub(float);
+    callback source-mark-in();
+    callback source-mark-out();
+    callback source-clear-marks();
+    callback insert-edit();
+    callback overwrite-edit();
+    callback append-source();
+    callback cycle-video-target();
+    callback cycle-audio-target();
+    callback lift-range();
+    callback extract-range();
+    callback program-mark-in();
+    callback program-mark-out();
+    callback program-clear-marks();
+    callback select-tool(int);
+    callback toggle-track-lock(int);
+    callback toggle-track-sync-lock(int);
+
     callback open-settings();
     callback set-pref-bool(int, bool);
     callback set-log-level(int);
@@ -581,6 +640,18 @@ export component MainWindow inherits Window {
         if (text == Key.UpArrow) { return "Up"; }
         if (text == Key.DownArrow) { return "Down"; }
         if (text == Key.Tab) { return "Tab"; }
+        if (text == Key.F1) { return "F1"; }
+        if (text == Key.F2) { return "F2"; }
+        if (text == Key.F3) { return "F3"; }
+        if (text == Key.F4) { return "F4"; }
+        if (text == Key.F5) { return "F5"; }
+        if (text == Key.F6) { return "F6"; }
+        if (text == Key.F7) { return "F7"; }
+        if (text == Key.F8) { return "F8"; }
+        if (text == Key.F9) { return "F9"; }
+        if (text == Key.F10) { return "F10"; }
+        if (text == Key.F11) { return "F11"; }
+        if (text == Key.F12) { return "F12"; }
         if (text == Key.Return) { return "Return"; }
         return text;
     }
@@ -731,7 +802,52 @@ export component MainWindow inherits Window {
                     max-target: 560px;
                     resized => { root.layout-resized(); }
                 }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    if root.workspace == 0 || root.workspace == 1
+                        || root.workspace == 3: SourceMonitor {
+                        title <=> root.t-source-title;
+                        active <=> root.source-active;
+                        has-source <=> root.has-source;
+                        source-image <=> root.source-image;
+                        has-image <=> root.has-source-image;
+                        source-label <=> root.source-label;
+                        timecode <=> root.source-timecode;
+                        duration-label <=> root.source-duration-label;
+                        range-label <=> root.source-range-label;
+                        playing <=> root.source-playing;
+                        position-frac <=> root.source-position-frac;
+                        has-range <=> root.source-has-range;
+                        range-start-frac <=> root.source-range-start-frac;
+                        range-end-frac <=> root.source-range-end-frac;
+                        video-target-label <=> root.video-target-label;
+                        audio-target-label <=> root.audio-target-label;
+                        t-play <=> root.t-play;
+                        t-pause <=> root.t-pause;
+                        t-mark-in <=> root.t-mark-in;
+                        t-mark-out <=> root.t-mark-out;
+                        t-clear-marks <=> root.t-clear-marks;
+                        t-insert <=> root.t-insert-edit;
+                        t-overwrite <=> root.t-overwrite-edit;
+                        t-append <=> root.t-append-source;
+                        t-patch-video <=> root.t-patch-video;
+                        t-patch-audio <=> root.t-patch-audio;
+                        activate => { root.source-activate(); }
+                        play-pause => { root.source-play-pause(); }
+                        scrub(a) => { root.source-scrub(a); }
+                        mark-in => { root.source-mark-in(); }
+                        mark-out => { root.source-mark-out(); }
+                        clear-marks => { root.source-clear-marks(); }
+                        insert-edit => { root.insert-edit(); }
+                        overwrite-edit => { root.overwrite-edit(); }
+                        append-edit => { root.append-source(); }
+                        cycle-video-target => { root.cycle-video-target(); }
+                        cycle-audio-target => { root.cycle-audio-target(); }
+                    }
                 PreviewPane {
+                    title <=> root.t-program-title;
+                    active: !root.source-active;
                     timecode <=> root.timecode;
                     duration-label <=> root.duration-label;
                     playing <=> root.playing;
@@ -762,6 +878,8 @@ export component MainWindow inherits Window {
                     fit-zoom(a) => { root.fit-zoom(a); }
                     jump-to-start => { root.jump-to-start(); }
                     jump-to-end => { root.jump-to-end(); }
+                    activate => { root.program-activate(); }
+                }
                 }
                 Splitter {
                     target-width <=> root.right-pane-width;
@@ -868,6 +986,13 @@ export component MainWindow inherits Window {
                 t-zoom-in <=> root.t-zoom-in;
                 t-zoom-out <=> root.t-zoom-out;
                 t-fit <=> root.t-fit;
+                tool-index <=> root.tool-index;
+                t-tool-selection <=> root.t-tool-selection;
+                t-tool-roll <=> root.t-tool-roll;
+                t-tool-slip <=> root.t-tool-slip;
+                t-tool-slide <=> root.t-tool-slide;
+                t-tool-rate-stretch <=> root.t-tool-rate-stretch;
+                select-tool(a) => { root.select-tool(a); }
                 section <=> root.inspector-section;
                 t-basic <=> root.t-basic;
                 t-speed <=> root.t-speed;
@@ -913,6 +1038,10 @@ export component MainWindow inherits Window {
                 timeline-cursor <=> root.timeline-cursor;
                 t-track-visible <=> root.t-track-visible;
                 t-track-muted <=> root.t-track-muted;
+                t-track-lock <=> root.t-track-lock;
+                t-track-sync-lock <=> root.t-track-sync-lock;
+                toggle-track-lock(a) => { root.toggle-track-lock(a); }
+                toggle-track-sync-lock(a) => { root.toggle-track-sync-lock(a); }
                 timeline-pointer-down(a, b, c) => { root.timeline-pointer-down(a, b, c); }
                 timeline-pointer-move(a, b, c) => { root.timeline-pointer-move(a, b, c); }
                 timeline-pointer-up(a, b, c) => { root.timeline-pointer-up(a, b, c); }

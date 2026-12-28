@@ -351,6 +351,19 @@ pub struct Track {
     pub visible: bool,
     #[serde(default)]
     pub muted: bool,
+    /// Edit lock (FilmCraft adaptation #13): clip edits on a
+    /// locked track are rejected explicitly by the command
+    /// layer. View switches (visible/muted) and unlocking
+    /// itself stay allowed. Absent in older project files;
+    /// skipped on save when false so untouched projects
+    /// round-trip unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Sync lock: insert/extract edits shift this track's
+    /// later clips together with the target track so sync is
+    /// preserved. Same serde treatment as `locked`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sync_lock: bool,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
@@ -366,6 +379,8 @@ impl Track {
             name: name.into(),
             visible: true,
             muted: false,
+            locked: false,
+            sync_lock: false,
             clips: Vec::new(),
         }
     }

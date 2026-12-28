@@ -1,0 +1,250 @@
+// Source monitor (FilmCraft adaptation #2): library-item
+// preview with scrub bar, in/out marks, silent transport,
+// insert/overwrite/append actions and patch/target track
+// selectors. Program monitor is preview-pane.slint; both
+// share the transport visual language. Properties in,
+// callbacks out; colors from Theme tokens only.
+import { Theme } from "../theme.slint";
+import { IconButton } from "../components/widgets.slint";
+
+export component SourceMonitor inherits VerticalLayout {
+    in-out property <string> title;
+    in-out property <bool> active;
+    in-out property <bool> has-source;
+    in-out property <image> source-image;
+    in-out property <bool> has-image;
+    in-out property <string> source-label;
+    in-out property <string> timecode;
+    in-out property <string> duration-label;
+    in-out property <string> range-label;
+    in-out property <bool> playing;
+    // Scrub position + in/out range as fractions of the
+    // source duration (0..1); range shown when has-range.
+    in-out property <float> position-frac;
+    in-out property <bool> has-range;
+    in-out property <float> range-start-frac;
+    in-out property <float> range-end-frac;
+    in-out property <string> video-target-label;
+    in-out property <string> audio-target-label;
+    in-out property <string> t-play;
+    in-out property <string> t-pause;
+    in-out property <string> t-mark-in;
+    in-out property <string> t-mark-out;
+    in-out property <string> t-clear-marks;
+    in-out property <string> t-insert;
+    in-out property <string> t-overwrite;
+    in-out property <string> t-append;
+    in-out property <string> t-patch-video;
+    in-out property <string> t-patch-audio;
+    callback activate();
+    callback play-pause();
+    callback scrub(float);
+    callback mark-in();
+    callback mark-out();
+    callback clear-marks();
+    callback insert-edit();
+    callback overwrite-edit();
+    callback append-edit();
+    callback cycle-video-target();
+    callback cycle-audio-target();
+    horizontal-stretch: 1;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: Theme.space-s;
+        Text {
+            text: root.title;
+            color: root.active ? Theme.accent-light : Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.source-label;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.preview-bg;
+        border-radius: 6px;
+        border-width: root.active ? 2px : 1px;
+        border-color: root.active ? Theme.primary : Theme.border;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.source-image;
+            image-fit: contain;
+            visible: root.has-image;
+        }
+        Text {
+            text: root.source-label;
+            color: Theme.text-muted;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            visible: !root.has-image;
+        }
+        TouchArea {
+            clicked => { root.activate(); }
+        }
+    }
+    // Scrub bar: in/out range band + position needle.
+    // Click/drag seeks the source (fraction callback).
+    scrub-bar := Rectangle {
+        height: 18px;
+        background: Theme.bg-row;
+        border-radius: Theme.radius-s;
+        clip: true;
+        if root.has-range: Rectangle {
+            x: parent.width * root.range-start-frac;
+            width: parent.width * (root.range-end-frac - root.range-start-frac);
+            height: 100%;
+            background: Theme.primary;
+            opacity: 0.55;
+        }
+        Rectangle {
+            x: parent.width * root.position-frac - 1px;
+            width: 2px;
+            height: 100%;
+            background: Theme.playhead;
+        }
+        TouchArea {
+            enabled: root.has-source;
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    || event.kind == PointerEventKind.move) {
+                    if (self.pressed || event.kind == PointerEventKind.down) {
+                        root.activate();
+                        root.scrub(clamp(self.mouse-x / parent.width, 0, 1));
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: root.timecode;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        IconButton {
+            icon: @image-url("../icons/bracket-in.svg");
+            label: "";
+            tooltip: root.t-mark-in;
+            enabled: root.has-source;
+            clicked => { root.mark-in(); }
+        }
+        IconButton {
+            icon: root.playing
+                ? @image-url("../icons/pause.svg")
+                : @image-url("../icons/play.svg");
+            tooltip: root.playing ? root.t-pause : root.t-play;
+            primary: true;
+            enabled: root.has-source;
+            clicked => { root.play-pause(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/bracket-out.svg");
+            label: "";
+            tooltip: root.t-mark-out;
+            enabled: root.has-source;
+            clicked => { root.mark-out(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/eraser.svg");
+            label: "";
+            tooltip: root.t-clear-marks;
+            enabled: root.has-source;
+            clicked => { root.clear-marks(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.duration-label;
+            color: Theme.text-dim;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        IconButton {
+            icon: @image-url("../icons/insert-arrow.svg");
+            label: "";
+            tooltip: root.t-insert;
+            enabled: root.has-source;
+            clicked => { root.insert-edit(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/overwrite-layers.svg");
+            label: "";
+            tooltip: root.t-overwrite;
+            enabled: root.has-source;
+            clicked => { root.overwrite-edit(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/plus.svg");
+            label: "";
+            tooltip: root.t-append;
+            enabled: root.has-source;
+            clicked => { root.append-edit(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        // Patch/target selectors: click cycles the target
+        // track for video / audio three-point edits.
+        Rectangle {
+            width: video-target-text.preferred-width + 16px;
+            height: 26px;
+            border-radius: Theme.radius-s;
+            background: video-target-touch.has-hover
+                ? Theme.bg-hover : Theme.bg-button;
+            accessible-role: button;
+            accessible-label: root.t-patch-video;
+            video-target-text := Text {
+                x: 8px;
+                text: root.video-target-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            video-target-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.cycle-video-target(); }
+            }
+        }
+        Rectangle {
+            width: audio-target-text.preferred-width + 16px;
+            height: 26px;
+            border-radius: Theme.radius-s;
+            background: audio-target-touch.has-hover
+                ? Theme.bg-hover : Theme.bg-button;
+            accessible-role: button;
+            accessible-label: root.t-patch-audio;
+            audio-target-text := Text {
+                x: 8px;
+                text: root.audio-target-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            audio-target-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.cycle-audio-target(); }
+            }
+        }
+    }
+    Text {
+        text: root.range-label;
+        color: Theme.text-dim;
+        font-size: Theme.font-caption;
+        overflow: elide;
+    }
+}

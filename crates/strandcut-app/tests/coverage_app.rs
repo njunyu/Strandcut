@@ -1570,7 +1570,10 @@ fn settings_geometry_playback_autosave_helpers() {
     assert!(thumb_width >= 24.0 && thumb_x > geometry::TRACK_HEADER_WIDTH_PX);
     let offset = geometry::scroll_offset_for_thumb_x(thumb_x, 50.0, 10.0, 800.0);
     assert!((offset - 10.0).abs() < 0.5, "{offset}");
-    assert_eq!(geometry::content_width_px(10.0, 50.0), 96.0 + 500.0 + 120.0);
+    assert_eq!(
+        geometry::content_width_px(10.0, 50.0),
+        geometry::TRACK_HEADER_WIDTH_PX + 500.0 + 120.0
+    );
     assert_eq!(geometry::content_height_px(0), geometry::RULER_HEIGHT_PX);
     assert_eq!(
         geometry::content_height_px(2),

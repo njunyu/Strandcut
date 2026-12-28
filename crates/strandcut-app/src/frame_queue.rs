@@ -131,6 +131,73 @@ impl<T> FrameQueue<T> {
     }
 }
 
+/// Which monitor a frame request serves (adaptation #2).
+/// Program frames are what the user is cutting against —
+/// screen priority; Source preview frames rank below them
+/// but above background thumbnail/waveform work, so scrubbing
+/// the source never starves the program picture and vice
+/// versa (scheduler priorities, study #8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MonitorKind {
+    Program,
+    Source,
+}
+
+impl MonitorKind {
+    pub fn priority(self) -> strandcut_media::scheduler::Priority {
+        match self {
+            MonitorKind::Program => strandcut_media::scheduler::Priority::Screen,
+            MonitorKind::Source => strandcut_media::scheduler::Priority::Prefetch,
+        }
+    }
+}
+
+/// Pending monitor frame requests, coalesced per monitor
+/// (only the latest position per monitor is worth decoding)
+/// and drained highest-priority first: a queued Program
+/// request always executes before a queued Source request.
+#[derive(Debug, Default)]
+pub struct MonitorFrameRequests<T> {
+    program: Option<T>,
+    source: Option<T>,
+}
+
+impl<T> MonitorFrameRequests<T> {
+    pub fn new() -> Self {
+        MonitorFrameRequests {
+            program: None,
+            source: None,
+        }
+    }
+
+    /// Queue (or replace) the pending request for a monitor.
+    pub fn push(&mut self, monitor: MonitorKind, request: T) {
+        match monitor {
+            MonitorKind::Program => self.program = Some(request),
+            MonitorKind::Source => self.source = Some(request),
+        }
+    }
+
+    /// Take the highest-priority pending request.
+    pub fn pop(&mut self) -> Option<(MonitorKind, T)> {
+        if let Some(request) = self.program.take() {
+            return Some((MonitorKind::Program, request));
+        }
+        self.source
+            .take()
+            .map(|request| (MonitorKind::Source, request))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.program.is_none() && self.source.is_none()
+    }
+
+    pub fn clear(&mut self) {
+        self.program = None;
+        self.source = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +276,24 @@ mod tests {
         // Queue is reusable after clear (new generation).
         queue.push(frame(2, 10.0, 42));
         assert_eq!(queue.take_due(10.0, 2).unwrap().frame, 42);
+    }
+    #[test]
+    fn monitor_requests_drain_program_before_source_and_coalesce() {
+        use strandcut_media::scheduler::Priority;
+        assert_eq!(MonitorKind::Program.priority(), Priority::Screen);
+        assert_eq!(MonitorKind::Source.priority(), Priority::Prefetch);
+        assert!(MonitorKind::Program.priority() < MonitorKind::Source.priority());
+        let mut requests = MonitorFrameRequests::new();
+        assert!(requests.is_empty());
+        requests.push(MonitorKind::Source, "source-1");
+        requests.push(MonitorKind::Program, "program-1");
+        // Coalescing: only the latest source position survives.
+        requests.push(MonitorKind::Source, "source-2");
+        assert_eq!(requests.pop(), Some((MonitorKind::Program, "program-1")));
+        assert_eq!(requests.pop(), Some((MonitorKind::Source, "source-2")));
+        assert_eq!(requests.pop(), None);
+        requests.push(MonitorKind::Source, "source-3");
+        requests.clear();
+        assert!(requests.is_empty());
     }
 }

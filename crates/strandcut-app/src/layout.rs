@@ -30,6 +30,14 @@ pub const WORKSPACE_COMMANDS: [&str; WORKSPACE_COUNT] = [
     "workspace.subtitles",
 ];
 
+/// Workspaces showing Source|Program side by side
+/// (adaptation §3.2): editing, assembly and effects are
+/// dual-monitor; color, audio and subtitles show Program
+/// alone so the grade/mix/caption panels get the width.
+pub fn workspace_shows_source(workspace: usize) -> bool {
+    matches!(workspace, WS_EDITING | WS_ASSEMBLY | WS_EFFECTS)
+}
+
 pub const LEFT_WIDTH_MIN: i32 = 180;
 pub const LEFT_WIDTH_MAX: i32 = 560;
 pub const RIGHT_WIDTH_MIN: i32 = 220;
@@ -247,5 +255,15 @@ mod tests {
         assert_eq!(loaded.layouts[WS_COLOR].right_width, RIGHT_WIDTH_MAX);
         assert_eq!(loaded.layouts[WS_COLOR].library_category, 5);
         assert_eq!(loaded.layouts[WS_COLOR].inspector_section, 0);
+    }
+    #[test]
+    fn dual_monitor_workspaces_match_adaptation_table() {
+        assert!(workspace_shows_source(WS_EDITING));
+        assert!(workspace_shows_source(WS_ASSEMBLY));
+        assert!(workspace_shows_source(WS_EFFECTS));
+        assert!(!workspace_shows_source(WS_COLOR));
+        assert!(!workspace_shows_source(WS_AUDIO));
+        assert!(!workspace_shows_source(WS_SUBTITLES));
+        assert!(!workspace_shows_source(99));
     }
 }

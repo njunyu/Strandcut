@@ -21,6 +21,11 @@
 | Ctrl+N/O/I/E | 新建/打开/导入/导出 |
 | Ctrl+1..6 | 切换工作区 |
 | Ctrl+= / Ctrl+- / Ctrl+0 | 时间线缩放 / Fit |
+| I / O | 源入/出点（Shift+I/O 节目入/出点） |
+| F9 / F10 | 插入 / 覆盖编辑 |
+| ; / ' | Lift / Extract |
+| V / N / Y / U / R | 选择/滚动/滑移/滑动/速率伸缩工具 |
+| Shift+Space | 源监视器播放/暂停 |
 
 全部快捷键可在设置 > 快捷键改绑/解绑/恢复默认（冲突
 检测，见 docs/command-registry.md）；上表为默认值。

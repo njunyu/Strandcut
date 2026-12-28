@@ -66,6 +66,9 @@ enum Command {
         media_id: MediaId,
         path: PathBuf,
         source_time_secs: f64,
+        /// Screen for Program stills, Prefetch for Source
+        /// monitor stills (adaptation #2).
+        priority: Priority,
     },
     /// Stop decoding the current segment (pause/edit); the
     /// still-decoder cache stays warm.
@@ -173,13 +176,35 @@ impl DecodeThread {
         source_time_secs: f64,
     ) {
         // The frame under the playhead: screen priority.
-        self.gate.note_foreground(Priority::Screen);
+        self.request_still_prioritized(
+            generation,
+            clip_id,
+            media_id,
+            path,
+            source_time_secs,
+            Priority::Screen,
+        );
+    }
+
+    /// Still at an explicit scheduling priority (Source
+    /// monitor: Prefetch, below Program screen frames).
+    pub fn request_still_prioritized(
+        &self,
+        generation: u64,
+        clip_id: u64,
+        media_id: MediaId,
+        path: PathBuf,
+        source_time_secs: f64,
+        priority: Priority,
+    ) {
+        self.gate.note_foreground(priority);
         self.send(Command::Still {
             generation,
             clip_id,
             media_id,
             path,
             source_time_secs,
+            priority,
         });
     }
 
@@ -287,14 +312,11 @@ fn order_commands(batch: Vec<Command>) -> (bool, bool, Vec<Command>) {
         );
     }
     if let Some(still) = latest_still {
-        queue.push(
-            Priority::Screen,
-            0,
-            FRAME_BYTES,
-            None,
-            CancelToken::new(),
-            still,
-        );
+        let priority = match &still {
+            Command::Still { priority, .. } => *priority,
+            _ => Priority::Screen,
+        };
+        queue.push(priority, 0, FRAME_BYTES, None, CancelToken::new(), still);
     }
     let mut work = Vec::new();
     while let Some(scheduled) = queue.pop() {
@@ -358,6 +380,7 @@ fn worker_loop(
                         media_id,
                         path,
                         source_time_secs,
+                        priority: _,
                     } => {
                         decode_still(
                             generation,
@@ -787,6 +810,7 @@ mod tests {
             media_id: 1,
             path: PathBuf::from("/m/a.mp4"),
             source_time_secs: 0.5,
+            priority: Priority::Screen,
         };
         // Burst: segment, stale still, fresh still. Screen
         // still runs first; the stale still is cancelled.

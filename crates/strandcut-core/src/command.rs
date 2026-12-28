@@ -6,7 +6,7 @@
 use crate::model::{
     Clip, ClipId, ClipKind, Marker, MediaId, Project, TextStyle, TimelineId, TrackId,
 };
-use crate::p1::ClipP1;
+use crate::p1::{ClipP1, SPEED_MAX, SPEED_MIN};
 
 /// A clip's full P1 state (volume/keyframes/effects/transition),
 /// the unit [`Command::UpdateClipP1`] swaps atomically.
@@ -19,6 +19,30 @@ pub type ClipPlacement = (f64, f64, f64);
 /// Media-source triple swapped by [`Command::SwapClipMedia`]:
 /// (media_id, clip name, source_in_secs).
 pub type ClipMediaRef = (Option<MediaId>, String, f64);
+
+/// One clip shifted by an insert/extract edit, possibly on a
+/// sync-locked track other than the edit's target track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackShift {
+    pub track_id: TrackId,
+    pub clip_id: ClipId,
+    pub from_start_secs: f64,
+    pub to_start_secs: f64,
+}
+
+/// The effect of clearing a timeline range on one track
+/// (overwrite / lift / extract): clips fully inside the range
+/// are `removed`, clips straddling an edge are `trimmed`
+/// (old, new) pairs, and a clip spanning the whole range
+/// leaves its tail as an `added` split-off piece. The inverse
+/// edit swaps removed/added and each trimmed pair, restoring
+/// the track exactly.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RangeClear {
+    pub removed: Vec<Clip>,
+    pub trimmed: Vec<(Clip, Clip)>,
+    pub added: Vec<Clip>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -201,6 +225,133 @@ pub enum Command {
         old: ClipPlacement,
         new: ClipPlacement,
         shifted: Vec<(ClipId, f64, f64)>,
+    },
+    /// Three-point insert edit (adaptation #3): `clip` lands
+    /// at its start time on the target track; every later clip
+    /// on the target track — and on sync-locked tracks —
+    /// shifts right by the clip's duration (`shifted`). A
+    /// clip straddling the insert point is split: `split` is
+    /// (original, left piece, right piece already shifted).
+    /// Build with [`Command::insert_clip`].
+    InsertClip {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        shifted: Vec<TrackShift>,
+        split: Option<(Clip, Clip, Clip)>,
+    },
+    /// Inverse of `InsertClip`.
+    UninsertClip {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        shifted: Vec<TrackShift>,
+        split: Option<(Clip, Clip, Clip)>,
+    },
+    /// Three-point overwrite edit: `clip` replaces whatever
+    /// occupied its range on the target track (`clear` records
+    /// removed/trimmed/split-off clips for the inverse).
+    /// Nothing else moves. Build with
+    /// [`Command::overwrite_clip`].
+    OverwriteClip {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        clear: RangeClear,
+    },
+    /// Inverse of `OverwriteClip`.
+    UnoverwriteClip {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        clear: RangeClear,
+    },
+    /// Lift a range off the target track, leaving a gap
+    /// (nothing shifts). Build with [`Command::lift_range`].
+    LiftRange {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clear: RangeClear,
+    },
+    /// Inverse of `LiftRange`.
+    UnliftRange {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clear: RangeClear,
+    },
+    /// Extract a range from the target track and close the
+    /// gap: later clips on the target track — and on
+    /// sync-locked tracks — shift left by the range duration
+    /// (`shifted`). Build with [`Command::extract_range`].
+    ExtractRange {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clear: RangeClear,
+        shifted: Vec<TrackShift>,
+    },
+    /// Inverse of `ExtractRange`.
+    UnextractRange {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clear: RangeClear,
+        shifted: Vec<TrackShift>,
+    },
+    /// Rolling edit (adaptation #4): the edit point between
+    /// two adjacent clips moves; the left clip's tail and the
+    /// right clip's head (start + source_in) move together,
+    /// total duration unchanged. `old`/`new` are
+    /// (left placement, right placement). Build with
+    /// [`Command::roll_edit`].
+    RollEdit {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        left_clip_id: ClipId,
+        right_clip_id: ClipId,
+        old: (ClipPlacement, ClipPlacement),
+        new: (ClipPlacement, ClipPlacement),
+    },
+    /// Slip edit: a clip's source window moves inside the
+    /// source media; timeline placement is unchanged. Build
+    /// with [`Command::slip_clip`].
+    SlipClip {
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        old_source_in_secs: f64,
+        new_source_in_secs: f64,
+    },
+    /// Slide edit: a clip moves along the track while its
+    /// adjacent neighbours' facing edges follow (previous
+    /// tail, next head), so no gap or overlap opens.
+    /// `changes` is (clip_id, old placement, new placement)
+    /// for previous / clip / next. Build with
+    /// [`Command::slide_clip`].
+    SlideClip {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        changes: Vec<(ClipId, ClipPlacement, ClipPlacement)>,
+    },
+    /// Rate-stretch edit: the clip's timeline duration
+    /// changes and its constant speed rescales so the source
+    /// span is preserved (speed curve cleared, like the speed
+    /// slider). Carries (duration, p1) old/new like
+    /// `SetClipSpeed` but labels as its own edit. Build with
+    /// [`Command::rate_stretch_clip`].
+    RateStretchClip {
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        old: (f64, ClipP1State),
+        new: (f64, ClipP1State),
+    },
+    /// Set a track's locked / sync-lock switches (track
+    /// header icons) as one undo step. This command itself is
+    /// always allowed on a locked track (it is how you
+    /// unlock); every clip edit on a locked track is rejected
+    /// with [`CoreError::TrackLocked`].
+    SetTrackLock {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        old: (bool, bool),
+        new: (bool, bool),
     },
 }
 
@@ -388,6 +539,404 @@ impl Command {
         }
     }
 
+    /// Build a three-point insert edit: `clip` (its
+    /// `start_secs` is the insert point, typically the
+    /// playhead) lands on `track_id`; later clips on the
+    /// target and sync-locked tracks shift right by its
+    /// duration; a straddling clip splits, its right piece
+    /// taking `split_clip_id`. Locked tracks are rejected at
+    /// apply time, not here, so the builder stays a pure
+    /// computation over the project.
+    pub fn insert_clip(
+        project: &Project,
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        split_clip_id: ClipId,
+    ) -> Result<Command> {
+        clip.validate()?;
+        let timeline = project.timeline(timeline_id)?;
+        let target = timeline.track(track_id)?;
+        if target.clips.iter().any(|c| c.id == clip.id) {
+            return Err(CoreError::Invalid(format!(
+                "clip {} already exists on track {track_id}",
+                clip.id
+            )));
+        }
+        let at = clip.start_secs;
+        let delta = clip.duration_secs;
+        let mut split = None;
+        for existing in target.clips_sorted() {
+            if existing.start_secs < at && at < existing.end_secs() {
+                if split_clip_id == clip.id || target.clips.iter().any(|c| c.id == split_clip_id) {
+                    return Err(CoreError::Invalid(format!(
+                        "split clip id {split_clip_id} already in use on track {track_id}"
+                    )));
+                }
+                let mut left = existing.clone();
+                left.duration_secs = at - existing.start_secs;
+                let mut right = existing.clone();
+                right.id = split_clip_id;
+                right.start_secs = at + delta;
+                right.duration_secs = existing.end_secs() - at;
+                right.source_in_secs = existing.source_time_at(at);
+                right.p1.transition_in = None;
+                split = Some((existing.clone(), left, right));
+            }
+        }
+        let mut shifted = Vec::new();
+        for track in &timeline.tracks {
+            if track.id != track_id && !track.sync_lock {
+                continue;
+            }
+            for existing in &track.clips {
+                if existing.start_secs >= at {
+                    shifted.push(TrackShift {
+                        track_id: track.id,
+                        clip_id: existing.id,
+                        from_start_secs: existing.start_secs,
+                        to_start_secs: existing.start_secs + delta,
+                    });
+                }
+            }
+        }
+        Ok(Command::InsertClip {
+            timeline_id,
+            track_id,
+            clip,
+            shifted,
+            split,
+        })
+    }
+
+    /// Build a three-point overwrite edit: `clip` replaces
+    /// its range on `track_id`. A clip spanning the whole
+    /// range leaves a split-off tail taking `split_clip_id`.
+    pub fn overwrite_clip(
+        project: &Project,
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        clip: Clip,
+        split_clip_id: ClipId,
+    ) -> Result<Command> {
+        clip.validate()?;
+        let timeline = project.timeline(timeline_id)?;
+        let target = timeline.track(track_id)?;
+        if target.clips.iter().any(|c| c.id == clip.id) {
+            return Err(CoreError::Invalid(format!(
+                "clip {} already exists on track {track_id}",
+                clip.id
+            )));
+        }
+        let clear = range_clear(target, clip.start_secs, clip.end_secs(), split_clip_id)?;
+        Ok(Command::OverwriteClip {
+            timeline_id,
+            track_id,
+            clip,
+            clear,
+        })
+    }
+
+    /// Build a lift of `[start_secs, end_secs)` off
+    /// `track_id`, leaving a gap.
+    pub fn lift_range(
+        project: &Project,
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        start_secs: f64,
+        end_secs: f64,
+        split_clip_id: ClipId,
+    ) -> Result<Command> {
+        validate_range(start_secs, end_secs)?;
+        let timeline = project.timeline(timeline_id)?;
+        let target = timeline.track(track_id)?;
+        let clear = range_clear(target, start_secs, end_secs, split_clip_id)?;
+        Ok(Command::LiftRange {
+            timeline_id,
+            track_id,
+            clear,
+        })
+    }
+
+    /// Build an extract of `[start_secs, end_secs)` from
+    /// `track_id`, closing the gap on the target and
+    /// sync-locked tracks.
+    pub fn extract_range(
+        project: &Project,
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        start_secs: f64,
+        end_secs: f64,
+        split_clip_id: ClipId,
+    ) -> Result<Command> {
+        validate_range(start_secs, end_secs)?;
+        let timeline = project.timeline(timeline_id)?;
+        let target = timeline.track(track_id)?;
+        let mut clear = range_clear(target, start_secs, end_secs, split_clip_id)?;
+        let delta = end_secs - start_secs;
+        // Pieces starting at the range end — the split-off
+        // tail of a spanning clip and head-trimmed clips —
+        // move to the range start when the gap closes, flush
+        // against the trimmed left piece.
+        for piece in &mut clear.added {
+            piece.start_secs -= delta;
+        }
+        for (_, trimmed) in &mut clear.trimmed {
+            if (trimmed.start_secs - end_secs).abs() <= 1e-9 {
+                trimmed.start_secs -= delta;
+            }
+        }
+        let mut shifted = Vec::new();
+        for track in &timeline.tracks {
+            if track.id != track_id && !track.sync_lock {
+                continue;
+            }
+            for existing in &track.clips {
+                if existing.start_secs >= end_secs {
+                    shifted.push(TrackShift {
+                        track_id: track.id,
+                        clip_id: existing.id,
+                        from_start_secs: existing.start_secs,
+                        to_start_secs: existing.start_secs - delta,
+                    });
+                }
+            }
+        }
+        Ok(Command::ExtractRange {
+            timeline_id,
+            track_id,
+            clear,
+            shifted,
+        })
+    }
+
+    /// Build a rolling edit: move the edit point after
+    /// `left_clip_id` by `delta_secs` (positive = later).
+    /// Requires an adjacent right neighbour; source limits
+    /// are checked when the media duration is known.
+    pub fn roll_edit(
+        project: &Project,
+        timeline_id: TimelineId,
+        left_clip_id: ClipId,
+        delta_secs: f64,
+    ) -> Result<Command> {
+        if !delta_secs.is_finite() {
+            return Err(CoreError::Invalid("roll delta must be finite".into()));
+        }
+        let timeline = project.timeline(timeline_id)?;
+        let (track_id, left) = timeline.find_clip(left_clip_id)?;
+        let track = timeline.track(track_id)?;
+        let right = track
+            .clips
+            .iter()
+            .find(|c| (c.start_secs - left.end_secs()).abs() <= 1e-9)
+            .ok_or_else(|| {
+                CoreError::Invalid(format!(
+                    "roll needs an adjacent clip after clip {left_clip_id}"
+                ))
+            })?
+            .clone();
+        let left = left.clone();
+        let new_left_duration = left.duration_secs + delta_secs;
+        let new_right_duration = right.duration_secs - delta_secs;
+        if new_left_duration <= 0.0 || new_right_duration <= 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "roll by {delta_secs}s would erase a clip (left {}s, right {}s)",
+                left.duration_secs, right.duration_secs
+            )));
+        }
+        let new_right_source_in = right.source_time_at(right.start_secs + delta_secs);
+        if new_right_source_in < -1e-9 {
+            return Err(CoreError::Invalid(format!(
+                "roll by {delta_secs}s runs past the head of clip {}'s source",
+                right.id
+            )));
+        }
+        check_source_end(project, &left, left.end_secs() + delta_secs)?;
+        Ok(Command::RollEdit {
+            timeline_id,
+            track_id,
+            left_clip_id: left.id,
+            right_clip_id: right.id,
+            old: (
+                (left.start_secs, left.duration_secs, left.source_in_secs),
+                (right.start_secs, right.duration_secs, right.source_in_secs),
+            ),
+            new: (
+                (left.start_secs, new_left_duration, left.source_in_secs),
+                (
+                    right.start_secs + delta_secs,
+                    new_right_duration,
+                    new_right_source_in.max(0.0),
+                ),
+            ),
+        })
+    }
+
+    /// Build a slip edit: move `clip_id`'s source window by
+    /// `delta_source_secs` (positive = later material).
+    pub fn slip_clip(
+        project: &Project,
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        delta_source_secs: f64,
+    ) -> Result<Command> {
+        if !delta_source_secs.is_finite() {
+            return Err(CoreError::Invalid("slip delta must be finite".into()));
+        }
+        let timeline = project.timeline(timeline_id)?;
+        let (_, clip) = timeline.find_clip(clip_id)?;
+        if clip.kind != ClipKind::Video && clip.kind != ClipKind::Audio {
+            return Err(CoreError::Invalid(
+                "slip applies to video/audio clips".into(),
+            ));
+        }
+        let new_source_in = clip.source_in_secs + delta_source_secs;
+        if new_source_in < -1e-9 {
+            return Err(CoreError::Invalid(format!(
+                "slip by {delta_source_secs}s runs past the head of the source"
+            )));
+        }
+        let new_source_in = new_source_in.max(0.0);
+        if let Some(duration) = media_duration(project, clip) {
+            if new_source_in + clip.source_span_secs() > duration + 1e-9 {
+                return Err(CoreError::Invalid(format!(
+                    "slip by {delta_source_secs}s runs past the end of the source ({duration}s)"
+                )));
+            }
+        }
+        Ok(Command::SlipClip {
+            timeline_id,
+            clip_id,
+            old_source_in_secs: clip.source_in_secs,
+            new_source_in_secs: new_source_in,
+        })
+    }
+
+    /// Build a slide edit: move `clip_id` by `delta_secs`
+    /// while its adjacent neighbours' facing edges follow.
+    /// Requires both neighbours, flush against the clip.
+    pub fn slide_clip(
+        project: &Project,
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        delta_secs: f64,
+    ) -> Result<Command> {
+        if !delta_secs.is_finite() {
+            return Err(CoreError::Invalid("slide delta must be finite".into()));
+        }
+        let timeline = project.timeline(timeline_id)?;
+        let (track_id, clip) = timeline.find_clip(clip_id)?;
+        let track = timeline.track(track_id)?;
+        let prev = track
+            .clips
+            .iter()
+            .find(|c| (c.end_secs() - clip.start_secs).abs() <= 1e-9)
+            .cloned()
+            .ok_or_else(|| {
+                CoreError::Invalid(format!(
+                    "slide needs an adjacent clip before clip {clip_id}"
+                ))
+            })?;
+        let next = track
+            .clips
+            .iter()
+            .find(|c| (c.start_secs - clip.end_secs()).abs() <= 1e-9)
+            .cloned()
+            .ok_or_else(|| {
+                CoreError::Invalid(format!("slide needs an adjacent clip after clip {clip_id}"))
+            })?;
+        let clip = clip.clone();
+        let new_prev_duration = prev.duration_secs + delta_secs;
+        let new_next_duration = next.duration_secs - delta_secs;
+        if new_prev_duration <= 0.0 || new_next_duration <= 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "slide by {delta_secs}s would erase a neighbour (prev {}s, next {}s)",
+                prev.duration_secs, next.duration_secs
+            )));
+        }
+        let new_next_source_in = next.source_time_at(next.start_secs + delta_secs);
+        if new_next_source_in < -1e-9 {
+            return Err(CoreError::Invalid(format!(
+                "slide by {delta_secs}s runs past the head of clip {}'s source",
+                next.id
+            )));
+        }
+        check_source_end(project, &prev, prev.end_secs() + delta_secs)?;
+        let placement = |c: &Clip| (c.start_secs, c.duration_secs, c.source_in_secs);
+        Ok(Command::SlideClip {
+            timeline_id,
+            track_id,
+            changes: vec![
+                (
+                    prev.id,
+                    placement(&prev),
+                    (prev.start_secs, new_prev_duration, prev.source_in_secs),
+                ),
+                (
+                    clip.id,
+                    placement(&clip),
+                    (
+                        clip.start_secs + delta_secs,
+                        clip.duration_secs,
+                        clip.source_in_secs,
+                    ),
+                ),
+                (
+                    next.id,
+                    placement(&next),
+                    (
+                        next.start_secs + delta_secs,
+                        new_next_duration,
+                        new_next_source_in.max(0.0),
+                    ),
+                ),
+            ],
+        })
+    }
+
+    /// Build a rate-stretch edit: `clip_id` takes
+    /// `new_duration_secs` on the timeline, constant speed
+    /// rescaled to preserve the source span. Rejected when
+    /// the implied speed leaves the supported range (the
+    /// apply step additionally rejects overlapping the next
+    /// clip, so stretching slower into a neighbour fails
+    /// explicitly instead of silently rippling).
+    pub fn rate_stretch_clip(
+        project: &Project,
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        new_duration_secs: f64,
+    ) -> Result<Command> {
+        if !new_duration_secs.is_finite() || new_duration_secs <= 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "rate-stretch duration {new_duration_secs} must be finite and > 0"
+            )));
+        }
+        let timeline = project.timeline(timeline_id)?;
+        let (_, clip) = timeline.find_clip(clip_id)?;
+        if clip.kind != ClipKind::Video && clip.kind != ClipKind::Audio {
+            return Err(CoreError::Invalid(
+                "rate stretch applies to video/audio clips".into(),
+            ));
+        }
+        let speed = clip.source_span_secs() / new_duration_secs;
+        if !(SPEED_MIN..=SPEED_MAX).contains(&speed) {
+            return Err(CoreError::Invalid(format!(
+                "rate stretch to {new_duration_secs}s needs {speed:.2}x speed, outside {SPEED_MIN}..={SPEED_MAX}"
+            )));
+        }
+        let mut new_state = clip.p1.clone();
+        new_state.speed = speed;
+        new_state.keyframes.speed.clear();
+        Ok(Command::RateStretchClip {
+            timeline_id,
+            clip_id,
+            old: (clip.duration_secs, clip.p1.clone()),
+            new: (new_duration_secs, new_state),
+        })
+    }
+
     /// Stable history label key for this command (study #7).
     /// The GUI localizes the key; core stays language-free.
     /// Inverse commands label as the edit they represent when
@@ -415,6 +964,15 @@ impl Command {
             Command::RemoveMarker { .. } => "delete_marker",
             Command::UpdateMarker { .. } => "update_marker",
             Command::RippleTrimClip { .. } => "ripple_trim_clip",
+            Command::InsertClip { .. } | Command::UninsertClip { .. } => "insert_clip",
+            Command::OverwriteClip { .. } | Command::UnoverwriteClip { .. } => "overwrite_clip",
+            Command::LiftRange { .. } | Command::UnliftRange { .. } => "lift_range",
+            Command::ExtractRange { .. } | Command::UnextractRange { .. } => "extract_range",
+            Command::RollEdit { .. } => "roll_edit",
+            Command::SlipClip { .. } => "slip_clip",
+            Command::SlideClip { .. } => "slide_clip",
+            Command::RateStretchClip { .. } => "rate_stretch_clip",
+            Command::SetTrackLock { .. } => "set_track_lock",
         }
     }
 
@@ -427,6 +985,7 @@ impl Command {
                 track_id,
                 clip,
             } => {
+                ensure_track_unlocked(project, *timeline_id, *track_id)?;
                 let track = project.timeline_mut(*timeline_id)?.track_mut(*track_id)?;
                 if track.clips.iter().any(|c| c.id == clip.id) {
                     return Err(CoreError::Invalid(format!(
@@ -447,6 +1006,7 @@ impl Command {
                 track_id,
                 clip,
             } => {
+                ensure_track_unlocked(project, *timeline_id, *track_id)?;
                 let track = project.timeline_mut(*timeline_id)?.track_mut(*track_id)?;
                 let pos = track
                     .clips
@@ -474,6 +1034,11 @@ impl Command {
                     return Err(CoreError::Invalid(format!(
                         "move state stale: clip {clip_id} is on track {actual_track_id}, expected {from_track_id}"
                     )));
+                }
+                for locked_check in [*from_track_id, *to_track_id] {
+                    if timeline.track(locked_check)?.locked {
+                        return Err(CoreError::TrackLocked(locked_check));
+                    }
                 }
                 // Validate the moved clip against the target track
                 // (excluding itself) before mutating anything.
@@ -525,6 +1090,7 @@ impl Command {
                 old,
                 new,
             } => {
+                ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
                 let (track_id, current) = timeline.find_clip(*clip_id)?;
                 let mut trimmed = current.clone();
@@ -555,6 +1121,7 @@ impl Command {
                 left,
                 right,
             } => {
+                ensure_track_unlocked(project, *timeline_id, *track_id)?;
                 let track = project.timeline_mut(*timeline_id)?.track_mut(*track_id)?;
                 let pos = track
                     .clips
@@ -610,6 +1177,7 @@ impl Command {
                 left,
                 right,
             } => {
+                ensure_track_unlocked(project, *timeline_id, *track_id)?;
                 let track = project.timeline_mut(*timeline_id)?.track_mut(*track_id)?;
                 if !track.clips.iter().any(|c| c.id == left.id)
                     || !track.clips.iter().any(|c| c.id == right.id)
@@ -664,6 +1232,7 @@ impl Command {
                 old_style,
                 new_style,
             } => {
+                ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
                 let (track_id, current) = timeline.find_clip(*clip_id)?;
                 if current.kind != ClipKind::Text && current.kind != ClipKind::Subtitle {
@@ -709,8 +1278,8 @@ impl Command {
                         "opacity {new_opacity} out of range 0..=1"
                     )));
                 }
+                let track_id = ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
-                let (track_id, _) = timeline.find_clip(*clip_id)?;
                 let track = timeline.track_mut(track_id)?;
                 let slot = track
                     .clips
@@ -747,6 +1316,7 @@ impl Command {
                 old,
                 new,
             } => {
+                ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
                 let (track_id, current) = timeline.find_clip(*clip_id)?;
                 new.validate(current.duration_secs)?;
@@ -770,6 +1340,7 @@ impl Command {
                 old,
                 new,
             } => {
+                ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
                 let (track_id, current) = timeline.find_clip(*clip_id)?;
                 new.1.validate(new.0)?;
@@ -809,8 +1380,8 @@ impl Command {
                 if let Some(media_id) = new.0 {
                     project.media_item(media_id)?;
                 }
+                let track_id = ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
                 let timeline = project.timeline_mut(*timeline_id)?;
-                let (track_id, _) = timeline.find_clip(*clip_id)?;
                 let track = timeline.track_mut(track_id)?;
                 let slot = track
                     .clips
@@ -932,8 +1503,665 @@ impl Command {
                         .collect(),
                 })
             }
+            Command::InsertClip {
+                timeline_id,
+                track_id,
+                clip,
+                shifted,
+                split,
+            } => {
+                apply_insert(project, *timeline_id, *track_id, clip, shifted, split, true)?;
+                Ok(Command::UninsertClip {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clip: clip.clone(),
+                    shifted: shifted.clone(),
+                    split: split.clone(),
+                })
+            }
+            Command::UninsertClip {
+                timeline_id,
+                track_id,
+                clip,
+                shifted,
+                split,
+            } => {
+                apply_insert(
+                    project,
+                    *timeline_id,
+                    *track_id,
+                    clip,
+                    shifted,
+                    split,
+                    false,
+                )?;
+                Ok(Command::InsertClip {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clip: clip.clone(),
+                    shifted: shifted.clone(),
+                    split: split.clone(),
+                })
+            }
+            Command::OverwriteClip {
+                timeline_id,
+                track_id,
+                clip,
+                clear,
+            } => {
+                apply_range_edit(project, *timeline_id, *track_id, clear, Some(clip), true)?;
+                Ok(Command::UnoverwriteClip {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clip: clip.clone(),
+                    clear: clear.clone(),
+                })
+            }
+            Command::UnoverwriteClip {
+                timeline_id,
+                track_id,
+                clip,
+                clear,
+            } => {
+                apply_range_edit(project, *timeline_id, *track_id, clear, Some(clip), false)?;
+                Ok(Command::OverwriteClip {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clip: clip.clone(),
+                    clear: clear.clone(),
+                })
+            }
+            Command::LiftRange {
+                timeline_id,
+                track_id,
+                clear,
+            } => {
+                apply_range_edit(project, *timeline_id, *track_id, clear, None, true)?;
+                Ok(Command::UnliftRange {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clear: clear.clone(),
+                })
+            }
+            Command::UnliftRange {
+                timeline_id,
+                track_id,
+                clear,
+            } => {
+                apply_range_edit(project, *timeline_id, *track_id, clear, None, false)?;
+                Ok(Command::LiftRange {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clear: clear.clone(),
+                })
+            }
+            Command::ExtractRange {
+                timeline_id,
+                track_id,
+                clear,
+                shifted,
+            } => {
+                apply_extract(project, *timeline_id, *track_id, clear, shifted, true)?;
+                Ok(Command::UnextractRange {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clear: clear.clone(),
+                    shifted: shifted.clone(),
+                })
+            }
+            Command::UnextractRange {
+                timeline_id,
+                track_id,
+                clear,
+                shifted,
+            } => {
+                apply_extract(project, *timeline_id, *track_id, clear, shifted, false)?;
+                Ok(Command::ExtractRange {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    clear: clear.clone(),
+                    shifted: shifted.clone(),
+                })
+            }
+            Command::RollEdit {
+                timeline_id,
+                track_id,
+                left_clip_id,
+                right_clip_id,
+                old,
+                new,
+            } => {
+                apply_placement_changes(
+                    project,
+                    *timeline_id,
+                    *track_id,
+                    &[
+                        (*left_clip_id, old.0, new.0),
+                        (*right_clip_id, old.1, new.1),
+                    ],
+                )?;
+                Ok(Command::RollEdit {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    left_clip_id: *left_clip_id,
+                    right_clip_id: *right_clip_id,
+                    old: *new,
+                    new: *old,
+                })
+            }
+            Command::SlipClip {
+                timeline_id,
+                clip_id,
+                old_source_in_secs,
+                new_source_in_secs,
+            } => {
+                if !new_source_in_secs.is_finite() || *new_source_in_secs < 0.0 {
+                    return Err(CoreError::Invalid(format!(
+                        "slip source_in {new_source_in_secs} must be finite and >= 0"
+                    )));
+                }
+                let track_id = ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
+                let timeline = project.timeline_mut(*timeline_id)?;
+                let track = timeline.track_mut(track_id)?;
+                let slot = track
+                    .clips
+                    .iter_mut()
+                    .find(|c| c.id == *clip_id)
+                    .expect("clip located above");
+                if (slot.source_in_secs - old_source_in_secs).abs() > 1e-9 {
+                    return Err(CoreError::Invalid(format!(
+                        "slip state stale: clip {clip_id} source_in {}, expected {old_source_in_secs}",
+                        slot.source_in_secs
+                    )));
+                }
+                slot.source_in_secs = *new_source_in_secs;
+                Ok(Command::SlipClip {
+                    timeline_id: *timeline_id,
+                    clip_id: *clip_id,
+                    old_source_in_secs: *new_source_in_secs,
+                    new_source_in_secs: *old_source_in_secs,
+                })
+            }
+            Command::SlideClip {
+                timeline_id,
+                track_id,
+                changes,
+            } => {
+                apply_placement_changes(project, *timeline_id, *track_id, changes)?;
+                Ok(Command::SlideClip {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    changes: changes
+                        .iter()
+                        .map(|(id, old, new)| (*id, *new, *old))
+                        .collect(),
+                })
+            }
+            Command::RateStretchClip {
+                timeline_id,
+                clip_id,
+                old,
+                new,
+            } => {
+                let track_id = ensure_clip_unlocked(project, *timeline_id, *clip_id)?;
+                let timeline = project.timeline_mut(*timeline_id)?;
+                let (_, current) = timeline.find_clip(*clip_id)?;
+                new.1.validate(new.0)?;
+                let mut resized = current.clone();
+                resized.duration_secs = new.0;
+                resized.p1 = new.1.clone();
+                let track = timeline.track_mut(track_id)?;
+                track.check_no_overlap(&resized)?;
+                let slot = track
+                    .clips
+                    .iter_mut()
+                    .find(|c| c.id == *clip_id)
+                    .expect("clip located above");
+                slot.duration_secs = new.0;
+                slot.p1 = new.1.clone();
+                Ok(Command::RateStretchClip {
+                    timeline_id: *timeline_id,
+                    clip_id: *clip_id,
+                    old: new.clone(),
+                    new: old.clone(),
+                })
+            }
+            Command::SetTrackLock {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            } => {
+                let timeline = project.timeline_mut(*timeline_id)?;
+                let track = timeline.track_mut(*track_id)?;
+                track.locked = new.0;
+                track.sync_lock = new.1;
+                Ok(Command::SetTrackLock {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    old: *new,
+                    new: *old,
+                })
+            }
         }
     }
+}
+
+/// Reject a clip edit on a locked track (adaptation #13).
+fn ensure_track_unlocked(
+    project: &Project,
+    timeline_id: TimelineId,
+    track_id: TrackId,
+) -> Result<()> {
+    let track = project.timeline(timeline_id)?.track(track_id)?;
+    if track.locked {
+        return Err(CoreError::TrackLocked(track_id));
+    }
+    Ok(())
+}
+
+/// Reject a clip edit when the clip's track is locked;
+/// returns the clip's track id.
+fn ensure_clip_unlocked(
+    project: &Project,
+    timeline_id: TimelineId,
+    clip_id: ClipId,
+) -> Result<TrackId> {
+    let timeline = project.timeline(timeline_id)?;
+    let (track_id, _) = timeline.find_clip(clip_id)?;
+    ensure_track_unlocked(project, timeline_id, track_id)?;
+    Ok(track_id)
+}
+
+fn validate_range(start_secs: f64, end_secs: f64) -> Result<()> {
+    if !start_secs.is_finite()
+        || !end_secs.is_finite()
+        || start_secs < 0.0
+        || end_secs <= start_secs
+    {
+        return Err(CoreError::Invalid(format!(
+            "range {start_secs}..{end_secs} must be finite with 0 <= start < end"
+        )));
+    }
+    Ok(())
+}
+
+/// Source-media duration for a clip, when the library knows
+/// it (video/audio only; titles/images have no source limit).
+fn media_duration(project: &Project, clip: &Clip) -> Option<f64> {
+    if clip.kind != ClipKind::Video && clip.kind != ClipKind::Audio {
+        return None;
+    }
+    clip.media_id
+        .and_then(|id| project.media_item(id).ok())
+        .and_then(|media| media.duration_secs)
+        .filter(|d| *d > 0.0)
+}
+
+/// Reject extending `clip`'s tail to timeline time
+/// `new_end_secs` when that runs past the known source end.
+fn check_source_end(project: &Project, clip: &Clip, new_end_secs: f64) -> Result<()> {
+    if let Some(duration) = media_duration(project, clip) {
+        if clip.source_time_at(new_end_secs) > duration + 1e-9 {
+            return Err(CoreError::Invalid(format!(
+                "edit runs past the end of clip {}'s source ({duration}s)",
+                clip.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Compute clearing `[start_secs, end_secs)` off `track`:
+/// fully-inside clips removed, edge straddlers trimmed, a
+/// whole-range spanner trimmed to its left piece plus a
+/// split-off tail piece (`split_clip_id`, starting at the
+/// range end; extract shifts it left afterwards).
+fn range_clear(
+    track: &crate::model::Track,
+    start_secs: f64,
+    end_secs: f64,
+    split_clip_id: ClipId,
+) -> Result<RangeClear> {
+    let mut clear = RangeClear::default();
+    for clip in track.clips_sorted() {
+        if clip.end_secs() <= start_secs || clip.start_secs >= end_secs {
+            continue;
+        }
+        if clip.start_secs >= start_secs && clip.end_secs() <= end_secs {
+            clear.removed.push(clip.clone());
+        } else if clip.start_secs < start_secs && clip.end_secs() > end_secs {
+            if track.clips.iter().any(|c| c.id == split_clip_id) {
+                return Err(CoreError::Invalid(format!(
+                    "split clip id {split_clip_id} already in use on track {}",
+                    track.id
+                )));
+            }
+            let mut left = clip.clone();
+            left.duration_secs = start_secs - clip.start_secs;
+            let mut tail = clip.clone();
+            tail.id = split_clip_id;
+            tail.start_secs = end_secs;
+            tail.duration_secs = clip.end_secs() - end_secs;
+            tail.source_in_secs = clip.source_time_at(end_secs);
+            tail.p1.transition_in = None;
+            clear.trimmed.push((clip.clone(), left));
+            clear.added.push(tail);
+        } else if clip.start_secs < start_secs {
+            let mut trimmed = clip.clone();
+            trimmed.duration_secs = start_secs - clip.start_secs;
+            clear.trimmed.push((clip.clone(), trimmed));
+        } else {
+            let mut trimmed = clip.clone();
+            trimmed.start_secs = end_secs;
+            trimmed.duration_secs = clip.end_secs() - end_secs;
+            trimmed.source_in_secs = clip.source_time_at(end_secs);
+            clear.trimmed.push((clip.clone(), trimmed));
+        }
+    }
+    Ok(clear)
+}
+
+/// Validate a simulated track: every clip legal, no overlaps.
+fn validate_simulated(track_id: TrackId, clips: &[Clip]) -> Result<()> {
+    for candidate in clips {
+        candidate.validate()?;
+        if clips
+            .iter()
+            .any(|other| other.id != candidate.id && candidate.overlaps(other))
+        {
+            return Err(CoreError::Overlap {
+                track_id,
+                clip_id: candidate.id,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn placement_of(clip: &Clip) -> ClipPlacement {
+    (clip.start_secs, clip.duration_secs, clip.source_in_secs)
+}
+
+fn placement_matches(clip: &Clip, placement: ClipPlacement) -> bool {
+    (clip.start_secs - placement.0).abs() <= 1e-9
+        && (clip.duration_secs - placement.1).abs() <= 1e-9
+        && (clip.source_in_secs - placement.2).abs() <= 1e-9
+}
+
+/// Simulate clearing (forward) or restoring (reverse) a
+/// range on one track's clip list. `extra` is the overwrite
+/// clip travelling with the clear. Stale records (a removed
+/// clip missing, a trimmed clip not at its recorded
+/// placement, an added id already present) are rejected
+/// before anything mutates.
+fn simulate_range_clear(
+    clips: &[Clip],
+    clear: &RangeClear,
+    extra: Option<&Clip>,
+    forward: bool,
+) -> Result<Vec<Clip>> {
+    let (remove, restore): (&[Clip], &[Clip]) = if forward {
+        (&clear.removed, &clear.added)
+    } else {
+        (&clear.added, &clear.removed)
+    };
+    let mut result: Vec<Clip> = Vec::with_capacity(clips.len() + restore.len() + 1);
+    for existing in clips {
+        if remove.iter().any(|c| c.id == existing.id)
+            || (!forward && extra.map(|c| c.id) == Some(existing.id))
+        {
+            continue;
+        }
+        let mut moved = existing.clone();
+        if let Some((old, new)) = clear.trimmed.iter().find(|(o, _)| o.id == existing.id) {
+            let (expected, target) = if forward { (old, new) } else { (new, old) };
+            if !placement_matches(existing, placement_of(expected)) {
+                return Err(CoreError::Invalid(format!(
+                    "range edit state stale: clip {} at {:?}, expected {:?}",
+                    existing.id,
+                    placement_of(existing),
+                    placement_of(expected)
+                )));
+            }
+            moved.start_secs = target.start_secs;
+            moved.duration_secs = target.duration_secs;
+            moved.source_in_secs = target.source_in_secs;
+        }
+        result.push(moved);
+    }
+    for gone in remove {
+        if !clips.iter().any(|c| c.id == gone.id) {
+            return Err(CoreError::ClipNotFound(gone.id));
+        }
+    }
+    if !forward {
+        if let Some(extra) = extra {
+            if !clips.iter().any(|c| c.id == extra.id) {
+                return Err(CoreError::ClipNotFound(extra.id));
+            }
+        }
+    }
+    for trimmed in &clear.trimmed {
+        if !result.iter().any(|c| c.id == trimmed.0.id) {
+            return Err(CoreError::ClipNotFound(trimmed.0.id));
+        }
+    }
+    for piece in restore {
+        if result.iter().any(|c| c.id == piece.id) {
+            return Err(CoreError::Invalid(format!(
+                "clip {} already exists on the track",
+                piece.id
+            )));
+        }
+        result.push(piece.clone());
+    }
+    if forward {
+        if let Some(extra) = extra {
+            if result.iter().any(|c| c.id == extra.id) {
+                return Err(CoreError::Invalid(format!(
+                    "clip {} already exists on the track",
+                    extra.id
+                )));
+            }
+            result.push(extra.clone());
+        }
+    }
+    Ok(result)
+}
+
+/// Apply shifted starts to simulated per-track clip lists,
+/// checking each clip still sits at its recorded position.
+fn simulate_shifts(
+    simulated: &mut std::collections::HashMap<TrackId, Vec<Clip>>,
+    shifted: &[TrackShift],
+    forward: bool,
+) -> Result<()> {
+    for shift in shifted {
+        let clips = simulated
+            .get_mut(&shift.track_id)
+            .ok_or(CoreError::TrackNotFound(shift.track_id))?;
+        let slot = clips
+            .iter_mut()
+            .find(|c| c.id == shift.clip_id)
+            .ok_or(CoreError::ClipNotFound(shift.clip_id))?;
+        let (expected, target) = if forward {
+            (shift.from_start_secs, shift.to_start_secs)
+        } else {
+            (shift.to_start_secs, shift.from_start_secs)
+        };
+        if (slot.start_secs - expected).abs() > 1e-9 {
+            return Err(CoreError::Invalid(format!(
+                "shift state stale: clip {} at {}, expected {expected}",
+                shift.clip_id, slot.start_secs
+            )));
+        }
+        slot.start_secs = target;
+    }
+    Ok(())
+}
+
+/// Commit simulated clip lists after validating every
+/// affected track whole. Locked affected tracks (target or
+/// sync-locked) reject the edit before any simulation.
+fn commit_simulated(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    simulated: std::collections::HashMap<TrackId, Vec<Clip>>,
+) -> Result<()> {
+    for (track_id, clips) in &simulated {
+        ensure_track_unlocked(project, timeline_id, *track_id)?;
+        validate_simulated(*track_id, clips)?;
+    }
+    let timeline = project.timeline_mut(timeline_id)?;
+    for (track_id, clips) in simulated {
+        timeline.track_mut(track_id)?.clips = clips;
+    }
+    Ok(())
+}
+
+/// Seed a simulation map with clones of the named tracks.
+fn seed_simulation(
+    project: &Project,
+    timeline_id: TimelineId,
+    track_ids: &[TrackId],
+) -> Result<std::collections::HashMap<TrackId, Vec<Clip>>> {
+    let timeline = project.timeline(timeline_id)?;
+    let mut simulated = std::collections::HashMap::new();
+    for track_id in track_ids {
+        simulated.insert(*track_id, timeline.track(*track_id)?.clips.clone());
+    }
+    Ok(simulated)
+}
+
+fn affected_tracks(track_id: TrackId, shifted: &[TrackShift]) -> Vec<TrackId> {
+    let mut ids = vec![track_id];
+    for shift in shifted {
+        if !ids.contains(&shift.track_id) {
+            ids.push(shift.track_id);
+        }
+    }
+    ids
+}
+
+/// Insert (forward) / uninsert (reverse) apply: simulate the
+/// target + sync-locked tracks whole, validate, commit.
+fn apply_insert(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    track_id: TrackId,
+    clip: &Clip,
+    shifted: &[TrackShift],
+    split: &Option<(Clip, Clip, Clip)>,
+    forward: bool,
+) -> Result<()> {
+    let mut simulated = seed_simulation(project, timeline_id, &affected_tracks(track_id, shifted))?;
+    if forward {
+        simulate_shifts(&mut simulated, shifted, true)?;
+        let target = simulated.get_mut(&track_id).expect("seeded above");
+        if let Some((original, left, right)) = split {
+            let pos = target
+                .iter()
+                .position(|c| c.id == original.id)
+                .ok_or(CoreError::ClipNotFound(original.id))?;
+            target.remove(pos);
+            target.push(left.clone());
+            target.push(right.clone());
+        }
+        if target.iter().any(|c| c.id == clip.id) {
+            return Err(CoreError::Invalid(format!(
+                "clip {} already exists on track {track_id}",
+                clip.id
+            )));
+        }
+        target.push(clip.clone());
+    } else {
+        let target = simulated.get_mut(&track_id).expect("seeded above");
+        let pos = target
+            .iter()
+            .position(|c| c.id == clip.id)
+            .ok_or(CoreError::ClipNotFound(clip.id))?;
+        target.remove(pos);
+        if let Some((original, left, right)) = split {
+            if !target.iter().any(|c| c.id == left.id) || !target.iter().any(|c| c.id == right.id) {
+                return Err(CoreError::Invalid(
+                    "insert split pieces are not both on the track".into(),
+                ));
+            }
+            target.retain(|c| c.id != left.id && c.id != right.id);
+            target.push(original.clone());
+        }
+        simulate_shifts(&mut simulated, shifted, false)?;
+    }
+    commit_simulated(project, timeline_id, simulated)
+}
+
+/// Overwrite/lift (forward) and their inverses: range clear
+/// plus the optional overwrite clip, one track.
+fn apply_range_edit(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    track_id: TrackId,
+    clear: &RangeClear,
+    extra: Option<&Clip>,
+    forward: bool,
+) -> Result<()> {
+    let mut simulated = seed_simulation(project, timeline_id, &[track_id])?;
+    let result = simulate_range_clear(&simulated[&track_id], clear, extra, forward)?;
+    simulated.insert(track_id, result);
+    commit_simulated(project, timeline_id, simulated)
+}
+
+/// Extract (forward) / unextract (reverse): range clear on
+/// the target track plus gap-closing shifts on the target
+/// and sync-locked tracks, simulated and committed whole.
+fn apply_extract(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    track_id: TrackId,
+    clear: &RangeClear,
+    shifted: &[TrackShift],
+    forward: bool,
+) -> Result<()> {
+    let mut simulated = seed_simulation(project, timeline_id, &affected_tracks(track_id, shifted))?;
+    if forward {
+        let result = simulate_range_clear(&simulated[&track_id], clear, None, true)?;
+        simulated.insert(track_id, result);
+        simulate_shifts(&mut simulated, shifted, true)?;
+    } else {
+        simulate_shifts(&mut simulated, shifted, false)?;
+        let result = simulate_range_clear(&simulated[&track_id], clear, None, false)?;
+        simulated.insert(track_id, result);
+    }
+    commit_simulated(project, timeline_id, simulated)
+}
+
+/// Roll/slide apply: placement changes on one track,
+/// stale-checked against the recorded old placements.
+fn apply_placement_changes(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    track_id: TrackId,
+    changes: &[(ClipId, ClipPlacement, ClipPlacement)],
+) -> Result<()> {
+    let mut simulated = seed_simulation(project, timeline_id, &[track_id])?;
+    let clips = simulated.get_mut(&track_id).expect("seeded above");
+    for (clip_id, old, new) in changes {
+        let slot = clips
+            .iter_mut()
+            .find(|c| c.id == *clip_id)
+            .ok_or(CoreError::ClipNotFound(*clip_id))?;
+        if !placement_matches(slot, *old) {
+            return Err(CoreError::Invalid(format!(
+                "trim state stale: clip {clip_id} at {:?}, expected {old:?}",
+                placement_of(slot)
+            )));
+        }
+        slot.start_secs = new.0;
+        slot.duration_secs = new.1;
+        slot.source_in_secs = new.2;
+    }
+    commit_simulated(project, timeline_id, simulated)
 }
 
 /// Shared ripple apply. `forward=true` deletes `clip` and moves each
@@ -950,6 +2178,7 @@ fn apply_ripple(
     shifted: &[(ClipId, f64, f64)],
     forward: bool,
 ) -> Result<()> {
+    ensure_track_unlocked(project, timeline_id, track_id)?;
     let track = project.timeline_mut(timeline_id)?.track_mut(track_id)?;
     // Simulate the resulting track first.
     let mut result: Vec<Clip> = Vec::with_capacity(track.clips.len());
@@ -1019,6 +2248,7 @@ fn apply_ripple_trim(
     new: ClipPlacement,
     shifted: &[(ClipId, f64, f64)],
 ) -> Result<()> {
+    ensure_track_unlocked(project, timeline_id, track_id)?;
     let track = project.timeline_mut(timeline_id)?.track_mut(track_id)?;
     let current = track
         .clips
@@ -2374,5 +3604,446 @@ mod tests {
         assert_eq!(editor.jump_to_history(3).unwrap(), 0);
         assert!(editor.jump_to_history(4).is_err());
         assert_eq!(editor.history_position(), 3);
+    }
+    fn spans(editor: &Editor, tl: TimelineId, track: TrackId) -> Vec<(ClipId, f64, f64, f64)> {
+        editor
+            .project
+            .timeline(tl)
+            .unwrap()
+            .track(track)
+            .unwrap()
+            .clips_sorted()
+            .iter()
+            .map(|c| (c.id, c.start_secs, c.duration_secs, c.source_in_secs))
+            .collect()
+    }
+
+    /// Timelines with clips sorted by id (storage order is
+    /// insertion order, not document semantics).
+    fn canonical(editor: &Editor) -> Vec<crate::model::Timeline> {
+        let mut timelines = editor.project.timelines.clone();
+        for timeline in &mut timelines {
+            for track in &mut timeline.tracks {
+                track.clips.sort_by_key(|c| c.id);
+            }
+        }
+        timelines
+    }
+
+    fn canonical_project(project: &Project) -> Vec<crate::model::Timeline> {
+        let mut timelines = project.timelines.clone();
+        for timeline in &mut timelines {
+            for track in &mut timeline.tracks {
+                track.clips.sort_by_key(|c| c.id);
+            }
+        }
+        timelines
+    }
+
+    #[test]
+    fn insert_shifts_splits_syncs_and_undoes() {
+        let (mut editor, tl, track, track2) = editor_with_two_tracks();
+        add(&mut editor, tl, track, clip(100, 0.0, 4.0));
+        add(&mut editor, tl, track, clip(101, 4.0, 4.0));
+        add(&mut editor, tl, track2, clip(200, 6.0, 2.0));
+        // Sync-lock track 2 so its later clip follows.
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track2,
+                old: (false, false),
+                new: (false, true),
+            })
+            .unwrap();
+        let before = editor.project.clone();
+        // Insert 2s at t=2: clip 100 splits, 101 and sync 200 shift +2.
+        let command =
+            Command::insert_clip(&editor.project, tl, track, clip(300, 2.0, 2.0), 301).unwrap();
+        assert_eq!(command.label(), "insert_clip");
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 2.0, 0.0),
+                (300, 2.0, 2.0, 0.0),
+                (301, 4.0, 2.0, 2.0),
+                (101, 6.0, 4.0, 0.0),
+            ]
+        );
+        assert_eq!(spans(&editor, tl, track2), vec![(200, 8.0, 2.0, 0.0)]);
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        editor.redo().unwrap();
+        assert_eq!(spans(&editor, tl, track2), vec![(200, 8.0, 2.0, 0.0)]);
+        // Insert at a boundary: no split, everything at/after shifts.
+        editor.undo().unwrap();
+        let command =
+            Command::insert_clip(&editor.project, tl, track, clip(302, 4.0, 1.0), 303).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 4.0, 0.0),
+                (302, 4.0, 1.0, 0.0),
+                (101, 5.0, 4.0, 0.0)
+            ]
+        );
+        // Duplicate clip id / split id rejected by the builder.
+        assert!(
+            Command::insert_clip(&editor.project, tl, track, clip(100, 9.0, 1.0), 304).is_err()
+        );
+        assert!(
+            Command::insert_clip(&editor.project, tl, track, clip(305, 1.0, 1.0), 101).is_err()
+        );
+        assert!(
+            Command::insert_clip(&editor.project, tl, track, clip(306, -1.0, 1.0), 307).is_err()
+        );
+    }
+
+    #[test]
+    fn overwrite_lift_extract_and_undo() {
+        let (mut editor, tl, track, track2) = editor_with_two_tracks();
+        add(&mut editor, tl, track, clip(100, 0.0, 4.0));
+        add(&mut editor, tl, track, clip(101, 4.0, 4.0));
+        add(&mut editor, tl, track, clip(102, 8.0, 4.0));
+        add(&mut editor, tl, track2, clip(200, 10.0, 2.0));
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track2,
+                old: (false, false),
+                new: (false, true),
+            })
+            .unwrap();
+        let before = editor.project.clone();
+        // Overwrite [3,9): 100 tail-trimmed, 101 removed, 102 head-trimmed.
+        let command =
+            Command::overwrite_clip(&editor.project, tl, track, clip(300, 3.0, 6.0), 301).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 3.0, 0.0),
+                (300, 3.0, 6.0, 0.0),
+                (102, 9.0, 3.0, 1.0)
+            ]
+        );
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        // Overwrite inside one spanning clip: split-off tail piece.
+        let command =
+            Command::overwrite_clip(&editor.project, tl, track, clip(302, 1.0, 2.0), 303).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 1.0, 0.0),
+                (302, 1.0, 2.0, 0.0),
+                (303, 3.0, 1.0, 3.0),
+                (101, 4.0, 4.0, 0.0),
+                (102, 8.0, 4.0, 0.0),
+            ]
+        );
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        // Lift [4,8) leaves a gap; nothing shifts.
+        let command = Command::lift_range(&editor.project, tl, track, 4.0, 8.0, 304).unwrap();
+        assert_eq!(command.label(), "lift_range");
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![(100, 0.0, 4.0, 0.0), (102, 8.0, 4.0, 0.0)]
+        );
+        assert_eq!(spans(&editor, tl, track2), vec![(200, 10.0, 2.0, 0.0)]);
+        editor.undo().unwrap();
+        // Extract [4,8) closes the gap on target + sync track.
+        let command = Command::extract_range(&editor.project, tl, track, 4.0, 8.0, 305).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![(100, 0.0, 4.0, 0.0), (102, 4.0, 4.0, 0.0)]
+        );
+        assert_eq!(spans(&editor, tl, track2), vec![(200, 6.0, 2.0, 0.0)]);
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        editor.redo().unwrap();
+        editor.undo().unwrap();
+        // Extract inside a spanning clip: tail piece closes flush.
+        let command = Command::extract_range(&editor.project, tl, track, 1.0, 3.0, 306).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 1.0, 0.0),
+                (306, 1.0, 1.0, 3.0),
+                (101, 2.0, 4.0, 0.0),
+                (102, 6.0, 4.0, 0.0),
+            ]
+        );
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        // Invalid ranges rejected by builders.
+        assert!(Command::lift_range(&editor.project, tl, track, 8.0, 8.0, 307).is_err());
+        assert!(Command::extract_range(&editor.project, tl, track, -1.0, 2.0, 307).is_err());
+        assert!(Command::lift_range(&editor.project, tl, track, 0.0, f64::NAN, 307).is_err());
+    }
+
+    #[test]
+    fn roll_slip_slide_rate_stretch_and_limits() {
+        let (mut editor, tl, track, _) = editor_with_two_tracks();
+        // Media with a known 10s source for limit checks.
+        editor.project.media.push(crate::model::MediaItem {
+            id: 900,
+            path: "a.mp4".into(),
+            kind: crate::model::MediaKind::Video,
+            duration_secs: Some(10.0),
+            width: Some(1920),
+            height: Some(1080),
+        });
+        let mut a = clip(100, 0.0, 4.0);
+        a.media_id = Some(900);
+        a.source_in_secs = 2.0;
+        let mut b = clip(101, 4.0, 4.0);
+        b.media_id = Some(900);
+        b.source_in_secs = 1.0;
+        let mut c = clip(102, 8.0, 4.0);
+        c.media_id = Some(900);
+        c.source_in_secs = 0.0;
+        add(&mut editor, tl, track, a);
+        add(&mut editor, tl, track, b);
+        add(&mut editor, tl, track, c);
+        let before = editor.project.clone();
+        // Roll edit point 100|101 by +1.
+        let command = Command::roll_edit(&editor.project, tl, 100, 1.0).unwrap();
+        assert_eq!(command.label(), "roll_edit");
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 5.0, 2.0),
+                (101, 5.0, 3.0, 2.0),
+                (102, 8.0, 4.0, 0.0),
+            ]
+        );
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        // Roll past a clip / past source head / past source end.
+        assert!(Command::roll_edit(&editor.project, tl, 100, 4.0).is_err());
+        assert!(Command::roll_edit(&editor.project, tl, 100, -2.0).is_err());
+        assert!(Command::roll_edit(&editor.project, tl, 102, 1.0).is_err()); // no neighbour
+        assert!(Command::roll_edit(&editor.project, tl, 100, f64::INFINITY).is_err());
+        // Slip 101 by +2 (source 1..5 -> 3..7 of 10), then limits.
+        let command = Command::slip_clip(&editor.project, tl, 101, 2.0).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(spans(&editor, tl, track)[1], (101, 4.0, 4.0, 3.0));
+        editor.undo().unwrap();
+        assert!(Command::slip_clip(&editor.project, tl, 101, -2.0).is_err());
+        assert!(Command::slip_clip(&editor.project, tl, 101, 6.0).is_err());
+        // Slide 101 by +1: neighbours' facing edges follow.
+        let command = Command::slide_clip(&editor.project, tl, 101, 1.0).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(
+            spans(&editor, tl, track),
+            vec![
+                (100, 0.0, 5.0, 2.0),
+                (101, 5.0, 4.0, 1.0),
+                (102, 9.0, 3.0, 1.0),
+            ]
+        );
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        assert!(Command::slide_clip(&editor.project, tl, 100, 1.0).is_err());
+        assert!(Command::slide_clip(&editor.project, tl, 102, 1.0).is_err());
+        assert!(Command::slide_clip(&editor.project, tl, 101, 4.0).is_err());
+        // Rate-stretch 102 (last clip) 4s -> 2s = 2x speed.
+        let command = Command::rate_stretch_clip(&editor.project, tl, 102, 2.0).unwrap();
+        assert_eq!(command.label(), "rate_stretch_clip");
+        editor.execute(command).unwrap();
+        let (_, stretched) = editor.project.timeline(tl).unwrap().find_clip(102).unwrap();
+        assert_eq!(stretched.duration_secs, 2.0);
+        assert_eq!(stretched.p1.speed, 2.0);
+        assert_eq!(stretched.source_span_secs(), 4.0);
+        editor.undo().unwrap();
+        assert_eq!(canonical(&editor), canonical_project(&before));
+        // Stretching slower into the next clip fails at apply,
+        // no undo step; absurd speeds fail at build.
+        let depth = editor.history_position();
+        let command = Command::rate_stretch_clip(&editor.project, tl, 100, 6.0).unwrap();
+        assert!(editor.execute(command).is_err());
+        assert_eq!(editor.history_position(), depth);
+        assert!(Command::rate_stretch_clip(&editor.project, tl, 100, 0.5).is_err());
+        assert!(Command::rate_stretch_clip(&editor.project, tl, 100, 0.0).is_err());
+        // Slip/rate-stretch reject title clips explicitly.
+        let mut title = clip(103, 12.0, 2.0);
+        title.kind = ClipKind::Text;
+        add(&mut editor, tl, track, title);
+        assert!(Command::slip_clip(&editor.project, tl, 103, 1.0).is_err());
+        assert!(Command::rate_stretch_clip(&editor.project, tl, 103, 1.0).is_err());
+    }
+
+    #[test]
+    fn locked_track_rejects_edits_explicitly() {
+        let (mut editor, tl, track, track2) = editor_with_two_tracks();
+        add(&mut editor, tl, track, clip(100, 0.0, 4.0));
+        add(&mut editor, tl, track, clip(101, 4.0, 4.0));
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track,
+                old: (false, false),
+                new: (true, false),
+            })
+            .unwrap();
+        let depth = editor.history_position();
+        let before = editor.project.clone();
+        let attempts: Vec<Command> = vec![
+            Command::AddClip {
+                timeline_id: tl,
+                track_id: track,
+                clip: clip(102, 8.0, 2.0),
+            },
+            Command::RemoveClip {
+                timeline_id: tl,
+                track_id: track,
+                clip: clip(100, 0.0, 4.0),
+            },
+            Command::MoveClip {
+                timeline_id: tl,
+                clip_id: 100,
+                from_track_id: track,
+                to_track_id: track2,
+                from_start_secs: 0.0,
+                to_start_secs: 0.0,
+            },
+            Command::TrimClip {
+                timeline_id: tl,
+                clip_id: 100,
+                old: (0.0, 4.0, 0.0),
+                new: (0.0, 3.0, 0.0),
+            },
+            Command::SetOpacity {
+                timeline_id: tl,
+                clip_id: 100,
+                old_opacity: 1.0,
+                new_opacity: 0.5,
+            },
+            Command::insert_clip(&editor.project, tl, track, clip(103, 2.0, 1.0), 104).unwrap(),
+            Command::overwrite_clip(&editor.project, tl, track, clip(105, 2.0, 1.0), 106).unwrap(),
+            Command::lift_range(&editor.project, tl, track, 0.0, 4.0, 107).unwrap(),
+            Command::extract_range(&editor.project, tl, track, 0.0, 4.0, 108).unwrap(),
+            Command::roll_edit(&editor.project, tl, 100, 1.0).unwrap(),
+            Command::slip_clip(&editor.project, tl, 100, 1.0).unwrap(),
+            Command::rate_stretch_clip(&editor.project, tl, 100, 2.0).unwrap(),
+        ];
+        for attempt in attempts {
+            let label = attempt.label();
+            match editor.execute(attempt) {
+                Err(CoreError::TrackLocked(id)) => assert_eq!(id, track, "{label}"),
+                other => panic!("{label} on locked track: {other:?}"),
+            }
+        }
+        // Nothing mutated, no undo steps created.
+        assert_eq!(editor.project, before);
+        assert_eq!(editor.history_position(), depth);
+        // View switches still work on a locked track.
+        editor
+            .execute(Command::SetTrackFlags {
+                timeline_id: tl,
+                track_id: track,
+                old: (true, false),
+                new: (false, false),
+            })
+            .unwrap();
+        // Unlock, then edits work again; lock state undoes.
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track,
+                old: (true, false),
+                new: (false, true),
+            })
+            .unwrap();
+        let track_state = editor.project.timeline(tl).unwrap().track(track).unwrap();
+        assert!(!track_state.locked && track_state.sync_lock);
+        editor
+            .execute(Command::TrimClip {
+                timeline_id: tl,
+                clip_id: 100,
+                old: (0.0, 4.0, 0.0),
+                new: (0.0, 3.0, 0.0),
+            })
+            .unwrap();
+        // A sync-locked but locked track blocks insert shifts.
+        add(&mut editor, tl, track2, clip(200, 6.0, 2.0));
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track,
+                old: (false, true),
+                new: (false, true),
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetTrackLock {
+                timeline_id: tl,
+                track_id: track2,
+                old: (false, false),
+                new: (true, true),
+            })
+            .unwrap();
+        // track is sync-locked; inserting on track2 is locked itself.
+        let command =
+            Command::insert_clip(&editor.project, tl, track2, clip(300, 0.0, 1.0), 301).unwrap();
+        assert!(matches!(
+            editor.execute(command),
+            Err(CoreError::TrackLocked(id)) if id == track2
+        ));
+    }
+
+    #[test]
+    fn stale_range_and_trim_records_rejected_unchanged() {
+        let (mut editor, tl, track, _) = editor_with_two_tracks();
+        add(&mut editor, tl, track, clip(100, 0.0, 4.0));
+        add(&mut editor, tl, track, clip(101, 4.0, 4.0));
+        add(&mut editor, tl, track, clip(102, 8.0, 4.0));
+        // Build a lift, then move a clip so the record is stale.
+        let lift = Command::lift_range(&editor.project, tl, track, 3.0, 5.0, 200).unwrap();
+        editor
+            .execute(Command::MoveClip {
+                timeline_id: tl,
+                clip_id: 102,
+                from_track_id: track,
+                to_track_id: track,
+                from_start_secs: 8.0,
+                to_start_secs: 12.0,
+            })
+            .unwrap();
+        // 102 is outside the lift range, so it still applies;
+        // move 100 instead and the trimmed record goes stale.
+        editor.undo().unwrap();
+        editor
+            .execute(Command::TrimClip {
+                timeline_id: tl,
+                clip_id: 100,
+                old: (0.0, 4.0, 0.0),
+                new: (0.0, 3.5, 0.0),
+            })
+            .unwrap();
+        let before = editor.project.clone();
+        let depth = editor.history_position();
+        assert!(editor.execute(lift).is_err());
+        assert_eq!(editor.project, before);
+        assert_eq!(editor.history_position(), depth);
+        // Stale roll record likewise.
+        let roll = Command::RollEdit {
+            timeline_id: tl,
+            track_id: track,
+            left_clip_id: 100,
+            right_clip_id: 101,
+            old: ((0.0, 4.0, 0.0), (4.0, 4.0, 0.0)),
+            new: ((0.0, 5.0, 0.0), (5.0, 3.0, 1.0)),
+        };
+        assert!(editor.execute(roll).is_err());
+        assert_eq!(editor.project, before);
     }
 }

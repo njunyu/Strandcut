@@ -28,8 +28,12 @@ export component TimelinePane inherits Rectangle {
     callback timeline-resized(length);
     callback toggle-track-visible(int);
     callback toggle-track-muted(int);
+    callback toggle-track-lock(int);
+    callback toggle-track-sync-lock(int);
     in-out property <string> t-track-visible;
     in-out property <string> t-track-muted;
+    in-out property <string> t-track-lock;
+    in-out property <string> t-track-sync-lock;
     height: root.timeline-height;
     background: Theme.bg-pane;
     clip: true;
@@ -39,9 +43,9 @@ export component TimelinePane inherits Rectangle {
 
     // Track rows + headers
     for track in root.tracks: Rectangle {
-        x: 96px;
+        x: 140px;
         y: track.y;
-        width: parent.width - 96px;
+        width: parent.width - 140px;
         height: 44px;
         background: Theme.bg-row;
     }
@@ -50,8 +54,9 @@ export component TimelinePane inherits Rectangle {
         y: track.y + 14px;
         width: 40px;
         text: track.label;
-        color: Theme.text-track;
+        color: track.is-target ? Theme.accent-light : Theme.text-track;
         font-size: 12px;
+        font-weight: track.is-target ? 700 : 400;
         overflow: elide;
     }
 
@@ -249,9 +254,9 @@ export component TimelinePane inherits Rectangle {
 
     // Horizontal scrollbar (thumb geometry from Rust)
     if root.has-scrollbar: Rectangle {
-        x: 96px;
+        x: 140px;
         y: parent.height - 12px;
-        width: parent.width - 96px;
+        width: parent.width - 140px;
         height: 12px;
         background: Theme.scrollbar-bg;
     }
@@ -302,7 +307,7 @@ export component TimelinePane inherits Rectangle {
     // when the track is hidden/muted). Above the scrub surface
     // so clicks land here, not on scrubbing.
     for track in root.tracks: Rectangle {
-        x: 46px;
+        x: 48px;
         y: track.y + 11px;
         width: 22px;
         height: 22px;
@@ -326,7 +331,7 @@ export component TimelinePane inherits Rectangle {
         }
     }
     for track in root.tracks: Rectangle {
-        x: 70px;
+        x: 69px;
         y: track.y + 11px;
         width: 22px;
         height: 22px;
@@ -347,6 +352,55 @@ export component TimelinePane inherits Rectangle {
         mute-touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.toggle-track-muted(track.index); }
+        }
+    }
+    // Track lock / sync-lock toggles (adaptation #13). Locked
+    // shows a closed lock in the warning accent; sync-lock
+    // shows a link. Both are real toggles over core commands.
+    for track in root.tracks: Rectangle {
+        x: 90px;
+        y: track.y + 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: Theme.radius-s;
+        background: lock-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-track-lock;
+        Image {
+            x: 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            source: track.locked
+                ? @image-url("../icons/lock.svg")
+                : @image-url("../icons/lock-open.svg");
+            colorize: track.locked ? Theme.accent-warn : Theme.text-faint;
+        }
+        lock-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-track-lock(track.index); }
+        }
+    }
+    for track in root.tracks: Rectangle {
+        x: 111px;
+        y: track.y + 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: Theme.radius-s;
+        background: sync-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-track-sync-lock;
+        Image {
+            x: 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            source: @image-url("../icons/link.svg");
+            colorize: track.sync-lock ? Theme.accent-light : Theme.text-faint;
+        }
+        sync-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-track-sync-lock(track.index); }
         }
     }
 }

@@ -5,8 +5,9 @@
 //! headlessly. The Slint layer only renders the rectangles computed
 //! here and forwards pointer x-coordinates back.
 
-/// Width of the track-header gutter on the left of the timeline.
-pub const TRACK_HEADER_WIDTH_PX: f32 = 96.0;
+/// Width of the track-header gutter on the left of the timeline
+/// (label + eye/mute/lock/sync-lock icons, adaptation #13).
+pub const TRACK_HEADER_WIDTH_PX: f32 = 140.0;
 /// Height of the time ruler strip above the tracks.
 pub const RULER_HEIGHT_PX: f32 = 22.0;
 /// Height of one track row.

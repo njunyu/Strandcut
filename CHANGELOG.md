@@ -23,6 +23,19 @@
 
 ### 新增（Added）
 
+- **双监视器 + 三点编辑 + 修剪工具组 + 轨道锁定**
+  （FilmCraft 布局适配 #2/#3/#4/#5/#13，见
+  docs/editing.md）：剪辑/组装/效果工作区 Source|Program
+  双显（调色/音频/字幕单 Program），素材库点击载入
+  Source（静音播放/scrub/I/O 入出点/V·A patch 目标轨），
+  帧源走调度优先级（Program screen > Source prefetch >
+  后台）；insert（F9）/overwrite（F10）/lift（;）/
+  extract（'）core 可撤销命令（逆操作、失败不落栈、
+  sync-lock 跟随）；roll/slip/slide/rate-stretch 修剪组
+  + 剪辑栏工具飞出（一槽五工具，V/N/Y/U/R）+ 时间线
+  拖拽模式；轨道 locked/sync_lock 模型+命令+轨道头
+  图标，锁定后编辑明确拒绝报错。注册表 62→83 条。
+
 - **命令注册表 + 快捷键编辑器 + 工作区布局骨架**
   （FilmCraft 研读第二档 #9/#15 + 布局适配 #1/#14，见
   docs/command-registry.md）：core 注册表 62 条命令

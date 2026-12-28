@@ -24,7 +24,9 @@ mod project_io;
 pub mod registry;
 pub mod subtitle;
 
-pub use command::{ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry};
+pub use command::{
+    ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry, RangeClear, TrackShift,
+};
 pub use model::PROJECT_FORMAT_VERSION;
 pub use model::{
     even_floor_dim, validate_canvas, Clip, ClipId, ClipKind, ExportCodec, ExportEncoder,
@@ -61,6 +63,11 @@ pub enum CoreError {
         track_id: TrackId,
         clip_id: ClipId,
     },
+    /// A clip edit targeted a locked track (adaptation #13).
+    /// The edit is rejected whole; nothing is mutated and no
+    /// undo step is created. Unlock the track to edit it
+    /// (including undoing an edit made before locking).
+    TrackLocked(TrackId),
     /// Structurally invalid edit (non-positive duration, split outside
     /// the clip, negative start, ...). The string is for humans/logs;
     /// callers should match on the variant, not the message.
@@ -80,6 +87,9 @@ impl fmt::Display for CoreError {
                     f,
                     "clip {clip_id} would overlap another clip on track {track_id}"
                 )
+            }
+            CoreError::TrackLocked(id) => {
+                write!(f, "track {id} is locked; unlock it to edit")
             }
             CoreError::Invalid(msg) => write!(f, "invalid edit: {msg}"),
         }

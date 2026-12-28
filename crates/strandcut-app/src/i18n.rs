@@ -526,7 +526,7 @@ string_table! {
     MediaLibrary => "Media library", "素材库";
     Inspector => "Inspector", "属性";
     LibraryEmpty => "No media yet. Import a file to start.", "暂无素材，导入文件开始剪辑。";
-    LibraryHint => "Click an item to append it to the timeline.", "点击素材将其追加到时间线。";
+    LibraryHint => "Click an item to load it in the Source monitor.", "点击素材将其载入源监视器。";
     InspectorEmpty => "Select a clip to edit its properties.", "选中片段后在此编辑属性。";
     JumpStart => "Go to start", "跳到开头";
     CatMedia => "Media", "媒体";
@@ -864,6 +864,46 @@ string_table! {
     MetersTitle => "Level", "电平";
     MetersNoSignal => "No signal", "无信号";
     WorkspaceSet => "Workspace: {0}", "工作区：{0}";
+    // Dual monitors / three-point editing / trim tools
+    // (adaptation #2/#3/#4/#5/#13)
+    SourceMonitor => "Source", "源监视器";
+    ProgramMonitor => "Program", "节目监视器";
+    SourceEmpty => "Select a media item to preview it here.", "在素材库选中素材在此预览。";
+    SourceAudioOnly => "Audio source (no picture)", "音频源（无画面）";
+    SourceRange => "In {0}s · Out {1}s", "入点 {0} 秒 · 出点 {1} 秒";
+    ProgramRange => "Program in {0}s · out {1}s", "节目入点 {0} 秒 · 出点 {1} 秒";
+    SourceLoaded => "Source: {0} — I/O mark in/out, F9 insert, F10 overwrite.", "源素材：{0}——I/O 标记入/出点，F9 插入，F10 覆盖。";
+    Inserted => "Inserted source range at the playhead.", "已将源范围插入播放头处。";
+    Overwritten => "Overwrote the playhead range with the source range.", "已用源范围覆盖播放头范围。";
+    Appended => "Appended source range to the target track.", "已将源范围追加到目标轨道。";
+    Lifted => "Lifted range (gap left).", "已提升范围（留空）。";
+    Extracted => "Extracted range (gap closed).", "已抽取范围（闭合）。";
+    MarkedIn => "In point: {0}s", "入点：{0} 秒";
+    MarkedOut => "Out point: {0}s", "出点：{0} 秒";
+    MarksCleared => "In/out points cleared.", "入/出点已清除。";
+    PatchVideo => "V target: {0}", "视频目标轨：{0}";
+    PatchAudio => "A target: {0}", "音频目标轨：{0}";
+    ToolSet => "Tool: {0}", "工具：{0}";
+    Rolled => "Rolled edit point by {0}s.", "剪辑点已滚动 {0} 秒。";
+    Slipped => "Slipped source window by {0}s.", "源窗口已滑移 {0} 秒。";
+    Slid => "Slid clip by {0}s.", "片段已滑动 {0} 秒。";
+    RateStretched => "Rate-stretched clip to {0}s.", "片段已速率伸缩至 {0} 秒。";
+    TrackLockedOn => "Track locked — clip edits will be rejected.", "轨道已锁定——片段编辑将被拒绝。";
+    TrackLockedOff => "Track unlocked.", "轨道已解锁。";
+    TrackSyncOn => "Sync lock on — insert/extract will shift this track.", "同步锁定已开——插入/抽取将移动此轨道。";
+    TrackSyncOff => "Sync lock off.", "同步锁定已关。";
+    ErrNoSource => "No source media selected. Click a library item first.", "未选中源素材，请先点击素材库中的素材。";
+    ErrTrackLocked => "Track is locked; unlock it to edit.", "轨道已锁定，解锁后才能编辑。";
+    HistInsertClip => "Insert edit", "插入编辑";
+    HistOverwriteClip => "Overwrite edit", "覆盖编辑";
+    HistLiftRange => "Lift range", "提升范围";
+    HistExtractRange => "Extract range", "抽取范围";
+    HistRollEdit => "Rolling edit", "滚动编辑";
+    HistSlipClip => "Slip clip", "滑移片段";
+    HistSlideClip => "Slide clip", "滑动片段";
+    HistRateStretch => "Rate stretch", "速率伸缩";
+    HistTrackLock => "Track lock/sync-lock", "轨道锁定/同步锁定";
+
 }
 
 /// Look up a string. Missing translations cannot happen (see
@@ -949,6 +989,15 @@ pub fn history_label(lang: Lang, label: &str, command_count: usize) -> String {
         "delete_marker" => Key::HistDeleteMarker,
         "update_marker" => Key::HistUpdateMarker,
         "ripple_trim_clip" => Key::HistRippleTrim,
+        "insert_clip" => Key::HistInsertClip,
+        "overwrite_clip" => Key::HistOverwriteClip,
+        "lift_range" => Key::HistLiftRange,
+        "extract_range" => Key::HistExtractRange,
+        "roll_edit" => Key::HistRollEdit,
+        "slip_clip" => Key::HistSlipClip,
+        "slide_clip" => Key::HistSlideClip,
+        "rate_stretch_clip" => Key::HistRateStretch,
+        "set_track_lock" => Key::HistTrackLock,
         "batch" => return trf(lang, Key::HistBatch, &[&command_count.to_string()]),
         other => return other.to_string(),
     };
@@ -973,6 +1022,7 @@ pub fn localize_error(lang: Lang, message: &str) -> String {
     }
     let exact: &[(&str, Key)] = &[
         ("no clip selected", Key::ErrNoClipSelected),
+        ("no source media selected", Key::ErrNoSource),
         ("no recovery pending", Key::ErrNoRecovery),
         (
             "another Strandcut session is using this project's autosave journal",
@@ -1005,6 +1055,9 @@ pub fn localize_error(lang: Lang, message: &str) -> String {
         ("Height must be a whole number", Key::ErrHeightWhole),
         ("Frame rate must be a number", Key::ErrFpsNumber),
     ];
+    if message.contains("is locked; unlock it to edit") {
+        return tr(lang, Key::ErrTrackLocked).to_string();
+    }
     for (english, key) in exact {
         if message == *english {
             return tr(lang, *key).to_string();
@@ -1320,6 +1373,15 @@ mod tests {
             "add_marker",
             "delete_marker",
             "update_marker",
+            "insert_clip",
+            "overwrite_clip",
+            "lift_range",
+            "extract_range",
+            "roll_edit",
+            "slip_clip",
+            "slide_clip",
+            "rate_stretch_clip",
+            "set_track_lock",
             "ripple_trim_clip",
         ] {
             let en = history_label(Lang::En, label, 1);

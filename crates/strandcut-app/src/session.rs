@@ -196,12 +196,36 @@ pub fn effective_transition_in(track_clips_sorted: &[&Clip], clip: &Clip) -> Opt
     strandcut_core::effective_transition(track_clips_sorted, clip)
 }
 
+/// Source-monitor state (FilmCraft adaptation #2/#3): the
+/// library item loaded for preview, its position and in/out
+/// marks, the program (sequence) in/out marks used by
+/// lift/extract, and the patch/target tracks insert and
+/// overwrite edits land on. Shell state only — not saved in
+/// the project file, like selection and playhead.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SourceState {
+    pub media_id: Option<MediaId>,
+    pub position_secs: f64,
+    pub in_secs: Option<f64>,
+    pub out_secs: Option<f64>,
+    pub playing: bool,
+    /// True when the Source monitor is the active monitor
+    /// (last clicked / library selection); Program otherwise.
+    pub source_active: bool,
+    pub video_target_track: Option<TrackId>,
+    pub audio_target_track: Option<TrackId>,
+    pub program_in_secs: Option<f64>,
+    pub program_out_secs: Option<f64>,
+}
+
 #[derive(Debug)]
 pub struct Session {
     editor: Editor,
     pub project_path: Option<PathBuf>,
     pub selected_clip: Option<ClipId>,
     pub playhead_secs: f64,
+    /// Source-monitor / patch / program-mark state (#2/#3).
+    pub source: SourceState,
     dirty: bool,
     /// When the last edit happened; drives autosave debounce.
     last_edit: Option<Instant>,
@@ -240,6 +264,7 @@ impl Session {
             project_path,
             selected_clip: None,
             playhead_secs: 0.0,
+            source: SourceState::default(),
             dirty: false,
             last_edit: None,
             pending_recovery: None,
@@ -1375,6 +1400,7 @@ impl Session {
     /// step; no-op when unchanged so slider drags that return to
     /// the start do not dirty the project).
     pub fn set_selected_opacity(&mut self, opacity: f64) -> Result<bool, String> {
+        self.ensure_selected_unlocked()?;
         let timeline_id = self.timeline_id()?;
         let (_, clip) = self
             .selected_clip()
@@ -1419,6 +1445,7 @@ impl Session {
     /// coalesce into the existing step, like the opacity slider).
     /// No-op when unchanged.
     fn update_selected_p1(&mut self, new_state: ClipP1) -> Result<bool, String> {
+        self.ensure_selected_unlocked()?;
         let timeline_id = self.timeline_id()?;
         let (_, clip) = self
             .selected_clip()
@@ -2048,6 +2075,7 @@ impl Session {
     /// the grown clip would overlap the next clip — ripple
     /// shifting neighbours is deliberately not implicit.
     pub fn set_selected_speed(&mut self, speed: f64) -> Result<bool, String> {
+        self.ensure_selected_unlocked()?;
         let timeline_id = self.timeline_id()?;
         let (_, clip) = self
             .selected_clip()
@@ -2445,6 +2473,528 @@ impl Session {
             .map_err(|e| e.to_string())?;
         self.mark_dirty();
         Ok(true)
+    }
+
+    // --- Source monitor + three-point editing (#2/#3) ---
+
+    /// Load a library item into the Source monitor. Switching
+    /// items resets position/marks; re-selecting the same
+    /// item keeps them.
+    pub fn select_source_media(&mut self, media_id: MediaId) -> Result<LibraryItem, String> {
+        let item = self
+            .library_items()
+            .into_iter()
+            .find(|item| item.media_id == media_id)
+            .ok_or_else(|| format!("media item {media_id} not found"))?;
+        if self.source.media_id != Some(media_id) {
+            self.source.media_id = Some(media_id);
+            self.source.position_secs = 0.0;
+            self.source.in_secs = None;
+            self.source.out_secs = None;
+            self.source.playing = false;
+        }
+        self.source.source_active = true;
+        Ok(item)
+    }
+
+    pub fn source_item(&self) -> Option<LibraryItem> {
+        let media_id = self.source.media_id?;
+        self.library_items()
+            .into_iter()
+            .find(|item| item.media_id == media_id)
+    }
+
+    /// Source duration for scrubbing/marks. Images use the
+    /// default still-clip length; unknown durations stay
+    /// `None` (marks still work, a full-range edit without an
+    /// out mark then fails explicitly).
+    pub fn source_duration_secs(&self) -> Option<f64> {
+        let item = self.source_item()?;
+        match item.kind {
+            MediaKind::Image => Some(IMAGE_CLIP_DURATION_SECS),
+            _ => item.duration_secs.filter(|d| *d > 0.0),
+        }
+    }
+
+    pub fn set_source_position(&mut self, secs: f64) {
+        let max = self.source_duration_secs().unwrap_or(f64::MAX);
+        self.source.position_secs = secs.clamp(0.0, max);
+    }
+
+    /// Advance source playback by `elapsed` seconds; returns
+    /// false when playback hit the out mark / source end and
+    /// stopped. Silent preview (no audio path for source).
+    pub fn advance_source_playback(&mut self, elapsed: f64) -> bool {
+        if !self.source.playing {
+            return false;
+        }
+        let end = self
+            .source
+            .out_secs
+            .or_else(|| self.source_duration_secs())
+            .unwrap_or(f64::MAX);
+        self.source.position_secs += elapsed.max(0.0);
+        if self.source.position_secs >= end {
+            self.source.position_secs = end;
+            self.source.playing = false;
+            return false;
+        }
+        true
+    }
+
+    pub fn mark_source_in(&mut self) -> Result<(), String> {
+        if self.source.media_id.is_none() {
+            return Err("no source media selected".into());
+        }
+        self.source.in_secs = Some(self.source.position_secs);
+        if self
+            .source
+            .out_secs
+            .map(|out| out <= self.source.position_secs)
+            == Some(true)
+        {
+            self.source.out_secs = None;
+        }
+        Ok(())
+    }
+
+    pub fn mark_source_out(&mut self) -> Result<(), String> {
+        if self.source.media_id.is_none() {
+            return Err("no source media selected".into());
+        }
+        self.source.out_secs = Some(self.source.position_secs);
+        if self
+            .source
+            .in_secs
+            .map(|inn| inn >= self.source.position_secs)
+            == Some(true)
+        {
+            self.source.in_secs = None;
+        }
+        Ok(())
+    }
+
+    pub fn clear_source_marks(&mut self) {
+        self.source.in_secs = None;
+        self.source.out_secs = None;
+    }
+
+    /// Effective source range: marks, defaulting to the whole
+    /// source. Errors explicitly when the duration is unknown
+    /// and no out mark is set, or the range is empty.
+    pub fn source_range(&self) -> Result<(f64, f64), String> {
+        if self.source.media_id.is_none() {
+            return Err("no source media selected".into());
+        }
+        let start = self.source.in_secs.unwrap_or(0.0);
+        let end = match self.source.out_secs {
+            Some(out) => out,
+            None => self
+                .source_duration_secs()
+                .ok_or_else(|| "source duration unknown; mark an out point first".to_string())?,
+        };
+        if end <= start {
+            return Err(format!("source range {start}..{end} is empty"));
+        }
+        Ok((start, end))
+    }
+
+    pub fn mark_program_in(&mut self) {
+        self.source.program_in_secs = Some(self.playhead_secs);
+        if self
+            .source
+            .program_out_secs
+            .map(|out| out <= self.playhead_secs)
+            == Some(true)
+        {
+            self.source.program_out_secs = None;
+        }
+    }
+
+    pub fn mark_program_out(&mut self) {
+        self.source.program_out_secs = Some(self.playhead_secs);
+        if self
+            .source
+            .program_in_secs
+            .map(|inn| inn >= self.playhead_secs)
+            == Some(true)
+        {
+            self.source.program_in_secs = None;
+        }
+    }
+
+    pub fn clear_program_marks(&mut self) {
+        self.source.program_in_secs = None;
+        self.source.program_out_secs = None;
+    }
+
+    pub fn program_range(&self) -> Option<(f64, f64)> {
+        match (self.source.program_in_secs, self.source.program_out_secs) {
+            (Some(start), Some(end)) if end > start => Some((start, end)),
+            _ => None,
+        }
+    }
+
+    /// Tracks a media clip may land on (not Titles/Subtitles).
+    fn media_track_ids(&self) -> Vec<(TrackId, String)> {
+        let Ok(timeline) = self.editor.project.active_timeline() else {
+            return Vec::new();
+        };
+        timeline
+            .tracks
+            .iter()
+            .filter(|t| t.name != TITLE_TRACK_NAME && t.name != SUBTITLE_TRACK_NAME)
+            .map(|t| (t.id, t.name.clone()))
+            .collect()
+    }
+
+    /// Patch/target track for a media kind: the patched track
+    /// when it still exists and accepts media, else the first
+    /// media track (the pre-patch append behaviour).
+    pub fn target_track_id(&self, kind: MediaKind) -> Result<TrackId, String> {
+        let candidates = self.media_track_ids();
+        let patched = match kind {
+            MediaKind::Audio => self.source.audio_target_track,
+            _ => self.source.video_target_track,
+        };
+        if let Some(track_id) = patched {
+            if candidates.iter().any(|(id, _)| *id == track_id) {
+                return Ok(track_id);
+            }
+        }
+        candidates
+            .first()
+            .map(|(id, _)| *id)
+            .ok_or_else(|| "timeline has no media track".to_string())
+    }
+
+    /// Cycle the video/audio patch to the next media track;
+    /// returns the new target track's name for the status bar.
+    pub fn cycle_target_track(&mut self, video: bool) -> Result<String, String> {
+        let candidates = self.media_track_ids();
+        if candidates.is_empty() {
+            return Err("timeline has no media track".into());
+        }
+        let kind = if video {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        };
+        let current = self.target_track_id(kind)?;
+        let index = candidates
+            .iter()
+            .position(|(id, _)| *id == current)
+            .unwrap_or(0);
+        let (next_id, next_name) = &candidates[(index + 1) % candidates.len()];
+        if video {
+            self.source.video_target_track = Some(*next_id);
+        } else {
+            self.source.audio_target_track = Some(*next_id);
+        }
+        Ok(next_name.clone())
+    }
+
+    /// Target track display name for the patch buttons.
+    pub fn target_track_name(&self, video: bool) -> String {
+        let kind = if video {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        };
+        let Ok(track_id) = self.target_track_id(kind) else {
+            return String::new();
+        };
+        self.media_track_ids()
+            .into_iter()
+            .find(|(id, _)| *id == track_id)
+            .map(|(_, name)| name)
+            .unwrap_or_default()
+    }
+
+    /// Build the clip a three-point edit would place at
+    /// `start_secs` from the source range, plus its target
+    /// track. Ids are allocated here; a rejected edit leaves
+    /// a gap in the id sequence (same as append).
+    fn build_source_clip(&mut self, start_secs: f64) -> Result<(Clip, TrackId, ClipId), String> {
+        let item = self
+            .source_item()
+            .ok_or_else(|| "no source media selected".to_string())?;
+        let (range_start, range_end) = self.source_range()?;
+        let track_id = self.target_track_id(item.kind)?;
+        let clip_id = self.editor.project.alloc_id();
+        let split_clip_id = self.editor.project.alloc_id();
+        let clip = Clip {
+            id: clip_id,
+            kind: match item.kind {
+                MediaKind::Video => ClipKind::Video,
+                MediaKind::Audio => ClipKind::Audio,
+                MediaKind::Image => ClipKind::Image,
+            },
+            media_id: Some(item.media_id),
+            name: item.name.clone(),
+            start_secs,
+            duration_secs: range_end - range_start,
+            source_in_secs: range_start,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        Ok((clip, track_id, split_clip_id))
+    }
+
+    /// Insert edit: source range at the playhead on the
+    /// patched target track, later clips shifting right.
+    pub fn insert_source_at_playhead(&mut self) -> Result<ClipId, String> {
+        let timeline_id = self.timeline_id()?;
+        let (clip, track_id, split_clip_id) = self.build_source_clip(self.playhead_secs)?;
+        let clip_id = clip.id;
+        let command = Command::insert_clip(
+            &self.editor.project,
+            timeline_id,
+            track_id,
+            clip,
+            split_clip_id,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Overwrite edit: source range replaces the playhead
+    /// range on the patched target track.
+    pub fn overwrite_source_at_playhead(&mut self) -> Result<ClipId, String> {
+        let timeline_id = self.timeline_id()?;
+        let (clip, track_id, split_clip_id) = self.build_source_clip(self.playhead_secs)?;
+        let clip_id = clip.id;
+        let command = Command::overwrite_clip(
+            &self.editor.project,
+            timeline_id,
+            track_id,
+            clip,
+            split_clip_id,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Append the source range at the end of the patched
+    /// target track (the library click's old behaviour, now
+    /// an explicit Source-monitor action).
+    pub fn append_source(&mut self) -> Result<ClipId, String> {
+        let item = self
+            .source_item()
+            .ok_or_else(|| "no source media selected".to_string())?;
+        let track_id = self.target_track_id(item.kind)?;
+        let timeline_id = self.timeline_id()?;
+        let end = self
+            .editor
+            .project
+            .timeline(timeline_id)
+            .map_err(|e| e.to_string())?
+            .track(track_id)
+            .map_err(|e| e.to_string())?
+            .clips
+            .iter()
+            .map(|c| c.end_secs())
+            .fold(0.0, f64::max);
+        let (clip, _, _) = self.build_source_clip(end)?;
+        let clip_id = clip.id;
+        self.editor
+            .execute(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Range + track lift/extract act on: the program in/out
+    /// range on the video target track when marked, else the
+    /// selected clip's range on its own track.
+    fn lift_extract_target(&self) -> Result<(TrackId, f64, f64), String> {
+        if let Some((start, end)) = self.program_range() {
+            return Ok((self.target_track_id(MediaKind::Video)?, start, end));
+        }
+        let (track_id, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "mark a program range or select a clip first".to_string())?;
+        Ok((track_id, clip.start_secs, clip.end_secs()))
+    }
+
+    /// Lift the program range / selected clip, leaving a gap.
+    pub fn lift_range(&mut self) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (track_id, start, end) = self.lift_extract_target()?;
+        let split_clip_id = self.editor.project.alloc_id();
+        let command = Command::lift_range(
+            &self.editor.project,
+            timeline_id,
+            track_id,
+            start,
+            end,
+            split_clip_id,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.drop_stale_selection();
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Extract the program range / selected clip, closing
+    /// the gap (sync-locked tracks follow).
+    pub fn extract_range(&mut self) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (track_id, start, end) = self.lift_extract_target()?;
+        let split_clip_id = self.editor.project.alloc_id();
+        let command = Command::extract_range(
+            &self.editor.project,
+            timeline_id,
+            track_id,
+            start,
+            end,
+            split_clip_id,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.drop_stale_selection();
+        self.mark_dirty();
+        Ok(())
+    }
+
+    // --- Trim tool group (#4) ---
+
+    fn selected_clip_id(&self) -> Result<ClipId, String> {
+        self.selected_clip
+            .ok_or_else(|| "no clip selected".to_string())
+    }
+
+    /// Rolling edit on the selected clip's tail edit point.
+    pub fn roll_selected(&mut self, delta_secs: f64) -> Result<bool, String> {
+        if delta_secs.abs() < 1e-9 {
+            return Ok(false);
+        }
+        let timeline_id = self.timeline_id()?;
+        let clip_id = self.selected_clip_id()?;
+        let command = Command::roll_edit(&self.editor.project, timeline_id, clip_id, delta_secs)
+            .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Slip the selected clip's source window.
+    pub fn slip_selected(&mut self, delta_source_secs: f64) -> Result<bool, String> {
+        if delta_source_secs.abs() < 1e-9 {
+            return Ok(false);
+        }
+        let timeline_id = self.timeline_id()?;
+        let clip_id = self.selected_clip_id()?;
+        let command = Command::slip_clip(
+            &self.editor.project,
+            timeline_id,
+            clip_id,
+            delta_source_secs,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Slide the selected clip along its track.
+    pub fn slide_selected(&mut self, delta_secs: f64) -> Result<bool, String> {
+        if delta_secs.abs() < 1e-9 {
+            return Ok(false);
+        }
+        let timeline_id = self.timeline_id()?;
+        let clip_id = self.selected_clip_id()?;
+        let command = Command::slide_clip(&self.editor.project, timeline_id, clip_id, delta_secs)
+            .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Rate-stretch the selected clip to a new duration.
+    pub fn rate_stretch_selected(&mut self, new_duration_secs: f64) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if (new_duration_secs - clip.duration_secs).abs() < 1e-9 {
+            return Ok(false);
+        }
+        let command = Command::rate_stretch_clip(
+            &self.editor.project,
+            timeline_id,
+            clip.id,
+            new_duration_secs,
+        )
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Toggle a track's locked (sync=false) or sync-lock
+    /// (sync=true) switch from the track header, one undo
+    /// step. Returns the new switch value.
+    pub fn toggle_track_lock(&mut self, track_index: usize, sync: bool) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let track = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .tracks
+            .get(track_index)
+            .ok_or_else(|| format!("no track at index {track_index}"))?;
+        let old = (track.locked, track.sync_lock);
+        let new = if sync {
+            (old.0, !old.1)
+        } else {
+            (!old.0, old.1)
+        };
+        let track_id = track.id;
+        self.editor
+            .execute(Command::SetTrackLock {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(if sync { new.1 } else { new.0 })
+    }
+
+    /// Slider-amend paths mutate directly, bypassing command
+    /// validation; guard them with the same locked-track
+    /// rejection the command layer applies.
+    fn ensure_selected_unlocked(&self) -> Result<(), String> {
+        let Some((track_id, _)) = self.selected_clip() else {
+            return Ok(());
+        };
+        let timeline = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?;
+        let track = timeline.track(track_id).map_err(|e| e.to_string())?;
+        if track.locked {
+            return Err(format!("track {} is locked; unlock it to edit", track.id));
+        }
+        Ok(())
     }
 
     /// History rows for the History panel (oldest first).
@@ -3827,5 +4377,160 @@ mod tests {
         assert_eq!(session.jump_to_history(total).unwrap(), total);
         assert_eq!(session.markers().len(), 2);
         assert!(session.jump_to_history(total + 1).is_err());
+    }
+    #[test]
+    fn source_monitor_marks_patch_and_three_point_edits() {
+        let mut session = session_with_clips();
+        // No source yet: marks and edits fail explicitly.
+        assert!(session.mark_source_in().is_err());
+        assert!(session.insert_source_at_playhead().is_err());
+        let item = session.select_source_media(900).unwrap();
+        assert_eq!(item.name, "a");
+        assert!(session.source.source_active);
+        assert_eq!(session.source_duration_secs(), Some(10.0));
+        assert_eq!(session.source_range().unwrap(), (0.0, 10.0));
+        // Mark in at 2, out at 5; re-marking in past out clears out.
+        session.set_source_position(2.0);
+        session.mark_source_in().unwrap();
+        session.set_source_position(5.0);
+        session.mark_source_out().unwrap();
+        assert_eq!(session.source_range().unwrap(), (2.0, 5.0));
+        session.set_source_position(6.0);
+        session.mark_source_in().unwrap();
+        assert_eq!(session.source.out_secs, None);
+        session.clear_source_marks();
+        session.set_source_position(2.0);
+        session.mark_source_in().unwrap();
+        session.set_source_position(5.0);
+        session.mark_source_out().unwrap();
+        // Playback advances to the out mark and stops.
+        session.set_source_position(4.5);
+        session.source.playing = true;
+        assert!(session.advance_source_playback(0.25));
+        assert!(!session.advance_source_playback(1.0));
+        assert_eq!(session.source.position_secs, 5.0);
+        assert!(!session.source.playing);
+        // Patch: default first media track; cycle to Track 2 and back.
+        assert_eq!(session.target_track_name(true), "Track 1");
+        assert_eq!(session.cycle_target_track(true).unwrap(), "Track 2");
+        assert_eq!(session.target_track_name(true), "Track 2");
+        assert_eq!(session.cycle_target_track(true).unwrap(), "Track 1");
+        // Insert 3s range at playhead 4 on Track 1: 101 shifts to 7.
+        session.playhead_secs = 4.0;
+        let inserted = session.insert_source_at_playhead().unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.id, inserted);
+        assert_eq!(
+            (clip.start_secs, clip.duration_secs, clip.source_in_secs),
+            (4.0, 3.0, 2.0)
+        );
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 7.0);
+        assert!(session.undo().unwrap());
+        // Overwrite at 4 replaces [4,7) of clip 101.
+        session.overwrite_source_at_playhead().unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        let (_, tail) = timeline.find_clip(101).unwrap();
+        assert_eq!(
+            (tail.start_secs, tail.duration_secs, tail.source_in_secs),
+            (7.0, 1.0, 3.0)
+        );
+        assert!(session.undo().unwrap());
+        // Append lands at the end of the target track (8).
+        session.append_source().unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.start_secs, 8.0);
+        assert!(session.undo().unwrap());
+        // Switching source resets marks/position.
+        session.select_source_media(901).unwrap();
+        assert_eq!(session.source.in_secs, None);
+        assert_eq!(session.source.position_secs, 0.0);
+        assert!(session.select_source_media(999).is_err());
+    }
+
+    #[test]
+    fn lift_extract_program_range_and_selected_clip() {
+        let mut session = session_with_clips();
+        // Neither program range nor selection: explicit error.
+        assert!(session.lift_range().is_err());
+        // Selected clip lift leaves a gap; extract closes it.
+        session.selected_clip = Some(100);
+        session.lift_range().unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        assert!(timeline.find_clip(100).is_err());
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 4.0);
+        assert!(session.undo().unwrap());
+        session.selected_clip = Some(100);
+        session.extract_range().unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 0.0);
+        assert!(session.undo().unwrap());
+        // Program range [2,6) on the video target track.
+        session.playhead_secs = 2.0;
+        session.mark_program_in();
+        session.playhead_secs = 6.0;
+        session.mark_program_out();
+        assert_eq!(session.program_range(), Some((2.0, 6.0)));
+        session.extract_range().unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        let (_, left) = timeline.find_clip(100).unwrap();
+        assert_eq!((left.start_secs, left.duration_secs), (0.0, 2.0));
+        let (_, right) = timeline.find_clip(101).unwrap();
+        assert_eq!(
+            (right.start_secs, right.duration_secs, right.source_in_secs),
+            (2.0, 2.0, 2.0)
+        );
+        assert!(session.undo().unwrap());
+        session.clear_program_marks();
+        assert_eq!(session.program_range(), None);
+        // Marking in past out clears the out mark.
+        session.playhead_secs = 6.0;
+        session.mark_program_out();
+        session.playhead_secs = 7.0;
+        session.mark_program_in();
+        assert_eq!(session.source.program_out_secs, None);
+    }
+
+    #[test]
+    fn trim_tools_and_track_lock_via_session() {
+        let mut session = session_with_clips();
+        assert!(session.roll_selected(1.0).is_err());
+        session.selected_clip = Some(100);
+        assert!(session.roll_selected(1.0).unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(100).unwrap().1.duration_secs, 5.0);
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 5.0);
+        assert!(session.undo().unwrap());
+        session.selected_clip = Some(101);
+        assert!(session.slip_selected(1.0).unwrap());
+        assert_eq!(session.selected_clip().unwrap().1.source_in_secs, 1.0);
+        assert!(session.undo().unwrap());
+        // Slide needs both neighbours: 101 has prev only on track 1
+        // (100,101 then nothing) -> explicit error.
+        assert!(session.slide_selected(1.0).is_err());
+        // Rate-stretch 101 4s -> 2s.
+        assert!(session.rate_stretch_selected(2.0).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!((clip.duration_secs, clip.p1.speed), (2.0, 2.0));
+        assert!(session.undo().unwrap());
+        assert!(!session.roll_selected(0.0).unwrap());
+        // Lock track 1 (index 0): edits + slider paths reject.
+        assert!(session.toggle_track_lock(0, false).unwrap());
+        session.selected_clip = Some(100);
+        assert!(session.roll_selected(1.0).unwrap_err().contains("locked"));
+        assert!(session
+            .set_selected_opacity(0.5)
+            .unwrap_err()
+            .contains("locked"));
+        assert!(session
+            .set_selected_speed(2.0)
+            .unwrap_err()
+            .contains("locked"));
+        // Sync-lock toggle is independent.
+        assert!(session.toggle_track_lock(0, true).unwrap());
+        assert!(!session.toggle_track_lock(0, false).unwrap());
+        // Unlocked again: roll works.
+        assert!(session.roll_selected(1.0).unwrap());
+        assert!(session.toggle_track_lock(99, false).is_err());
     }
 }

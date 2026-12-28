@@ -67,6 +67,11 @@ export struct TrackView {
     index: int,
     visible: bool,
     muted: bool,
+    // Edit lock / sync lock (adaptation #13) and whether this
+    // track is the current video patch target.
+    locked: bool,
+    sync-lock: bool,
+    is-target: bool,
 }
 
 // One AI model row in Settings > Models.
