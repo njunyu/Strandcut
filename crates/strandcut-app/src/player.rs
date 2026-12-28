@@ -186,6 +186,12 @@ pub struct Player {
     gate: ForegroundGate,
     position_secs: f64,
     audio_queued_until: f64,
+    /// Peak levels (L, R) of the most recently mixed bus
+    /// block, for the timeline meters (adaptation #14).
+    /// `None` until a block is mixed (no device / not
+    /// playing): the meters show "no signal", never a fake
+    /// level.
+    last_levels: Option<(f32, f32)>,
 }
 
 impl Player {
@@ -237,11 +243,17 @@ impl Player {
             gate,
             position_secs: 0.0,
             audio_queued_until: 0.0,
+            last_levels: None,
         }
     }
 
     pub fn has_audio_output(&self) -> bool {
         self.audio.is_some()
+    }
+
+    /// Latest mixed-bus peak levels (L, R), 0..=1.
+    pub fn levels(&self) -> Option<(f32, f32)> {
+        self.last_levels
     }
 
     pub fn is_playing(&self) -> bool {
@@ -285,6 +297,7 @@ impl Player {
         self.position_secs = self.current_position(now);
         self.wall_clock.pause(now);
         self.playing = false;
+        self.last_levels = None;
         if let Some(audio) = &self.audio {
             audio.clear();
         }
@@ -610,10 +623,31 @@ impl Player {
                 );
             }
             soft_clip_in_place(&mut bus);
+            self.last_levels = Some(bus_peaks(&bus, channels));
             audio.push(&bus);
             self.audio_queued_until = block_end;
         }
     }
+}
+
+/// Peak absolute sample per side of an interleaved mix bus.
+/// Mono feeds both meters; channels beyond stereo fold into
+/// their side by index parity. Empty bus = silence (0, 0).
+pub fn bus_peaks(bus: &[f32], channels: u16) -> (f32, f32) {
+    let channels = (channels as usize).max(1);
+    let (mut left, mut right) = (0.0f32, 0.0f32);
+    for frame in bus.chunks(channels) {
+        for (index, sample) in frame.iter().enumerate() {
+            let peak = sample.abs().min(1.0);
+            if channels == 1 || index % 2 == 0 {
+                left = left.max(peak);
+            }
+            if channels == 1 || index % 2 == 1 {
+                right = right.max(peak);
+            }
+        }
+    }
+    (left, right)
 }
 
 /// Copy one lane's pending audio overlapping [start, end) into
@@ -724,6 +758,14 @@ mod tests {
     /// Two-track playback: blue below, half-opacity red above;
     /// composited frames must be purple-ish at canvas size, and
     /// playback runs to the end (wall clock without a device).
+    #[test]
+    fn bus_peaks_reports_real_levels() {
+        assert_eq!(bus_peaks(&[], 2), (0.0, 0.0));
+        assert_eq!(bus_peaks(&[0.5, -0.25, -0.1, 0.75], 2), (0.5, 0.75));
+        assert_eq!(bus_peaks(&[-0.3, 0.2], 1), (0.3, 0.3));
+        assert_eq!(bus_peaks(&[2.0, -2.0], 2), (1.0, 1.0));
+    }
+
     #[test]
     fn player_composites_two_tracks_to_end() {
         let (Some(blue), Some(red)) = (

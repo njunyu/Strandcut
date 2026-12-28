@@ -351,6 +351,40 @@ pub fn save_pref(key: &str, value: &str) -> Result<(), String> {
     std::fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())
 }
 
+/// Whole preferences-file text (empty when absent), for
+/// parsers that own a key family (keymap, layout).
+pub fn load_preferences_text() -> String {
+    preferences_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// Replace every line starting with any of `prefixes` with
+/// `lines`, preserving unrelated preferences. Used for the
+/// `shortcut.` keymap block and the `workspace=`/`layout.`
+/// layout block.
+pub fn save_pref_block(prefixes: &[&str], lines: &[String]) -> Result<(), String> {
+    let path = preferences_path().ok_or_else(|| "no config directory".to_string())?;
+    let mut kept: Vec<String> = std::fs::read_to_string(&path)
+        .map(|text| {
+            text.lines()
+                .filter(|line| {
+                    let line = line.trim_start();
+                    !prefixes.iter().any(|prefix| line.starts_with(prefix))
+                })
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    kept.extend(lines.iter().cloned());
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(&path, kept.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
 pub fn save_language_preference(pref: LangPref) -> Result<(), String> {
     let path = preferences_path().ok_or_else(|| "no config directory".to_string())?;
     save_language_preference_to(&path, pref)
@@ -535,15 +569,6 @@ string_table! {
     SetModelCorrupt => "Corrupt — re-download", "已损坏，需重新下载";
     SetVersion => "Version", "版本";
     SetLicense => "License: AGPL-3.0-or-later. Third-party notices in the bundled NOTICE file.", "许可证：AGPL-3.0-or-later。第三方声明见随包 NOTICE 文件。";
-    ScPlay => "Play / pause", "播放 / 暂停";
-    ScSplit => "Split clip at playhead", "在播放头分割片段";
-    ScDelete => "Delete clip", "删除片段";
-    ScRipple => "Ripple delete", "波纹删除";
-    ScUndo => "Undo", "撤销";
-    ScRedo => "Redo", "重做";
-    ScSave => "Save project", "保存工程";
-    ScHomeEnd => "Playhead to start / end", "播放头到开头 / 结尾";
-    ScEsc => "Cancel drag / close panel", "取消拖拽 / 关闭面板";
     ScAltSnap => "Disable snapping while dragging", "拖拽时临时关闭吸附";
     JumpEnd => "Go to end", "跳到结尾";
     // Title editor row
@@ -799,11 +824,6 @@ string_table! {
     RippleTrimmedHead => "Ripple-trimmed head to playhead (later clips shifted).", "已波纹裁剪头部到播放头（后续片段已前移）。";
     RippleTrimmedTail => "Ripple-trimmed tail to playhead (later clips shifted).", "已波纹裁剪尾部到播放头（后续片段已前移）。";
     Nudged => "Nudged clip {0} frame(s).", "片段已微调 {0} 帧。";
-    ScShuttle => "Shuttle reverse / stop / forward (repeat to speed up)", "穿梭倒放 / 停止 / 前进（连按加速）";
-    ScMarkerAdd => "Add marker at playhead", "在播放头添加标记";
-    ScMarkerNav => "Next / previous marker", "下一个 / 上一个标记";
-    ScRippleTrim => "Ripple trim head / tail to playhead", "波纹裁剪头部 / 尾部到播放头";
-    ScNudge => "Nudge selected clip by one frame", "选中片段逐帧微调";
     // History panel (study #7)
     History => "History", "历史记录";
     HistoryEmpty => "No edits yet.", "暂无编辑记录。";
@@ -830,6 +850,20 @@ string_table! {
     HistUpdateMarker => "Edit marker", "编辑标记";
     HistRippleTrim => "Ripple trim", "波纹裁剪";
     HistBatch => "Batch edit ({0} commands)", "批量编辑（{0} 条命令）";
+    // Shortcut editor (registry-driven, study #15)
+    ScEditHint => "Click a key button, then press the new shortcut. Esc cancels. Changes apply immediately and are saved.", "点击按键按钮后按下新快捷键，Esc 取消。修改立即生效并保存。";
+    ScResetDefaults => "Restore defaults", "恢复默认";
+    ScUnbind => "Unbind", "解绑";
+    ScUnbound => "Unbound", "未绑定";
+    ScCapturing => "Press a key…", "请按键…";
+    ScConflict => "{0} is already used by {1}; binding unchanged.", "{0} 已被 {1} 使用，绑定未更改。";
+    ScBound => "{0} is now {1}.", "{0} 已改为 {1}。";
+    ScResetDone => "Shortcuts restored to defaults.", "快捷键已恢复默认。";
+    ScFixedNote => "Fixed: Alt while dragging disables snapping. Escape also closes panels.", "固定操作：拖拽时按 Alt 临时关闭吸附；Esc 也可关闭面板。";
+    // Audio level meters (adaptation #14)
+    MetersTitle => "Level", "电平";
+    MetersNoSignal => "No signal", "无信号";
+    WorkspaceSet => "Workspace: {0}", "工作区：{0}";
 }
 
 /// Look up a string. Missing translations cannot happen (see

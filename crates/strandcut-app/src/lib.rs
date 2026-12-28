@@ -14,6 +14,7 @@ pub mod drag;
 pub mod frame_queue;
 pub mod geometry;
 pub mod i18n;
+pub mod layout;
 pub mod playback;
 pub mod preview;
 pub mod session;

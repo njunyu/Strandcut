@@ -194,6 +194,19 @@ fn tool(
     read_only: bool,
     destructive: bool,
 ) -> Value {
+    // Command registry (core) is the single source for the
+    // title and the summary sentence; the per-tool text here
+    // carries only MCP-specific detail (arguments, failure
+    // modes) appended after the registry description. A tool
+    // without a registry row keeps its literal title/text
+    // (the test below asserts that never happens).
+    let (title, description) = match strandcut_core::registry::command_for_mcp_tool(name) {
+        Some(meta) => (
+            meta.label_en.to_string(),
+            format!("{} {}", meta.description_en, description),
+        ),
+        None => (title.to_string(), description.to_string()),
+    };
     json!({
         "name": name,
         "title": title,
@@ -1180,6 +1193,30 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, tool_names());
+    }
+
+    #[test]
+    fn every_tool_comes_from_the_command_registry() {
+        for tool in tool_definitions() {
+            let name = tool["name"].as_str().unwrap();
+            let meta = strandcut_core::registry::command_for_mcp_tool(name)
+                .unwrap_or_else(|| panic!("{name} has no registry row"));
+            assert_eq!(tool["title"].as_str().unwrap(), meta.label_en, "{name}");
+            assert!(
+                tool["description"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(meta.description_en),
+                "{name} description must start with the registry summary"
+            );
+        }
+        // And every registry MCP row is a real tool.
+        let names = tool_names();
+        for meta in strandcut_core::registry::COMMANDS {
+            if let Some(tool) = meta.mcp_tool {
+                assert!(names.contains(&tool), "registry tool {tool} not exposed");
+            }
+        }
     }
 
     #[test]

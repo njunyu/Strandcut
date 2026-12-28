@@ -4729,6 +4729,7 @@ name = "strandcut-app"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "raw-window-handle",
  "rfd",
  "slint",
  "slint-build",

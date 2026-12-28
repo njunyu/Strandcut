@@ -1,0 +1,251 @@
+//! Workspace layout skeleton (FilmCraft adaptation §3 / #1):
+//! six workspaces over the fixed three-zone skeleton. A
+//! workspace is data — which existing library category and
+//! inspector section the side panes show, plus their widths —
+//! not a dock tree. Switching workspaces swaps the side-pane
+//! contents (real panels only: color/effects/audio/subtitles
+//! assemble the existing effects, audio and subtitle panels
+//! until dedicated panes land in later batches) and restores
+//! that workspace's remembered widths/category/section.
+//! Persisted in preferences.txt as `workspace=` +
+//! `layout.<n>=left,right,category,section` lines.
+
+/// Workspace indices, in top-bar tab order.
+pub const WORKSPACE_COUNT: usize = 6;
+pub const WS_EDITING: usize = 0;
+pub const WS_ASSEMBLY: usize = 1;
+pub const WS_COLOR: usize = 2;
+pub const WS_EFFECTS: usize = 3;
+pub const WS_AUDIO: usize = 4;
+pub const WS_SUBTITLES: usize = 5;
+
+/// Registry command id per workspace (labels/shortcuts live
+/// in the core command registry).
+pub const WORKSPACE_COMMANDS: [&str; WORKSPACE_COUNT] = [
+    "workspace.editing",
+    "workspace.assembly",
+    "workspace.color",
+    "workspace.effects",
+    "workspace.audio",
+    "workspace.subtitles",
+];
+
+pub const LEFT_WIDTH_MIN: i32 = 180;
+pub const LEFT_WIDTH_MAX: i32 = 560;
+pub const RIGHT_WIDTH_MIN: i32 = 220;
+pub const RIGHT_WIDTH_MAX: i32 = 560;
+
+/// One workspace's remembered side-pane arrangement.
+/// `library_category`: 0 media, 1 audio, 2 text, 3 subtitles,
+/// 4 transition, 5 effects. `inspector_section`: 0 basic,
+/// 1 speed, 2 keyframes, 3 transition, 4 effects, 5 text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceLayout {
+    pub left_width: i32,
+    pub right_width: i32,
+    pub library_category: i32,
+    pub inspector_section: i32,
+}
+
+impl WorkspaceLayout {
+    pub fn clamped(mut self) -> WorkspaceLayout {
+        self.left_width = self.left_width.clamp(LEFT_WIDTH_MIN, LEFT_WIDTH_MAX);
+        self.right_width = self.right_width.clamp(RIGHT_WIDTH_MIN, RIGHT_WIDTH_MAX);
+        self.library_category = self.library_category.clamp(0, 5);
+        self.inspector_section = self.inspector_section.clamp(0, 5);
+        self
+    }
+}
+
+/// Default arrangement per workspace (existing real panels):
+/// Editing = media + basic; Assembly = wide media library +
+/// basic; Color = effects library (brightness/contrast/
+/// saturation/blur) + effects inspector; Effects = effects
+/// library + keyframes inspector; Audio = audio library
+/// (TTS/denoise) + basic (volume); Subtitles = subtitle
+/// library (import/auto-captions) + text inspector.
+pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
+    WorkspaceLayout {
+        left_width: 228,
+        right_width: 284,
+        library_category: 0,
+        inspector_section: 0,
+    },
+    WorkspaceLayout {
+        left_width: 360,
+        right_width: 260,
+        library_category: 0,
+        inspector_section: 0,
+    },
+    WorkspaceLayout {
+        left_width: 260,
+        right_width: 320,
+        library_category: 5,
+        inspector_section: 4,
+    },
+    WorkspaceLayout {
+        left_width: 260,
+        right_width: 320,
+        library_category: 5,
+        inspector_section: 2,
+    },
+    WorkspaceLayout {
+        left_width: 260,
+        right_width: 300,
+        library_category: 1,
+        inspector_section: 0,
+    },
+    WorkspaceLayout {
+        left_width: 280,
+        right_width: 320,
+        library_category: 3,
+        inspector_section: 5,
+    },
+];
+
+/// Current workspace + every workspace's remembered layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutState {
+    pub current: usize,
+    pub layouts: [WorkspaceLayout; WORKSPACE_COUNT],
+}
+
+impl Default for LayoutState {
+    fn default() -> Self {
+        LayoutState {
+            current: WS_EDITING,
+            layouts: DEFAULT_LAYOUTS,
+        }
+    }
+}
+
+impl LayoutState {
+    pub fn active(&self) -> WorkspaceLayout {
+        self.layouts[self.current]
+    }
+
+    pub fn active_mut(&mut self) -> &mut WorkspaceLayout {
+        &mut self.layouts[self.current]
+    }
+
+    /// Switch workspace (clamped); returns the layout to apply.
+    pub fn switch(&mut self, workspace: usize) -> WorkspaceLayout {
+        self.current = workspace.min(WORKSPACE_COUNT - 1);
+        self.active()
+    }
+
+    /// Preferences-file lines for this state.
+    pub fn to_pref_lines(&self) -> Vec<String> {
+        let mut lines = vec![format!("workspace={}", self.current)];
+        for (index, layout) in self.layouts.iter().enumerate() {
+            lines.push(format!(
+                "layout.{index}={},{},{},{}",
+                layout.left_width,
+                layout.right_width,
+                layout.library_category,
+                layout.inspector_section
+            ));
+        }
+        lines
+    }
+
+    /// Parse from preferences-file text; unknown/malformed
+    /// lines keep defaults, values are clamped.
+    pub fn from_pref_text(text: &str) -> LayoutState {
+        let mut state = LayoutState::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim());
+            if key == "workspace" {
+                if let Ok(index) = value.parse::<usize>() {
+                    state.current = index.min(WORKSPACE_COUNT - 1);
+                }
+                continue;
+            }
+            let Some(index) = key
+                .strip_prefix("layout.")
+                .and_then(|rest| rest.parse::<usize>().ok())
+                .filter(|index| *index < WORKSPACE_COUNT)
+            else {
+                continue;
+            };
+            let fields: Vec<i32> = value
+                .split(',')
+                .filter_map(|field| field.trim().parse::<i32>().ok())
+                .collect();
+            if fields.len() == 4 {
+                state.layouts[index] = WorkspaceLayout {
+                    left_width: fields[0],
+                    right_width: fields[1],
+                    library_category: fields[2],
+                    inspector_section: fields[3],
+                }
+                .clamped();
+            }
+        }
+        state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_assemble_real_panels_per_workspace() {
+        let state = LayoutState::default();
+        assert_eq!(state.current, WS_EDITING);
+        // Every workspace shows a distinct real combination or
+        // a distinct geometry (assembly's wide library).
+        assert_eq!(DEFAULT_LAYOUTS[WS_COLOR].inspector_section, 4);
+        assert_eq!(DEFAULT_LAYOUTS[WS_EFFECTS].inspector_section, 2);
+        assert_eq!(DEFAULT_LAYOUTS[WS_AUDIO].library_category, 1);
+        assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].library_category, 3);
+        assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].inspector_section, 5);
+        assert!(DEFAULT_LAYOUTS[WS_ASSEMBLY].left_width > DEFAULT_LAYOUTS[WS_EDITING].left_width);
+        for layout in DEFAULT_LAYOUTS {
+            assert_eq!(layout, layout.clamped());
+        }
+        assert_eq!(WORKSPACE_COMMANDS.len(), WORKSPACE_COUNT);
+    }
+
+    #[test]
+    fn switch_remembers_per_workspace_changes() {
+        let mut state = LayoutState::default();
+        state.active_mut().left_width = 300;
+        let color = state.switch(WS_COLOR);
+        assert_eq!(color.library_category, 5);
+        state.active_mut().right_width = 400;
+        assert_eq!(state.switch(WS_EDITING).left_width, 300);
+        assert_eq!(state.switch(WS_COLOR).right_width, 400);
+        assert_eq!(
+            state.switch(99).left_width,
+            DEFAULT_LAYOUTS[WS_SUBTITLES].left_width
+        );
+        assert_eq!(state.current, WS_SUBTITLES);
+    }
+
+    #[test]
+    fn pref_lines_round_trip_and_clamp() {
+        let mut state = LayoutState::default();
+        state.switch(WS_AUDIO);
+        state.active_mut().left_width = 9999; // clamped on load
+        let text = format!("language=zh\n{}\n", state.to_pref_lines().join("\n"));
+        let loaded = LayoutState::from_pref_text(&text);
+        assert_eq!(loaded.current, WS_AUDIO);
+        assert_eq!(loaded.active().left_width, LEFT_WIDTH_MAX);
+        assert_eq!(loaded.layouts[WS_EDITING], DEFAULT_LAYOUTS[WS_EDITING]);
+        // Malformed input keeps defaults.
+        let loaded = LayoutState::from_pref_text(
+            "workspace=x\nlayout.9=1,2,3,4\nlayout.1=a,b\nlayout.2=10,9999,9,-1\n",
+        );
+        assert_eq!(loaded.current, WS_EDITING);
+        assert_eq!(loaded.layouts[WS_ASSEMBLY], DEFAULT_LAYOUTS[WS_ASSEMBLY]);
+        assert_eq!(loaded.layouts[WS_COLOR].left_width, LEFT_WIDTH_MIN);
+        assert_eq!(loaded.layouts[WS_COLOR].right_width, RIGHT_WIDTH_MAX);
+        assert_eq!(loaded.layouts[WS_COLOR].library_category, 5);
+        assert_eq!(loaded.layouts[WS_COLOR].inspector_section, 0);
+    }
+}

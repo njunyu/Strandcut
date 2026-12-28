@@ -38,6 +38,11 @@ cpal = { version = "0.16", optional = true }
 slint-build = "1.19"
 
 
+[target.'cfg(windows)'.dependencies]
+# HWND access for DWM caption tinting (top-bar fusion).
+# MIT/Apache-2.0 (see NOTICE).
+raw-window-handle = "0.6"
+
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the .ico into the exe; MIT/Apache-2.0 (see NOTICE).
 winresource = "0.1"

@@ -165,3 +165,40 @@ export component Dropdown inherits ComboBox {
     callback picked(int);
     selected => { root.picked(self.current-index); }
 }
+
+// Draggable pane splitter: drags `target-width` within
+// [min-width, max-width]; `invert` for the right pane (drag
+// left = wider). Pointer position is tracked in absolute
+// coordinates because the splitter itself moves as the pane
+// resizes. `resized` fires on release (persist layout then).
+export component Splitter inherits Rectangle {
+    in-out property <length> target-width;
+    in property <length> min-target: 180px;
+    in property <length> max-target: 560px;
+    in property <bool> invert: false;
+    callback resized();
+    width: 6px;
+    background: touch.pressed ? Theme.primary
+        : touch.has-hover ? Theme.bg-hover-strong : transparent;
+    border-radius: Theme.radius-s;
+    touch := TouchArea {
+        mouse-cursor: ew-resize;
+        property <length> start-width;
+        property <length> start-pointer-x;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.start-width = root.target-width;
+                self.start-pointer-x = self.absolute-position.x + self.mouse-x;
+            }
+            if (event.kind == PointerEventKind.up) {
+                root.resized();
+            }
+        }
+        moved => {
+            root.target-width = max(root.min-target, min(root.max-target,
+                self.start-width + (root.invert ? -1 : 1)
+                    * (self.absolute-position.x + self.mouse-x
+                        - self.start-pointer-x)));
+        }
+    }
+}

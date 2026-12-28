@@ -1,13 +1,16 @@
 // Settings overlay: left category list, right settings.
 // Only real preferences (persisted in preferences.txt):
 // language, snapping, click-to-seek, proxies, log level,
-// autosave interval/versions (crash journal), accent color. Shortcuts are a read-only list; Models lists
+// autosave interval/versions (crash journal), accent color.
+// Shortcuts are editable (command registry rows: click a key
+// button, press the new shortcut; conflict-checked, persisted,
+// resettable). Models lists
 // the whole AI catalog with explicit download/delete (never
 // auto-download); About shows version + license.
 import { Theme } from "../theme.slint";
 import { CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
 import { IconButton } from "../components/widgets.slint";
-import { ModelRowView } from "../types.slint";
+import { ModelRowView, ShortcutRowView } from "../types.slint";
 
 component CategoryRow inherits Rectangle {
     in property <string> label;
@@ -33,19 +36,69 @@ component CategoryRow inherits Rectangle {
 }
 
 component ShortcutRow inherits HorizontalLayout {
-    in property <string> keys;
-    in property <string> action;
-    spacing: 12px;
+    in property <ShortcutRowView> row-data;
+    in property <string> t-unbind;
+    in property <string> t-capturing;
+    callback begin-capture();
+    callback unbind();
+    spacing: 8px;
+    height: 30px;
     Text {
-        text: root.keys;
-        color: Theme.accent-light;
-        font-size: Theme.font-body;
-        width: 150px;
+        text: root.row-data.category;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        width: 74px;
+        vertical-alignment: center;
+        overflow: elide;
     }
     Text {
-        text: root.action;
+        text: root.row-data.label;
         color: Theme.text-secondary;
         font-size: Theme.font-body;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        width: 150px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        border-width: 1px;
+        border-color: root.row-data.capturing ? Theme.primary : Theme.border;
+        background: root.row-data.capturing ? Theme.bg-hover-strong
+            : key-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+        accessible-role: button;
+        accessible-label: root.row-data.label;
+        Text {
+            text: root.row-data.capturing ? root.t-capturing : root.row-data.keys;
+            color: root.row-data.overridden ? Theme.accent-light : Theme.text-primary;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        key-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.begin-capture(); }
+        }
+    }
+    Rectangle {
+        width: 52px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        background: unbind-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-unbind;
+        Text {
+            text: root.t-unbind;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        unbind-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.unbind(); }
+        }
     }
 }
 
@@ -95,21 +148,13 @@ export component SettingsPanel inherits Rectangle {
     in-out property <string> t-version;
     in-out property <string> t-license;
     in-out property <string> t-close;
-    in-out property <string> t-sc-play;
-    in-out property <string> t-sc-split;
-    in-out property <string> t-sc-delete;
-    in-out property <string> t-sc-ripple;
-    in-out property <string> t-sc-undo;
-    in-out property <string> t-sc-redo;
-    in-out property <string> t-sc-save;
-    in-out property <string> t-sc-home-end;
-    in-out property <string> t-sc-esc;
-    in-out property <string> t-sc-alt-snap;
-    in-out property <string> t-sc-shuttle;
-    in-out property <string> t-sc-marker-add;
-    in-out property <string> t-sc-marker-nav;
-    in-out property <string> t-sc-ripple-trim;
-    in-out property <string> t-sc-nudge;
+    in-out property <[ShortcutRowView]> shortcut-rows;
+    in-out property <string> shortcut-status;
+    in-out property <string> t-sc-hint;
+    in-out property <string> t-sc-reset;
+    in-out property <string> t-sc-unbind;
+    in-out property <string> t-sc-capturing;
+    in-out property <string> t-sc-fixed-note;
     callback set-language(int);
     // key: 0 snap, 1 click-seek, 2 proxy (bool as int 0/1)
     callback set-pref-bool(int, bool);
@@ -120,6 +165,9 @@ export component SettingsPanel inherits Rectangle {
     callback download-model(int);
     callback delete-model(int);
     callback cancel-model-download();
+    callback begin-capture(int);
+    callback unbind-shortcut(int);
+    callback reset-shortcuts();
     background: Theme.scrim;
     TouchArea {
         clicked => { root.settings-visible = false; }
@@ -255,22 +303,56 @@ export component SettingsPanel inherits Rectangle {
                         }
 
                         if root.category == 2: VerticalLayout {
-                            spacing: 8px;
-                            ShortcutRow { keys: "Space"; action: root.t-sc-play; }
-                            ShortcutRow { keys: "S"; action: root.t-sc-split; }
-                            ShortcutRow { keys: "Delete"; action: root.t-sc-delete; }
-                            ShortcutRow { keys: "Shift+Delete"; action: root.t-sc-ripple; }
-                            ShortcutRow { keys: "Ctrl+Z"; action: root.t-sc-undo; }
-                            ShortcutRow { keys: "Ctrl+Y"; action: root.t-sc-redo; }
-                            ShortcutRow { keys: "Ctrl+S"; action: root.t-sc-save; }
-                            ShortcutRow { keys: "Home / End"; action: root.t-sc-home-end; }
-                            ShortcutRow { keys: "Esc"; action: root.t-sc-esc; }
-                            ShortcutRow { keys: "Alt + drag"; action: root.t-sc-alt-snap; }
-                            ShortcutRow { keys: "J / K / L"; action: root.t-sc-shuttle; }
-                            ShortcutRow { keys: "M"; action: root.t-sc-marker-add; }
-                            ShortcutRow { keys: "Shift+M / Ctrl+Shift+M"; action: root.t-sc-marker-nav; }
-                            ShortcutRow { keys: "Q / W"; action: root.t-sc-ripple-trim; }
-                            ShortcutRow { keys: ", / ."; action: root.t-sc-nudge; }
+                            spacing: 4px;
+                            Text {
+                                text: root.t-sc-hint;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-body;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.shortcut-status;
+                                    color: Theme.accent-light;
+                                    font-size: Theme.font-body;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+                                Rectangle {
+                                    width: 110px;
+                                    height: 26px;
+                                    border-radius: Theme.radius-s;
+                                    background: reset-touch.has-hover
+                                        ? Theme.bg-hover-strong : Theme.bg-button;
+                                    accessible-role: button;
+                                    accessible-label: root.t-sc-reset;
+                                    Text {
+                                        text: root.t-sc-reset;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-small;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    reset-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.reset-shortcuts(); }
+                                    }
+                                }
+                            }
+                            for row[index] in root.shortcut-rows: ShortcutRow {
+                                row-data: row;
+                                t-unbind: root.t-sc-unbind;
+                                t-capturing: root.t-sc-capturing;
+                                begin-capture => { root.begin-capture(index); }
+                                unbind => { root.unbind-shortcut(index); }
+                            }
+                            Text {
+                                text: root.t-sc-fixed-note;
+                                color: Theme.text-faint;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
                         }
 
                         if root.category == 3: VerticalLayout {

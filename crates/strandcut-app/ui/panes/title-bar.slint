@@ -1,14 +1,52 @@
-// Title bar: pure-icon file actions left, project name +
-// save state centre-left (the only text), language / canvas /
-// export pure icons at the right edge (export distinguished
-// by the primary-button color). Grouping follows Concat's
-// title strip; icons are Lucide, tooltips bilingual + shortcut.
+// Title bar: pure-icon file actions left, workspace tabs
+// centre, language / canvas / export pure icons at the right
+// edge (export distinguished by the primary-button color).
+// Brand and project name appear exactly once — in the native
+// window title — so this bar carries neither; its background
+// is the window background token and, on Windows, the native
+// caption is tinted to the same color from Rust (no double
+// name, no color seam). Icons are Lucide; tooltips come from
+// the command registry (label + effective shortcut).
 import { Theme } from "../theme.slint";
 import { Separator, ToolButton } from "../components/widgets.slint";
 
-export component TitleBar inherits HorizontalLayout {
-    in-out property <string> project-label;
+component WorkspaceTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: Theme.tool-button-size;
+    width: tab-text.preferred-width + 20px;
+    border-radius: Theme.radius-m;
+    background: root.selected ? Theme.primary
+        : touch.has-hover ? Theme.bg-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    tab-text := Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TitleBar inherits Rectangle {
+    background: Theme.bg-window;
     in-out property <string> canvas-label;
+    // 0 editing, 1 assembly, 2 color, 3 effects, 4 audio,
+    // 5 subtitles (layout.rs).
+    in-out property <int> workspace;
+    in-out property <string> t-ws-editing;
+    in-out property <string> t-ws-assembly;
+    in-out property <string> t-ws-color;
+    in-out property <string> t-ws-effects;
+    in-out property <string> t-ws-audio;
+    in-out property <string> t-ws-subtitles;
+    callback set-workspace(int);
     in-out property <bool> exporting;
     in-out property <int> language-index;
     in-out property <string> t-new;
@@ -31,16 +69,9 @@ export component TitleBar inherits HorizontalLayout {
     callback cancel-export();
     callback open-settings();
 
+    HorizontalLayout {
     padding: Theme.space-s;
     spacing: Theme.space-s;
-    Text {
-        text: "Strandcut";
-        color: Theme.text-primary;
-        font-size: Theme.font-title;
-        font-weight: 700;
-        vertical-alignment: center;
-    }
-    Separator { }
     ToolButton {
         icon: @image-url("../icons/file-plus.svg");
         tooltip: root.t-new;
@@ -53,7 +84,7 @@ export component TitleBar inherits HorizontalLayout {
     }
     ToolButton {
         icon: @image-url("../icons/save.svg");
-        tooltip: root.t-save + " (Ctrl+S)";
+        tooltip: root.t-save;
         clicked => { root.save-project(); }
     }
     ToolButton {
@@ -61,13 +92,13 @@ export component TitleBar inherits HorizontalLayout {
         tooltip: root.t-import-media;
         clicked => { root.import-media(); }
     }
-    Separator { }
-    Text {
-        text: root.project-label;
-        color: Theme.text-secondary;
-        font-size: Theme.font-body;
-        vertical-alignment: center;
-        overflow: elide;
+    Rectangle { horizontal-stretch: 1; }
+    for label[index] in [root.t-ws-editing, root.t-ws-assembly,
+            root.t-ws-color, root.t-ws-effects, root.t-ws-audio,
+            root.t-ws-subtitles]: WorkspaceTab {
+        label: label;
+        selected: root.workspace == index;
+        clicked => { root.set-workspace(index); }
     }
     Rectangle { horizontal-stretch: 1; }
     ToolButton {
@@ -147,5 +178,6 @@ export component TitleBar inherits HorizontalLayout {
         tooltip: root.t-export-mp4;
         primary: true;
         clicked => { root.open-export-settings(); }
+    }
     }
 }

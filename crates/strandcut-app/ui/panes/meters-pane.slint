@@ -1,0 +1,60 @@
+// Audio level meters column at the timeline's right edge
+// (FilmCraft adaptation #14, bottom row Tools|Timeline|
+// Meters). Levels are the real mixed-bus peaks from the
+// libav player; without playback data the column shows
+// "No signal" with empty bars — never a fake level.
+import { Theme } from "../theme.slint";
+
+component MeterBar inherits Rectangle {
+    in property <float> level;
+    in property <bool> has-signal;
+    width: 10px;
+    background: Theme.meter-bg;
+    border-radius: Theme.radius-s;
+    clip: true;
+    Rectangle {
+        x: 0px;
+        y: parent.height * (1 - min(1, root.level));
+        width: parent.width;
+        height: parent.height * min(1, root.level);
+        background: !root.has-signal ? transparent
+            : root.level > 0.9 ? Theme.meter-hot
+            : root.level > 0.7 ? Theme.meter-warn
+            : Theme.meter-ok;
+    }
+}
+
+export component MetersPane inherits Rectangle {
+    in-out property <float> level-left;
+    in-out property <float> level-right;
+    in-out property <bool> has-signal;
+    in-out property <string> t-meters-title;
+    in-out property <string> t-meters-no-signal;
+    width: 52px;
+    background: Theme.bg-pane;
+    border-radius: Theme.radius-m;
+    VerticalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-xs;
+        Text {
+            text: root.t-meters-title;
+            color: Theme.text-dim;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-xs;
+            vertical-stretch: 1;
+            MeterBar { level: root.level-left; has-signal: root.has-signal; }
+            MeterBar { level: root.level-right; has-signal: root.has-signal; }
+        }
+        Text {
+            text: root.has-signal ? "" : root.t-meters-no-signal;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

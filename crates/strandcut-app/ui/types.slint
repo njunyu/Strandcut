@@ -106,3 +106,12 @@ export struct ListRowView {
     label: string,
     state: int,
 }
+
+// One row in Settings > Shortcuts (command registry row).
+export struct ShortcutRowView {
+    label: string,
+    category: string,
+    keys: string,
+    capturing: bool,
+    overridden: bool,
+}

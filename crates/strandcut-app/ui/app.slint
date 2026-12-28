@@ -21,8 +21,10 @@ import { AiToolPanel } from "panes/ai-tool-panel.slint";
 import { SettingsPanel } from "panes/settings-panel.slint";
 import { MarkerPanel } from "panes/marker-panel.slint";
 import { HistoryPanel } from "panes/history-panel.slint";
-import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
-export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
+import { MetersPane } from "panes/meters-pane.slint";
+import { Splitter } from "components/widgets.slint";
+import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
+export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -57,7 +59,23 @@ export component MainWindow inherits Window {
     in-out property <string> timecode: "00:00:00:00";
     in-out property <string> duration-label: "0:00";
     in-out property <string> status: "Ready";
-    in-out property <string> project-label: "Untitled";
+    // Workspace layout skeleton (layout.rs): current
+    // workspace, side-pane widths + library category are
+    // remembered per workspace and persisted.
+    in-out property <int> workspace: 0;
+    in-out property <length> left-pane-width: 228px;
+    in-out property <length> right-pane-width: 284px;
+    in-out property <int> library-category: 0;
+    // Audio meters (real mixed-bus peaks; has-signal false =
+    // no playback data, shown as "No signal").
+    in-out property <float> meter-left: 0;
+    in-out property <float> meter-right: 0;
+    in-out property <bool> meter-has-signal: false;
+    // Shortcut editor rows (command registry) + capture state
+    // (row index being rebound, -1 = none).
+    in-out property <[ShortcutRowView]> shortcut-rows;
+    in-out property <string> shortcut-status: "";
+    in-out property <int> shortcut-capturing: -1;
     in-out property <string> selected-label: "No clip selected";
     in-out property <bool> can-undo: false;
     in-out property <bool> snap-enabled: true;
@@ -394,21 +412,24 @@ export component MainWindow inherits Window {
     in-out property <string> t-set-model-corrupt: "Corrupt";
     in-out property <string> t-set-version: "Version";
     in-out property <string> t-set-license: "";
-    in-out property <string> t-sc-play: "Play / pause";
-    in-out property <string> t-sc-split: "Split";
-    in-out property <string> t-sc-delete: "Delete clip";
-    in-out property <string> t-sc-ripple: "Ripple delete";
-    in-out property <string> t-sc-undo: "Undo";
-    in-out property <string> t-sc-redo: "Redo";
-    in-out property <string> t-sc-save: "Save";
-    in-out property <string> t-sc-home-end: "Start / end";
-    in-out property <string> t-sc-esc: "Cancel";
-    in-out property <string> t-sc-alt-snap: "Disable snapping";
-    in-out property <string> t-sc-shuttle: "Shuttle";
-    in-out property <string> t-sc-marker-add: "Add marker";
-    in-out property <string> t-sc-marker-nav: "Next / previous marker";
-    in-out property <string> t-sc-ripple-trim: "Ripple trim";
-    in-out property <string> t-sc-nudge: "Nudge";
+    in-out property <string> t-sc-hint: "";
+    in-out property <string> t-sc-reset: "Restore defaults";
+    in-out property <string> t-sc-unbind: "Unbind";
+    in-out property <string> t-sc-capturing: "Press a key…";
+    in-out property <string> t-sc-fixed-note: "";
+    in-out property <string> t-ws-editing: "Editing";
+    in-out property <string> t-ws-assembly: "Assembly";
+    in-out property <string> t-ws-color: "Color";
+    in-out property <string> t-ws-effects: "Effects";
+    in-out property <string> t-ws-audio: "Audio";
+    in-out property <string> t-ws-subtitles: "Subtitles";
+    in-out property <string> t-meters-title: "Level";
+    in-out property <string> t-meters-no-signal: "No signal";
+    // Registry tooltips for commands whose plain label is also
+    // a visible button label (library rows).
+    in-out property <string> t-import-media-tip: "Import media";
+    in-out property <string> t-add-title-tip: "Add title";
+    in-out property <string> t-add-subtitle-tip: "Add subtitle";
     in-out property <string> t-markers: "Markers";
     in-out property <string> t-add-marker: "Add marker at playhead";
     in-out property <string> t-marker-name: "Name";
@@ -529,9 +550,51 @@ export component MainWindow inherits Window {
     callback download-model(int);
     callback delete-model(int);
     callback cancel-model-download();
+    // Workspace tabs + layout persistence + inspector section
+    // (remembered per workspace in Rust).
+    callback set-workspace(int);
+    callback layout-resized();
+    callback select-section(int);
+    callback library-category-changed(int);
+    // Keyboard dispatch through the command registry keymap:
+    // canonical key name + modifiers; returns true when a
+    // command consumed the press.
+    callback handle-key(string, bool, bool, bool) -> bool;
+    callback capture-shortcut(string, bool, bool, bool);
+    callback begin-capture(int);
+    callback unbind-shortcut(int);
+    callback reset-shortcuts();
+
+    // Canonical key name for the registry keymap (special
+    // keys named, everything else passed through; Rust
+    // canonicalizes letters/space).
+    function canonical-key(text: string) -> string {
+        if (text == Key.Delete) { return "Delete"; }
+        if (text == Key.Backspace) { return "Backspace"; }
+        if (text == Key.Escape) { return "Escape"; }
+        if (text == Key.Home) { return "Home"; }
+        if (text == Key.End) { return "End"; }
+        if (text == Key.PageUp) { return "PageUp"; }
+        if (text == Key.PageDown) { return "PageDown"; }
+        if (text == Key.LeftArrow) { return "Left"; }
+        if (text == Key.RightArrow) { return "Right"; }
+        if (text == Key.UpArrow) { return "Up"; }
+        if (text == Key.DownArrow) { return "Down"; }
+        if (text == Key.Tab) { return "Tab"; }
+        if (text == Key.Return) { return "Return"; }
+        return text;
+    }
 
     FocusScope {
         key-pressed(event) => {
+            // Shortcut capture wins over everything (Esc
+            // cancels the capture, handled in Rust).
+            if (root.shortcut-capturing >= 0) {
+                root.capture-shortcut(root.canonical-key(event.text),
+                    event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt);
+                return accept;
+            }
             if (event.text == Key.Escape
                 && (root.canvas-panel-visible || root.export-panel-visible
                     || root.ai-panel-visible || root.ai-tool-panel-visible
@@ -546,96 +609,14 @@ export component MainWindow inherits Window {
                 root.history-panel-visible = false;
                 return accept;
             }
-            if (root.title-editing) {
+            if (root.title-editing || root.settings-visible) {
                 return reject;
             }
-            if (event.modifiers.shift
-                && (event.text == Key.Delete || event.text == Key.Backspace)) {
-                root.ripple-delete-clip();
-                return accept;
-            }
-            if (event.text == " ") {
-                root.play-pause();
-                return accept;
-            }
-            if (event.modifiers.control && event.text == "z") {
-                root.undo();
-                return accept;
-            }
-            if (event.modifiers.control && event.text == "y") {
-                root.redo();
-                return accept;
-            }
-            if (event.modifiers.control && event.text == "s") {
-                root.save-project();
-                return accept;
-            }
-            if (event.text == "s" || event.text == "S") {
-                root.split-clip();
-                return accept;
-            }
-            if (event.text == Key.Delete || event.text == Key.Backspace) {
-                root.delete-clip();
-                return accept;
-            }
-            if (event.modifiers.control && event.modifiers.shift
-                && (event.text == "M" || event.text == "m")) {
-                root.prev-marker();
-                return accept;
-            }
-            if (!event.modifiers.control && event.modifiers.shift
-                && event.text == "M") {
-                root.next-marker();
-                return accept;
-            }
-            if (!event.modifiers.control && !event.modifiers.shift
-                && event.text == "m") {
-                root.add-marker();
-                return accept;
-            }
-            if (!event.modifiers.control
-                && (event.text == "j" || event.text == "J")) {
-                root.shuttle-j();
-                return accept;
-            }
-            if (!event.modifiers.control
-                && (event.text == "k" || event.text == "K")) {
-                root.shuttle-k();
-                return accept;
-            }
-            if (!event.modifiers.control
-                && (event.text == "l" || event.text == "L")) {
-                root.shuttle-l();
-                return accept;
-            }
-            if (!event.modifiers.control
-                && (event.text == "q" || event.text == "Q")) {
-                root.ripple-trim-head();
-                return accept;
-            }
-            if (!event.modifiers.control
-                && (event.text == "w" || event.text == "W")) {
-                root.ripple-trim-tail();
-                return accept;
-            }
-            if (!event.modifiers.control && event.text == ",") {
-                root.nudge-left();
-                return accept;
-            }
-            if (!event.modifiers.control && event.text == ".") {
-                root.nudge-right();
-                return accept;
-            }
-            if (event.text == Key.Home) {
-                root.jump-to-start();
-                return accept;
-            }
-            if (event.text == Key.End) {
-                root.jump-to-end();
-                return accept;
-            }
-            if (event.text == Key.Escape) {
-                root.cancel-drag();
+            // All other keys dispatch through the command
+            // registry keymap (user-rebindable).
+            if (root.handle-key(root.canonical-key(event.text),
+                    event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt)) {
                 return accept;
             }
             return reject;
@@ -643,14 +624,21 @@ export component MainWindow inherits Window {
 
         VerticalLayout {
             TitleBar {
-                project-label <=> root.project-label;
+                workspace <=> root.workspace;
+                t-ws-editing <=> root.t-ws-editing;
+                t-ws-assembly <=> root.t-ws-assembly;
+                t-ws-color <=> root.t-ws-color;
+                t-ws-effects <=> root.t-ws-effects;
+                t-ws-audio <=> root.t-ws-audio;
+                t-ws-subtitles <=> root.t-ws-subtitles;
+                set-workspace(a) => { root.set-workspace(a); }
                 canvas-label <=> root.canvas-label;
                 exporting <=> root.exporting;
                 language-index <=> root.language-index;
                 t-new <=> root.t-new;
                 t-open <=> root.t-open;
                 t-save <=> root.t-save;
-                t-import-media <=> root.t-import-media;
+                t-import-media <=> root.t-import-media-tip;
                 t-language <=> root.t-language;
                 t-lang-system <=> root.t-lang-system;
                 t-canvas <=> root.t-canvas;
@@ -676,17 +664,23 @@ export component MainWindow inherits Window {
             }
             HorizontalLayout {
                 vertical-stretch: 1;
-                spacing: 6px;
+                spacing: 2px;
                 padding-left: 6px;
                 padding-right: 6px;
                 LibraryPane {
+                    width: root.left-pane-width;
+                    category <=> root.library-category;
+                    category-changed(a) => { root.library-category-changed(a); }
                     assets <=> root.assets;
                     audio-count <=> root.audio-count;
                     transition-duration <=> root.transition-duration;
                     proxy-label <=> root.proxy-label;
                     t-import-media <=> root.t-import-media;
+                    t-import-media-tip <=> root.t-import-media-tip;
                     t-add-title <=> root.t-add-title;
+                    t-add-title-tip <=> root.t-add-title-tip;
                     t-add-subtitle <=> root.t-add-subtitle;
+                    t-add-subtitle-tip <=> root.t-add-subtitle-tip;
                     t-import-subtitles <=> root.t-import-subtitles;
                     t-export-subtitles <=> root.t-export-subtitles;
                     t-ai-captions <=> root.t-ai-captions;
@@ -727,9 +721,15 @@ export component MainWindow inherits Window {
                     open-ai-tool(a) => { root.open-ai-tool(a); }
                     toggle-proxy => { root.toggle-proxy(); }
                     clear-proxies => { root.clear-proxies(); }
-                    select-section(a) => { root.inspector-section = a; }
+                    select-section(a) => { root.select-section(a); }
                     set-transition(a, b) => { root.set-transition(a, b); }
                     add-effect(a) => { root.add-effect(a); }
+                }
+                Splitter {
+                    target-width <=> root.left-pane-width;
+                    min-target: 180px;
+                    max-target: 560px;
+                    resized => { root.layout-resized(); }
                 }
                 PreviewPane {
                     timecode <=> root.timecode;
@@ -763,7 +763,15 @@ export component MainWindow inherits Window {
                     jump-to-start => { root.jump-to-start(); }
                     jump-to-end => { root.jump-to-end(); }
                 }
+                Splitter {
+                    target-width <=> root.right-pane-width;
+                    min-target: 220px;
+                    max-target: 560px;
+                    invert: true;
+                    resized => { root.layout-resized(); }
+                }
                 InspectorPane {
+                    width: root.right-pane-width;
                     effects <=> root.effects;
                     section <=> root.inspector-section;
                     t-basic <=> root.t-basic;
@@ -852,8 +860,8 @@ export component MainWindow inherits Window {
                 t-split <=> root.t-split;
                 t-delete <=> root.t-delete;
                 t-ripple-delete <=> root.t-ripple-delete;
-                t-add-title <=> root.t-add-title;
-                t-add-subtitle <=> root.t-add-subtitle;
+                t-add-title <=> root.t-add-title-tip;
+                t-add-subtitle <=> root.t-add-subtitle-tip;
                 t-markers <=> root.t-markers;
                 t-history <=> root.t-history;
                 t-snap <=> root.t-snap;
@@ -880,9 +888,14 @@ export component MainWindow inherits Window {
                 zoom-in => { root.zoom-in(); }
                 zoom-out => { root.zoom-out(); }
                 fit-zoom(a) => { root.fit-zoom(a); }
-                select-section(a) => { root.inspector-section = a; }
+                select-section(a) => { root.select-section(a); }
             }
+            HorizontalLayout {
+                spacing: 2px;
+                padding-left: 6px;
+                padding-right: 6px;
             TimelinePane {
+                horizontal-stretch: 1;
                 clips <=> root.clips;
                 thumbs <=> root.thumbs;
                 waves <=> root.waves;
@@ -909,9 +922,17 @@ export component MainWindow inherits Window {
                 toggle-track-visible(a) => { root.toggle-track-visible(a); }
                 toggle-track-muted(a) => { root.toggle-track-muted(a); }
             }
+            MetersPane {
+                height: root.timeline-height;
+                level-left <=> root.meter-left;
+                level-right <=> root.meter-right;
+                has-signal <=> root.meter-has-signal;
+                t-meters-title <=> root.t-meters-title;
+                t-meters-no-signal <=> root.t-meters-no-signal;
+            }
+            }
             StatusBar {
                 status <=> root.status;
-                project-label <=> root.project-label;
                 selected-label <=> root.selected-label;
             }
         }
@@ -1102,21 +1123,13 @@ export component MainWindow inherits Window {
             t-version <=> root.t-set-version;
             t-license <=> root.t-set-license;
             t-close <=> root.t-close;
-            t-sc-play <=> root.t-sc-play;
-            t-sc-split <=> root.t-sc-split;
-            t-sc-delete <=> root.t-sc-delete;
-            t-sc-ripple <=> root.t-sc-ripple;
-            t-sc-undo <=> root.t-sc-undo;
-            t-sc-redo <=> root.t-sc-redo;
-            t-sc-save <=> root.t-sc-save;
-            t-sc-home-end <=> root.t-sc-home-end;
-            t-sc-esc <=> root.t-sc-esc;
-            t-sc-alt-snap <=> root.t-sc-alt-snap;
-            t-sc-shuttle <=> root.t-sc-shuttle;
-            t-sc-marker-add <=> root.t-sc-marker-add;
-            t-sc-marker-nav <=> root.t-sc-marker-nav;
-            t-sc-ripple-trim <=> root.t-sc-ripple-trim;
-            t-sc-nudge <=> root.t-sc-nudge;
+            shortcut-rows <=> root.shortcut-rows;
+            shortcut-status <=> root.shortcut-status;
+            t-sc-hint <=> root.t-sc-hint;
+            t-sc-reset <=> root.t-sc-reset;
+            t-sc-unbind <=> root.t-sc-unbind;
+            t-sc-capturing <=> root.t-sc-capturing;
+            t-sc-fixed-note <=> root.t-sc-fixed-note;
             set-language(a) => { root.set-language(a); }
             set-pref-bool(a, b) => { root.set-pref-bool(a, b); }
             set-log-level(a) => { root.set-log-level(a); }
@@ -1125,6 +1138,9 @@ export component MainWindow inherits Window {
             download-model(a) => { root.download-model(a); }
             delete-model(a) => { root.delete-model(a); }
             cancel-model-download => { root.cancel-model-download(); }
+            begin-capture(a) => { root.begin-capture(a); }
+            unbind-shortcut(a) => { root.unbind-shortcut(a); }
+            reset-shortcuts => { root.reset-shortcuts(); }
         }
         if root.marker-panel-visible: MarkerPanel {
             title-editing <=> root.title-editing;

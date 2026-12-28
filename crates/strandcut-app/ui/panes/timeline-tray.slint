@@ -52,30 +52,30 @@ export component TimelineTray inherits HorizontalLayout {
     spacing: Theme.space-s;
     ToolButton {
         icon: @image-url("../icons/undo-2.svg");
-        tooltip: root.t-undo + " (Ctrl+Z)";
+        tooltip: root.t-undo;
         enabled: root.can-undo;
         clicked => { root.undo(); }
     }
     ToolButton {
         icon: @image-url("../icons/redo-2.svg");
-        tooltip: root.t-redo + " (Ctrl+Y)";
+        tooltip: root.t-redo;
         enabled: root.can-redo;
         clicked => { root.redo(); }
     }
     Separator { }
     ToolButton {
         icon: @image-url("../icons/scissors.svg");
-        tooltip: root.t-split + " (S)";
+        tooltip: root.t-split;
         clicked => { root.split-clip(); }
     }
     ToolButton {
         icon: @image-url("../icons/trash.svg");
-        tooltip: root.t-delete + " (Delete)";
+        tooltip: root.t-delete;
         clicked => { root.delete-clip(); }
     }
     ToolButton {
         icon: @image-url("../icons/delete.svg");
-        tooltip: root.t-ripple-delete + " (Shift+Delete)";
+        tooltip: root.t-ripple-delete;
         clicked => { root.ripple-delete-clip(); }
     }
     Separator { }
@@ -93,7 +93,7 @@ export component TimelineTray inherits HorizontalLayout {
     Separator { }
     ToolButton {
         icon: @image-url("../icons/diamond.svg");
-        tooltip: root.t-markers + " (M)";
+        tooltip: root.t-markers;
         clicked => { root.open-markers(); }
     }
     ToolButton {

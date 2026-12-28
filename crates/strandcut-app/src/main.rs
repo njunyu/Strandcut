@@ -40,6 +40,7 @@ use strandcut_app::decode_thread::{DecodeEvent, DecodeThread};
 use strandcut_app::drag::{self, GrabZone};
 use strandcut_app::geometry;
 use strandcut_app::i18n::{self, Key, Lang, LangPref};
+use strandcut_app::layout::{LayoutState, WORKSPACE_COMMANDS};
 use strandcut_app::playback::Shuttle;
 #[cfg(feature = "libav")]
 use strandcut_app::player::Player;
@@ -50,6 +51,9 @@ use strandcut_app::session::{
 use strandcut_app::timeline_media::{
     plan_clip_media, wave_band, wave_bar_geometry, JobId, MediaRef, TimelineMediaEvent,
     TimelineMediaManager,
+};
+use strandcut_core::registry::{
+    bindable_commands, command as registry_command, CommandContext, Keymap, Shortcut, UiLang,
 };
 use strandcut_core::{
     parse_subtitles, serialize_subtitles, ClipId, ClipKind, ClipP1, EffectKind, KeyframeProperty,
@@ -212,6 +216,18 @@ struct AppState {
     /// background job; shares
     /// the cancel flag with auto-captions (one AI job at a time).
     ai_tool_events: Option<std::sync::mpsc::Receiver<AiToolEvent>>,
+    /// Command-registry keymap (user shortcut overrides).
+    keymap: Keymap,
+    /// Workspace layout skeleton state (remembered widths /
+    /// side-pane contents per workspace).
+    layout: LayoutState,
+    /// Shortcut-editor row currently capturing a key press.
+    shortcut_capturing: Option<usize>,
+    /// Decaying meter display levels (L, R) + signal flag.
+    meter_levels: (f32, f32),
+    meter_has_signal: bool,
+    /// Windows caption tint applied (top-bar fusion).
+    caption_tinted: bool,
 }
 
 /// Events from the auto-captions worker thread.
@@ -286,6 +302,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let lang_pref = i18n::load_language_preference();
     let lang = lang_pref.resolve();
     let prefs = i18n::load_app_prefs();
+    let prefs_text = i18n::load_preferences_text();
+    let keymap = Keymap::from_pref_text(&prefs_text);
+    let layout = LayoutState::from_pref_text(&prefs_text);
     strandcut_core::diag::set_min_log_level(match prefs.log_level {
         0 => strandcut_core::diag::LogLevel::Error,
         1 => strandcut_core::diag::LogLevel::Warn,
@@ -355,6 +374,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ai_cancel: Arc::new(AtomicBool::new(false)),
         ai_events: None,
         ai_tool_events: None,
+        keymap,
+        layout,
+        shortcut_capturing: None,
+        meter_levels: (0.0, 0.0),
+        meter_has_signal: false,
+        caption_tinted: false,
     }));
 
     wire_callbacks(&window, &state);
@@ -375,6 +400,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ) as i32);
         window.set_version_label(env!("CARGO_PKG_VERSION").into());
         apply_accent(&window, prefs.accent);
+        apply_layout(&window, &st);
+        refresh_shortcut_rows(&window, &st);
         refresh(&window, &mut st);
     }
     // Unsaved-changes prompt on window close (Save / Discard /
@@ -461,6 +488,87 @@ fn player_tick(window: &MainWindow, st: &mut AppState, now: Instant) -> bool {
     false
 }
 
+/// Meter display: real mixed-bus peaks from the libav
+/// player while playing, decaying between blocks; no data
+/// (default build, paused, no device) decays to "No signal".
+fn update_meters(window: &MainWindow, st: &mut AppState) {
+    #[cfg(feature = "libav")]
+    let fresh = if st.playing {
+        st.player.as_ref().and_then(|player| player.levels())
+    } else {
+        None
+    };
+    #[cfg(not(feature = "libav"))]
+    let fresh: Option<(f32, f32)> = None;
+    match fresh {
+        Some((left, right)) => {
+            st.meter_levels = (
+                left.max(st.meter_levels.0 * 0.7),
+                right.max(st.meter_levels.1 * 0.7),
+            );
+            st.meter_has_signal = true;
+        }
+        None => {
+            st.meter_levels = (st.meter_levels.0 * 0.7, st.meter_levels.1 * 0.7);
+            if st.meter_levels.0 < 0.001 && st.meter_levels.1 < 0.001 {
+                st.meter_levels = (0.0, 0.0);
+                st.meter_has_signal = false;
+            }
+        }
+    }
+    window.set_meter_left(st.meter_levels.0);
+    window.set_meter_right(st.meter_levels.1);
+    window.set_meter_has_signal(st.meter_has_signal);
+}
+
+/// Tint the native window caption to the app window
+/// background (#191919, Theme.bg-window) so the title bar
+/// and the in-app top bar read as one surface (Windows 11
+/// DWM caption/text/border colors + immersive dark mode for
+/// Windows 10). Returns true once applied (or on platforms
+/// without a tintable caption). UNVERIFIED on real Windows
+/// hardware in this batch; failure leaves the native caption
+/// untouched and retries next tick only until first success.
+#[cfg(windows)]
+fn tint_window_caption(window: &MainWindow) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = window.window().window_handle().window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return true;
+    };
+    let hwnd = win32.hwnd.get() as *mut std::ffi::c_void;
+    // COLORREF is 0x00BBGGRR.
+    let caption: u32 = 0x0019_1919;
+    let text: u32 = 0x00CC_CCCC;
+    let dark: i32 = 1;
+    // SAFETY: plain DWM attribute writes on our own window.
+    unsafe {
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut std::ffi::c_void,
+                attribute: u32,
+                value: *const std::ffi::c_void,
+                size: u32,
+            ) -> i32;
+        }
+        let set = |attribute: u32, value: *const std::ffi::c_void, size: u32| {
+            DwmSetWindowAttribute(hwnd, attribute, value, size)
+        };
+        set(20, &dark as *const i32 as *const std::ffi::c_void, 4);
+        let result = set(35, &caption as *const u32 as *const std::ffi::c_void, 4);
+        set(36, &text as *const u32 as *const std::ffi::c_void, 4);
+        set(34, &caption as *const u32 as *const std::ffi::c_void, 4);
+        result == 0
+    }
+}
+
+#[cfg(not(windows))]
+fn tint_window_caption(_window: &MainWindow) -> bool {
+    true
+}
+
 fn tick(window: &MainWindow, state: &Shared) {
     let mut st = state.borrow_mut();
     let now = Instant::now();
@@ -525,6 +633,10 @@ fn tick(window: &MainWindow, state: &Shared) {
     poll_ai(window, &mut st);
     poll_model_download(window, &mut st);
     poll_ai_tool(window, &mut st);
+    update_meters(window, &mut st);
+    if !st.caption_tinted {
+        st.caption_tinted = tint_window_caption(window);
+    }
 
     // Crash-journal autosave: queue after the quiet interval
     // (default ~1s, Settings), report worker completion.
@@ -1058,16 +1170,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_set_model_corrupt(t(Key::SetModelCorrupt));
     window.set_t_set_version(t(Key::SetVersion));
     window.set_t_set_license(t(Key::SetLicense));
-    window.set_t_sc_play(t(Key::ScPlay));
-    window.set_t_sc_split(t(Key::ScSplit));
-    window.set_t_sc_delete(t(Key::ScDelete));
-    window.set_t_sc_ripple(t(Key::ScRipple));
-    window.set_t_sc_undo(t(Key::ScUndo));
-    window.set_t_sc_redo(t(Key::ScRedo));
-    window.set_t_sc_save(t(Key::ScSave));
-    window.set_t_sc_home_end(t(Key::ScHomeEnd));
-    window.set_t_sc_esc(t(Key::ScEsc));
-    window.set_t_sc_alt_snap(t(Key::ScAltSnap));
     window.set_t_title_label(t(Key::TitleLabel));
     window.set_t_subtitle_label(t(Key::SubtitleLabel));
     window.set_t_title_placeholder(t(Key::TitlePlaceholder));
@@ -1147,11 +1249,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_inspector_empty(t(Key::InspectorEmpty));
     window.set_t_jump_start(t(Key::JumpStart));
     window.set_t_jump_end(t(Key::JumpEnd));
-    window.set_t_sc_shuttle(t(Key::ScShuttle));
-    window.set_t_sc_marker_add(t(Key::ScMarkerAdd));
-    window.set_t_sc_marker_nav(t(Key::ScMarkerNav));
-    window.set_t_sc_ripple_trim(t(Key::ScRippleTrim));
-    window.set_t_sc_nudge(t(Key::ScNudge));
     window.set_t_markers(t(Key::Markers));
     window.set_t_add_marker(t(Key::AddMarker));
     window.set_t_marker_name(t(Key::MarkerName));
@@ -1179,7 +1276,181 @@ fn apply_language(window: &MainWindow, st: &AppState) {
         )
         .into(),
     );
+    window.set_t_sc_hint(t(Key::ScEditHint));
+    window.set_t_sc_reset(t(Key::ScResetDefaults));
+    window.set_t_sc_unbind(t(Key::ScUnbind));
+    window.set_t_sc_capturing(t(Key::ScCapturing));
+    window.set_t_sc_fixed_note(t(Key::ScFixedNote));
+    window.set_t_meters_title(t(Key::MetersTitle));
+    window.set_t_meters_no_signal(t(Key::MetersNoSignal));
+    // Workspace tab labels derive from the registry command
+    // labels (strip the " workspace" / "工作区" suffix).
+    let ws_label = |index: usize| -> slint::SharedString {
+        let meta = registry_command(WORKSPACE_COMMANDS[index]).expect("workspace command");
+        meta.label(ui_lang(lang))
+            .trim_end_matches(" workspace")
+            .trim_end_matches("工作区")
+            .to_string()
+            .into()
+    };
+    window.set_t_ws_editing(ws_label(0));
+    window.set_t_ws_assembly(ws_label(1));
+    window.set_t_ws_color(ws_label(2));
+    window.set_t_ws_effects(ws_label(3));
+    window.set_t_ws_audio(ws_label(4));
+    window.set_t_ws_subtitles(ws_label(5));
+    refresh_command_tooltips(window, st);
+    refresh_shortcut_rows(window, st);
     window.set_status(i18n::tr(lang, Key::Ready).into());
+}
+
+/// Map the app language onto the registry's.
+fn ui_lang(lang: Lang) -> UiLang {
+    match lang {
+        Lang::En => UiLang::En,
+        Lang::Zh => UiLang::Zh,
+    }
+}
+
+/// Enablement snapshot for registry disabled reasons.
+fn command_context(st: &AppState) -> CommandContext {
+    CommandContext {
+        can_undo: st.session.can_undo(),
+        can_redo: st.session.can_redo(),
+        has_selection: st.session.selected_clip().is_some(),
+        has_markers: !st.session.markers().is_empty(),
+        exporting: st.exporting.load(Ordering::SeqCst),
+    }
+}
+
+/// Title-bar / tray / transport tooltips from the command
+/// registry: bilingual label + effective (rebindable)
+/// shortcut + disabled reason. Single source with the
+/// shortcut editor and MCP descriptions.
+fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
+    let lang = ui_lang(st.lang);
+    let ctx = command_context(st);
+    let tip = |id: &str| -> slint::SharedString {
+        registry_command(id)
+            .map(|meta| meta.tooltip(lang, &st.keymap, &ctx))
+            .unwrap_or_default()
+            .into()
+    };
+    window.set_t_new(tip("file.new"));
+    window.set_t_open(tip("file.open"));
+    window.set_t_save(tip("file.save"));
+    window.set_t_import_media_tip(tip("file.import_media"));
+    window.set_t_import_media(
+        registry_command("file.import_media")
+            .map(|meta| meta.label(lang))
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_t_export_mp4(tip("file.export_video"));
+    window.set_t_settings(tip("app.settings"));
+    window.set_t_undo(tip("edit.undo"));
+    window.set_t_redo(tip("edit.redo"));
+    window.set_t_split(tip("edit.split"));
+    window.set_t_delete(tip("edit.delete"));
+    window.set_t_ripple_delete(tip("edit.ripple_delete"));
+    window.set_t_add_title_tip(tip("edit.add_title"));
+    window.set_t_add_subtitle_tip(tip("edit.add_subtitle"));
+    window.set_t_add_title(
+        registry_command("edit.add_title")
+            .map(|meta| meta.label(lang))
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_t_add_subtitle(
+        registry_command("edit.add_subtitle")
+            .map(|meta| meta.label(lang))
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_t_import_subtitles(tip("edit.import_subtitles"));
+    window.set_t_export_subtitles(tip("edit.export_subtitles"));
+    window.set_t_markers(tip("marker.list"));
+    window.set_t_history(tip("history.panel"));
+    window.set_t_snap(tip("view.toggle_snap"));
+    window.set_t_zoom_in(tip("view.zoom_in"));
+    window.set_t_zoom_out(tip("view.zoom_out"));
+    window.set_t_fit(tip("view.fit"));
+    window.set_t_jump_start(tip("playback.jump_start"));
+    window.set_t_jump_end(tip("playback.jump_end"));
+    // Play/pause keep their state labels, with the registry
+    // shortcut appended.
+    let play_keys = st
+        .keymap
+        .effective("playback.play_pause")
+        .map(|shortcut| format!(" ({shortcut})"))
+        .unwrap_or_default();
+    window.set_t_play(format!("{}{play_keys}", i18n::tr(st.lang, Key::Play)).into());
+    window.set_t_pause(format!("{}{play_keys}", i18n::tr(st.lang, Key::Pause)).into());
+}
+
+/// Settings > Shortcuts rows from the registry + keymap.
+fn refresh_shortcut_rows(window: &MainWindow, st: &AppState) {
+    let lang = ui_lang(st.lang);
+    let rows: Vec<ShortcutRowView> = bindable_commands()
+        .enumerate()
+        .map(|(index, meta)| ShortcutRowView {
+            label: meta.label(lang).into(),
+            category: meta.category(lang).into(),
+            keys: st
+                .keymap
+                .effective(meta.id)
+                .map(|shortcut| shortcut.to_string())
+                .unwrap_or_else(|| i18n::tr(st.lang, Key::ScUnbound).to_string())
+                .into(),
+            capturing: st.shortcut_capturing == Some(index),
+            overridden: st.keymap.is_overridden(meta.id),
+        })
+        .collect();
+    window.set_shortcut_rows(ModelRc::new(VecModel::from(rows)));
+    window.set_shortcut_capturing(st.shortcut_capturing.map(|i| i as i32).unwrap_or(-1));
+}
+
+fn persist_keymap(window: &MainWindow, st: &AppState) {
+    if let Err(message) = i18n::save_pref_block(&["shortcut."], &st.keymap.to_pref_lines()) {
+        set_status(window, &message);
+    }
+}
+
+fn persist_layout(st: &AppState) {
+    let _ = i18n::save_pref_block(&["workspace=", "layout."], &st.layout.to_pref_lines());
+}
+
+/// Push the active workspace layout into the window.
+fn apply_layout(window: &MainWindow, st: &AppState) {
+    let layout = st.layout.active();
+    window.set_workspace(st.layout.current as i32);
+    window.set_left_pane_width(layout.left_width as f32);
+    window.set_right_pane_width(layout.right_width as f32);
+    window.set_library_category(layout.library_category);
+    window.set_inspector_section(layout.inspector_section);
+}
+
+/// Remember the window's current side-pane arrangement into
+/// the active workspace (before switching / on resize).
+fn sync_layout_from_window(window: &MainWindow, st: &mut AppState) {
+    let layout = st.layout.active_mut();
+    layout.left_width = window.get_left_pane_width() as i32;
+    layout.right_width = window.get_right_pane_width() as i32;
+    layout.library_category = window.get_library_category();
+    layout.inspector_section = window.get_inspector_section();
+    *layout = layout.clamped();
+}
+
+fn switch_workspace(window: &MainWindow, st: &mut AppState, index: usize) {
+    sync_layout_from_window(window, st);
+    st.layout.switch(index);
+    apply_layout(window, st);
+    persist_layout(st);
+    let meta = registry_command(WORKSPACE_COMMANDS[st.layout.current]).expect("workspace");
+    set_status(
+        window,
+        i18n::trf(st.lang, Key::WorkspaceSet, &[meta.label(ui_lang(st.lang))]),
+    );
 }
 
 /// Localized display of a stored project name: the built-in
@@ -2103,28 +2374,25 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
         .into(),
     );
     window.set_duration_label(geometry::format_clock(session.duration_secs()).into());
-    let project_label = match &session.project_path {
-        Some(path) => format!(
-            "{}{}",
-            path.display(),
-            if session.is_dirty() { " *" } else { "" }
-        ),
-        None => format!(
-            "{}{}",
-            project_display_name(st.lang, &session.project().name),
-            if session.is_dirty() { " *" } else { "" }
-        ),
-    };
-    window.set_project_label(project_label.into());
-    // Window title carries the dirty marker too.
+    // Brand + project name appear exactly once: here, in the
+    // native window title. The in-app top bar and status bar
+    // carry neither (top-bar fusion; the caption is tinted to
+    // the window background on Windows).
     window.set_window_title(
         format!(
-            "Strandcut — {}{}",
-            project_display_name(st.lang, &session.project().name),
+            "{}{} — Strandcut",
+            match &session.project_path {
+                Some(path) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string()),
+                None => project_display_name(st.lang, &session.project().name),
+            },
             if session.is_dirty() { " *" } else { "" }
         )
         .into(),
     );
+    refresh_command_tooltips(window, st);
     // Crash-recovery banner.
     match session.pending_recovery() {
         Some(path) => {
@@ -4491,6 +4759,238 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             st.viewport_width_px = width_px;
             timeline_scroll(&window, &mut st, delta_x, delta_y, shift);
         });
+    }
+
+    // ---- Workspace layout skeleton ----
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_workspace(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            switch_workspace(&window, &mut st, index.max(0) as usize);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_layout_resized(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            sync_layout_from_window(&window, &mut st);
+            persist_layout(&st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_library_category_changed(move |category| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.layout.active_mut().library_category = category.clamp(0, 5);
+            persist_layout(&st);
+            let _ = &window;
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_select_section(move |section| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            window.set_inspector_section(section.clamp(0, 5));
+            st.layout.active_mut().inspector_section = section.clamp(0, 5);
+            persist_layout(&st);
+        });
+    }
+
+    // ---- Shortcut editor ----
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_begin_capture(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.shortcut_capturing = Some(index.max(0) as usize);
+            refresh_shortcut_rows(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_unbind_shortcut(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(meta) = bindable_commands().nth(index.max(0) as usize) else {
+                return;
+            };
+            let _ = st.keymap.rebind(meta.id, None);
+            st.shortcut_capturing = None;
+            persist_keymap(&window, &st);
+            window.set_shortcut_status(
+                i18n::trf(
+                    st.lang,
+                    Key::ScBound,
+                    &[
+                        meta.label(ui_lang(st.lang)),
+                        i18n::tr(st.lang, Key::ScUnbound),
+                    ],
+                )
+                .into(),
+            );
+            refresh_shortcut_rows(&window, &st);
+            refresh_command_tooltips(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_reset_shortcuts(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.keymap.reset();
+            st.shortcut_capturing = None;
+            persist_keymap(&window, &st);
+            window.set_shortcut_status(i18n::tr(st.lang, Key::ScResetDone).into());
+            refresh_shortcut_rows(&window, &st);
+            refresh_command_tooltips(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_capture_shortcut(move |key, ctrl, shift, alt| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(index) = st.shortcut_capturing else {
+                return;
+            };
+            // Plain Escape cancels the capture.
+            if key.as_str() == "Escape" && !ctrl && !shift && !alt {
+                st.shortcut_capturing = None;
+                window.set_shortcut_status("".into());
+                refresh_shortcut_rows(&window, &st);
+                return;
+            }
+            let Some(shortcut) = Shortcut::new(ctrl, shift, alt, key.as_str()) else {
+                return; // modifier alone: keep waiting
+            };
+            let Some(meta) = bindable_commands().nth(index) else {
+                st.shortcut_capturing = None;
+                refresh_shortcut_rows(&window, &st);
+                return;
+            };
+            match st.keymap.rebind(meta.id, Some(shortcut.clone())) {
+                Ok(()) => {
+                    st.shortcut_capturing = None;
+                    persist_keymap(&window, &st);
+                    window.set_shortcut_status(
+                        i18n::trf(
+                            st.lang,
+                            Key::ScBound,
+                            &[meta.label(ui_lang(st.lang)), &shortcut.to_string()],
+                        )
+                        .into(),
+                    );
+                    refresh_shortcut_rows(&window, &st);
+                    refresh_command_tooltips(&window, &st);
+                }
+                Err(conflict) => {
+                    let other = registry_command(conflict.other_id)
+                        .map(|other| other.label(ui_lang(st.lang)))
+                        .unwrap_or(conflict.other_id);
+                    window.set_shortcut_status(
+                        i18n::trf(st.lang, Key::ScConflict, &[&shortcut.to_string(), other]).into(),
+                    );
+                    // Stay in capture mode so another key can
+                    // be tried immediately.
+                    refresh_shortcut_rows(&window, &st);
+                }
+            }
+        });
+    }
+
+    // ---- Keyboard dispatch through the registry keymap ----
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_handle_key(move |key, ctrl, shift, alt| {
+            let Some(window) = weak.upgrade() else {
+                return false;
+            };
+            let Some(shortcut) = Shortcut::new(ctrl, shift, alt, key.as_str()) else {
+                return false;
+            };
+            // Resolve under the borrow, execute after dropping
+            // it (invoked callbacks borrow the state again).
+            let command_id = {
+                let mut st = state.borrow_mut();
+                let Some(meta) = st.keymap.lookup(&shortcut) else {
+                    return false;
+                };
+                if let Some(reason) = meta.disabled_reason(&command_context(&st)) {
+                    set_status(&window, reason.text(ui_lang(st.lang)));
+                    return true;
+                }
+                if let Some(index) = WORKSPACE_COMMANDS.iter().position(|id| *id == meta.id) {
+                    switch_workspace(&window, &mut st, index);
+                    return true;
+                }
+                meta.id
+            };
+            dispatch_command(&window, command_id);
+            true
+        });
+    }
+}
+
+/// Execute a registry command by invoking the matching GUI
+/// callback (the same entry the buttons use).
+fn dispatch_command(window: &MainWindow, id: &str) {
+    match id {
+        "file.new" => window.invoke_new_project(),
+        "file.open" => window.invoke_open_project(),
+        "file.save" => window.invoke_save_project(),
+        "file.import_media" => window.invoke_import_media(),
+        "file.export_video" => window.invoke_open_export_settings(),
+        "file.canvas" => window.invoke_open_canvas_settings(),
+        "app.settings" => window.invoke_open_settings(),
+        "edit.undo" => window.invoke_undo(),
+        "edit.redo" => window.invoke_redo(),
+        "edit.split" => window.invoke_split_clip(),
+        "edit.delete" => window.invoke_delete_clip(),
+        "edit.ripple_delete" => window.invoke_ripple_delete_clip(),
+        "edit.add_title" => window.invoke_add_title(),
+        "edit.add_subtitle" => window.invoke_add_subtitle(),
+        "edit.import_subtitles" => window.invoke_import_subtitles(),
+        "edit.export_subtitles" => window.invoke_export_subtitles(),
+        "edit.cancel" => window.invoke_cancel_drag(),
+        "edit.ripple_trim_head" => window.invoke_ripple_trim_head(),
+        "edit.ripple_trim_tail" => window.invoke_ripple_trim_tail(),
+        "edit.nudge_left" => window.invoke_nudge_left(),
+        "edit.nudge_right" => window.invoke_nudge_right(),
+        "playback.play_pause" => window.invoke_play_pause(),
+        "playback.shuttle_reverse" => window.invoke_shuttle_j(),
+        "playback.shuttle_stop" => window.invoke_shuttle_k(),
+        "playback.shuttle_forward" => window.invoke_shuttle_l(),
+        "playback.jump_start" => window.invoke_jump_to_start(),
+        "playback.jump_end" => window.invoke_jump_to_end(),
+        "marker.add" => window.invoke_add_marker(),
+        "marker.next" => window.invoke_next_marker(),
+        "marker.prev" => window.invoke_prev_marker(),
+        "marker.list" => window.invoke_open_markers(),
+        "history.panel" => window.invoke_open_history(),
+        "view.toggle_snap" => window.invoke_toggle_snap(),
+        "view.zoom_in" => window.invoke_zoom_in(),
+        "view.zoom_out" => window.invoke_zoom_out(),
+        "view.fit" => window.invoke_fit_zoom(window.get_timeline_width()),
+        "ai.auto_captions" => window.invoke_open_ai_captions(),
+        "ai.tts_voiceover" => window.invoke_open_ai_tool(0),
+        "ai.denoise_clip" => window.invoke_open_ai_tool(1),
+        "ai.remove_background" => window.invoke_open_ai_tool(2),
+        "ai.upscale_clip" => window.invoke_open_ai_tool(3),
+        "ai.stabilize_clip" => window.invoke_open_ai_tool(4),
+        _ => {}
     }
 }
 

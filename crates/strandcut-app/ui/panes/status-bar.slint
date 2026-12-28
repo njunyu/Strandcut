@@ -1,17 +1,12 @@
-// Status bar: project / selection / status message.
+// Status bar: selection / status message. The project name
+// appears once, in the window title (top-bar fusion).
 import { Theme } from "../theme.slint";
 
 export component StatusBar inherits HorizontalLayout {
     in-out property <string> status;
-    in-out property <string> project-label;
     in-out property <string> selected-label;
     padding: 6px;
     spacing: 12px;
-    Text {
-        text: root.project-label;
-        color: Theme.text-secondary;
-        font-size: 12px;
-    }
     Text {
         text: root.selected-label;
         color: Theme.text-dim;

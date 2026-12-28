@@ -21,6 +21,7 @@ pub mod diag;
 mod model;
 pub mod p1;
 mod project_io;
+pub mod registry;
 pub mod subtitle;
 
 pub use command::{ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry};
