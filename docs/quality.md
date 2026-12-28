@@ -177,3 +177,16 @@ e2e 覆盖，hermetic 单测不可达）与 Windows/macOS cfg
   [privacy.md](privacy.md)
 - 供应链：`cargo deny check`（deny.toml）+ `scripts/sbom.sh`
   生成 CycloneDX SBOM
+
+## CI 已知间歇失败（2026-12-28 记录）
+
+`test-libav (windows-latest)` 的 Clippy 步骤间歇失败
+（约 2–3 分钟快速 exit 1，annotation 无细节；同一代码
+在其它 runner 上同步骤成功约 4 分 41 秒）。2026-12-28
+当天多个 run 呈现此模式（成功与失败交替，与提交内容
+无关：journal 批次前后均出现，Ubuntu libav 与 Windows
+默认构建同 run 全绿）。疑似 windows-latest runner 池
+异构（VS/LLVM 版本差异影响 ffmpeg-sys bindgen）。
+处置：重跑确认；根治需 workflow 侧给 clippy 步骤加
+错误 annotation 输出并/或固定 runner 镜像与 LLVM，
+workflow 文件不在 snapshot push 权限内，待有权限者改。
