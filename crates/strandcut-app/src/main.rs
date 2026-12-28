@@ -140,6 +140,10 @@ struct AppState {
     snap_enabled: bool,
     /// Settings > General: clicking a clip also moves playhead.
     click_seek: bool,
+    /// Settings > General: crash-journal autosave interval
+    /// (seconds) + ring size; applied to every new session.
+    autosave_interval_secs: i32,
+    autosave_versions: i32,
     /// Settings > Models download worker events.
     model_events: Option<std::sync::mpsc::Receiver<ModelEvent>>,
     pointer: PointerMode,
@@ -261,6 +265,13 @@ struct StillPending {
     time_secs: f64,
 }
 
+fn autosave_config_of(st: &AppState) -> (u64, usize) {
+    (
+        st.autosave_interval_secs.max(1) as u64,
+        st.autosave_versions.max(1) as usize,
+    )
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Local structured log + panic recording (docs/privacy.md:
     // on-device only, no telemetry, no media/project contents).
@@ -283,11 +294,15 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Optional argv[1]: project file to open (Windows file
     // association will pass the double-clicked .strandcut.json here).
-    let initial_session = match std::env::args().nth(1) {
+    let mut initial_session = match std::env::args().nth(1) {
         Some(path) => Session::open(std::path::Path::new(&path))
             .unwrap_or_else(|_| Session::new_project(i18n::tr(lang, Key::Untitled))),
         None => Session::new_project(i18n::tr(lang, Key::Untitled)),
     };
+    initial_session.set_autosave_config(
+        prefs.autosave_interval_secs.max(1) as u64,
+        prefs.autosave_versions.max(1) as usize,
+    );
     let timeline_media = TimelineMediaManager::new();
     #[cfg_attr(not(feature = "libav"), allow(unused_variables))]
     let foreground_gate = timeline_media.gate();
@@ -301,6 +316,8 @@ fn main() -> Result<(), slint::PlatformError> {
         follow_playhead: true,
         snap_enabled: prefs.snap,
         click_seek: prefs.click_seek,
+        autosave_interval_secs: prefs.autosave_interval_secs,
+        autosave_versions: prefs.autosave_versions,
         model_events: None,
         pointer: PointerMode::Idle,
         frame_cache: FrameCache::new().expect("preview cache dir"),
@@ -350,6 +367,12 @@ fn main() -> Result<(), slint::PlatformError> {
         window.set_pref_proxy(prefs.proxy);
         window.set_pref_log_level(prefs.log_level);
         window.set_pref_accent(prefs.accent);
+        window.set_pref_autosave_interval(strandcut_app::settings::autosave_interval_index(
+            prefs.autosave_interval_secs,
+        ) as i32);
+        window.set_pref_autosave_versions(strandcut_app::settings::autosave_versions_index(
+            prefs.autosave_versions,
+        ) as i32);
         window.set_version_label(env!("CARGO_PKG_VERSION").into());
         apply_accent(&window, prefs.accent);
         refresh(&window, &mut st);
@@ -412,7 +435,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    window.run()
+    let result = window.run();
+    // Clean exit (saved, discarded, or recovery offer left
+    // undecided): clear or pend the crash journal and remove
+    // the session lock, so the next start only offers recovery
+    // after a real crash. See autosave.rs.
+    state.borrow_mut().session.shutdown_clean();
+    result
 }
 
 /// libav player tick when a player exists; false in the
@@ -497,11 +526,21 @@ fn tick(window: &MainWindow, state: &Shared) {
     poll_model_download(window, &mut st);
     poll_ai_tool(window, &mut st);
 
-    // Autosave debounce (2s after last edit, see autosave.rs).
-    match st.session.autosave_if_due(now) {
-        Ok(true) => set_status(window, i18n::tr(st.lang, Key::Autosaved)),
-        Ok(false) => {}
-        Err(message) => set_status(
+    // Crash-journal autosave: queue after the quiet interval
+    // (default ~1s, Settings), report worker completion.
+    if let Err(message) = st.session.autosave_if_due(now) {
+        set_status(
+            window,
+            i18n::trf(
+                st.lang,
+                Key::AutosaveFailed,
+                &[&i18n::localize_error(st.lang, &message)],
+            ),
+        );
+    }
+    match st.session.poll_autosave_result() {
+        Some(Ok(_)) => set_status(window, i18n::tr(st.lang, Key::Autosaved)),
+        Some(Err(message)) => set_status(
             window,
             i18n::trf(
                 st.lang,
@@ -509,6 +548,7 @@ fn tick(window: &MainWindow, state: &Shared) {
                 &[&i18n::localize_error(st.lang, &message)],
             ),
         ),
+        None => {}
     }
 }
 
@@ -1001,6 +1041,9 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_set_click_seek(t(Key::SetClickSeek));
     window.set_t_set_proxy(t(Key::SetProxy));
     window.set_t_set_log_level(t(Key::SetLogLevel));
+    window.set_t_set_autosave_interval(t(Key::SetAutosaveInterval));
+    window.set_t_set_autosave_versions(t(Key::SetAutosaveVersions));
+    window.set_t_set_autosave_note(t(Key::SetAutosaveNote));
     window.set_t_set_accent(t(Key::SetAccent));
     window.set_t_set_accent_blue(t(Key::SetAccentBlue));
     window.set_t_set_accent_green(t(Key::SetAccentGreen));
@@ -2654,7 +2697,13 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     }
 
     on!(on_new_project, |window: &MainWindow, st: &mut AppState| {
+        // Replacing the session discards its unsaved work:
+        // clean its journal slot first (an undecided recovery
+        // offer is preserved as pending).
+        st.session.shutdown_clean();
         st.session = Session::new_project(i18n::tr(st.lang, Key::Untitled));
+        let (interval, versions) = autosave_config_of(st);
+        st.session.set_autosave_config(interval, versions);
         reset_view(st);
         st.playing = false;
         st.shown_frame = None;
@@ -2670,7 +2719,14 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             .pick_file();
         if let Some(path) = picked {
             match Session::open(&path) {
-                Ok(session) => {
+                Ok(mut session) => {
+                    // Old session shuts down cleanly first; if
+                    // it owned this project's journal slot, the
+                    // new session re-probes after the release.
+                    st.session.shutdown_clean();
+                    session.refresh_recovery();
+                    let (interval, versions) = autosave_config_of(st);
+                    session.set_autosave_config(interval, versions);
                     st.session = session;
                     reset_view(st);
                     st.playing = false;
@@ -4134,6 +4190,31 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             apply_accent(&window, index);
             let _ = i18n::save_pref("accent", &index.to_string());
             window.set_pref_accent(index);
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_autosave_pref(move |key, index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            // key 0 = interval choice, 1 = versions choice;
+            // persisted values are seconds / count.
+            if key == 0 {
+                let choices = strandcut_app::settings::AUTOSAVE_INTERVAL_CHOICES;
+                st.autosave_interval_secs = choices[(index.max(0) as usize).min(choices.len() - 1)];
+                let _ =
+                    i18n::save_pref("autosave_interval", &st.autosave_interval_secs.to_string());
+                window.set_pref_autosave_interval(index);
+            } else {
+                let choices = strandcut_app::settings::AUTOSAVE_VERSION_CHOICES;
+                st.autosave_versions = choices[(index.max(0) as usize).min(choices.len() - 1)];
+                let _ = i18n::save_pref("autosave_versions", &st.autosave_versions.to_string());
+                window.set_pref_autosave_versions(index);
+            }
+            let (interval, versions) = autosave_config_of(&st);
+            st.session.set_autosave_config(interval, versions);
         });
     }
 

@@ -346,17 +346,20 @@ fn session_autosave_and_save_io_failures_keep_state() {
     let (mut session, path) = open_project(&env.dir, "demo", &Project::new("demo"));
     session.add_title_at_playhead("draft").unwrap();
     assert!(session.is_dirty());
-    // Recovery target blocked by a directory: autosave
-    // errors, stays dirty, and retries on the next call
-    // (the debounce timestamp is not consumed by failure).
+    // Legacy mirror blocked by a directory: the worker
+    // snapshot job errors (journal snapshot still lands),
+    // stays dirty, and the debounce re-arms for a retry.
     let recovery = strandcut_app::autosave::recovery_path_for(&path);
     std::fs::create_dir_all(&recovery).unwrap();
     let due = Instant::now() + Duration::from_secs(10);
-    assert!(session.autosave_if_due(due).is_err());
+    assert!(session.autosave_if_due(due).unwrap());
+    assert!(session.flush_autosave().unwrap().is_err());
     assert!(session.is_dirty());
-    assert!(session.autosave_if_due(due).is_err(), "failure retries");
+    assert!(session.autosave_if_due(due).unwrap(), "failure retries");
+    assert!(session.flush_autosave().unwrap().is_err());
     std::fs::remove_dir_all(&recovery).unwrap();
     assert!(session.autosave_if_due(due).unwrap());
+    assert!(session.flush_autosave().unwrap().is_ok());
     assert!(recovery.exists());
 
     // Manual save whose target became a directory errors

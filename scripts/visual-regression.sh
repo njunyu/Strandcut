@@ -33,6 +33,7 @@ shoot() {
   local xvfb_pid=$!
   sleep 1
   DISPLAY=:99 LC_ALL="$lc" LANG="$lc" XDG_CONFIG_HOME=/tmp/strandcut-visual/config \
+    XDG_DATA_HOME=/tmp/strandcut-visual/data \
     "$APP" /tmp/strandcut-visual/scene.strandcut.json >"/tmp/strandcut-visual/app-$lang.log" 2>&1 &
   local app_pid=$!
   sleep 4

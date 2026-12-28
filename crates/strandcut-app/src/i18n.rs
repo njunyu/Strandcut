@@ -267,6 +267,10 @@ pub struct AppPrefs {
     pub log_level: i32,
     /// 0 blue, 1 green, 2 purple.
     pub accent: i32,
+    /// Autosave quiet interval, seconds (crash journal).
+    pub autosave_interval_secs: i32,
+    /// Journal snapshots kept in the autosave ring.
+    pub autosave_versions: i32,
 }
 
 impl Default for AppPrefs {
@@ -277,6 +281,8 @@ impl Default for AppPrefs {
             proxy: true,
             log_level: 2,
             accent: 0,
+            autosave_interval_secs: 1,
+            autosave_versions: 5,
         }
     }
 }
@@ -299,6 +305,16 @@ pub fn parse_app_prefs(text: &str) -> AppPrefs {
             ("accent", v) => {
                 if let Ok(n) = v.parse::<i32>() {
                     prefs.accent = n.clamp(0, 2);
+                }
+            }
+            ("autosave_interval", v) => {
+                if let Ok(n) = v.parse::<i32>() {
+                    prefs.autosave_interval_secs = n.clamp(1, 3600);
+                }
+            }
+            ("autosave_versions", v) => {
+                if let Ok(n) = v.parse::<i32>() {
+                    prefs.autosave_versions = n.clamp(1, 50);
                 }
             }
             _ => {}
@@ -502,6 +518,9 @@ string_table! {
     SetClickSeek => "Clicking a clip moves the playhead", "点击片段移动播放头";
     SetProxy => "Preview proxies for large media", "大素材预览代理";
     SetLogLevel => "Log level", "日志级别";
+    SetAutosaveInterval => "Autosave interval (after edits pause)", "自动保存间隔（编辑停顿后）";
+    SetAutosaveVersions => "Autosave versions kept", "保留的自动保存版本数";
+    SetAutosaveNote => "Snapshots go to the crash journal in your user data folder; if the app dies, the newest is offered for recovery on next start.", "快照写入用户数据目录的崩溃 journal；应用异常退出后，下次启动会提示恢复最新一份。";
     SetAccent => "Accent color", "强调色";
     SetAccentBlue => "Blue", "蓝";
     SetAccentGreen => "Green", "绿";
@@ -716,6 +735,7 @@ string_table! {
     // Mapped error messages (session/core/settings)
     ErrNoClipSelected => "no clip selected", "未选中片段";
     ErrNoRecovery => "no recovery pending", "没有待恢复的自动保存";
+    ErrJournalLocked => "another Strandcut session is using this project's autosave journal", "另一个 Strandcut 会话正在使用该项目的自动保存 journal";
     ErrNoVideoMatch => "no video in the media library to match", "素材库中没有可匹配的视频";
     ErrNoVideoSize => "{0} has no video size", "{0} 没有视频尺寸";
     ErrNoTimeline => "project has no active timeline", "项目没有活动时间线";
@@ -920,6 +940,10 @@ pub fn localize_error(lang: Lang, message: &str) -> String {
     let exact: &[(&str, Key)] = &[
         ("no clip selected", Key::ErrNoClipSelected),
         ("no recovery pending", Key::ErrNoRecovery),
+        (
+            "another Strandcut session is using this project's autosave journal",
+            Key::ErrJournalLocked,
+        ),
         (
             "no video in the media library to match",
             Key::ErrNoVideoMatch,
@@ -1220,8 +1244,9 @@ mod tests {
     #[test]
     fn app_prefs_parse_defaults_and_clamps() {
         assert_eq!(parse_app_prefs(""), AppPrefs::default());
-        let prefs =
-            parse_app_prefs("language=zh\nsnap=0\nclick_seek=1\nproxy=0\nlog_level=3\naccent=2\n");
+        let prefs = parse_app_prefs(
+            "language=zh\nsnap=0\nclick_seek=1\nproxy=0\nlog_level=3\naccent=2\nautosave_interval=10\nautosave_versions=3\n",
+        );
         assert_eq!(
             prefs,
             AppPrefs {
@@ -1230,11 +1255,17 @@ mod tests {
                 proxy: false,
                 log_level: 3,
                 accent: 2,
+                autosave_interval_secs: 10,
+                autosave_versions: 3,
             }
         );
-        let clamped = parse_app_prefs("log_level=99\naccent=-1\nunknown=x\n");
+        let clamped = parse_app_prefs(
+            "log_level=99\naccent=-1\nautosave_interval=0\nautosave_versions=999\nunknown=x\n",
+        );
         assert_eq!(clamped.log_level, 3);
         assert_eq!(clamped.accent, 0);
+        assert_eq!(clamped.autosave_interval_secs, 1);
+        assert_eq!(clamped.autosave_versions, 50);
     }
     #[test]
     fn history_labels_and_marker_errors_localize() {

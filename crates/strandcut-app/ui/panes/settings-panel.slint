@@ -1,7 +1,7 @@
 // Settings overlay: left category list, right settings.
 // Only real preferences (persisted in preferences.txt):
 // language, snapping, click-to-seek, proxies, log level,
-// accent color. Shortcuts are a read-only list; Models lists
+// autosave interval/versions (crash journal), accent color. Shortcuts are a read-only list; Models lists
 // the whole AI catalog with explicit download/delete (never
 // auto-download); About shows version + license.
 import { Theme } from "../theme.slint";
@@ -57,6 +57,8 @@ export component SettingsPanel inherits Rectangle {
     in-out property <bool> pref-proxy;
     in-out property <int> pref-log-level;
     in-out property <int> pref-accent;
+    in-out property <int> pref-autosave-interval;
+    in-out property <int> pref-autosave-versions;
     in-out property <[ModelRowView]> model-rows;
     in-out property <int> model-busy-index: -1;
     in-out property <string> model-progress;
@@ -75,6 +77,9 @@ export component SettingsPanel inherits Rectangle {
     in-out property <string> t-click-seek;
     in-out property <string> t-proxy;
     in-out property <string> t-log-level;
+    in-out property <string> t-autosave-interval;
+    in-out property <string> t-autosave-versions;
+    in-out property <string> t-autosave-note;
     in-out property <string> t-accent;
     in-out property <string> t-accent-blue;
     in-out property <string> t-accent-green;
@@ -109,6 +114,8 @@ export component SettingsPanel inherits Rectangle {
     // key: 0 snap, 1 click-seek, 2 proxy (bool as int 0/1)
     callback set-pref-bool(int, bool);
     callback set-log-level(int);
+    // key: 0 interval choice index, 1 versions choice index
+    callback set-autosave-pref(int, int);
     callback set-accent(int);
     callback download-model(int);
     callback delete-model(int);
@@ -201,6 +208,30 @@ export component SettingsPanel inherits Rectangle {
                                     current-index <=> root.pref-log-level;
                                     selected => { root.set-log-level(self.current-index); }
                                 }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: root.t-autosave-interval; color: Theme.text-secondary; width: 200px; vertical-alignment: center; }
+                                ComboBox {
+                                    model: ["1s", "2s", "5s", "10s", "30s", "60s"];
+                                    current-index <=> root.pref-autosave-interval;
+                                    selected => { root.set-autosave-pref(0, self.current-index); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: root.t-autosave-versions; color: Theme.text-secondary; width: 200px; vertical-alignment: center; }
+                                ComboBox {
+                                    model: ["1", "3", "5", "10", "20"];
+                                    current-index <=> root.pref-autosave-versions;
+                                    selected => { root.set-autosave-pref(1, self.current-index); }
+                                }
+                            }
+                            Text {
+                                text: root.t-autosave-note;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-body;
+                                wrap: word-wrap;
                             }
                         }
 

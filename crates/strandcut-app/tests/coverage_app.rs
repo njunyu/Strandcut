@@ -903,6 +903,8 @@ fn session_save_open_autosave_recovery_state_machine() {
     assert!(session
         .autosave_if_due(Instant::now() + Duration::from_secs(10))
         .unwrap());
+    // Snapshot IO is on the worker thread: flush to land it.
+    assert!(session.flush_autosave().unwrap().is_ok());
     assert!(target.exists());
     assert!(!session
         .autosave_if_due(Instant::now() + Duration::from_secs(20))
@@ -919,6 +921,7 @@ fn session_save_open_autosave_recovery_state_machine() {
     assert!(session
         .autosave_if_due(Instant::now() + Duration::from_secs(10))
         .unwrap());
+    assert!(session.flush_autosave().unwrap().is_ok());
     let beside = env.dir.join("saved.strandcut.json.autosave");
     assert!(beside.exists());
     assert_eq!(session.save().unwrap(), project_path);
@@ -940,6 +943,9 @@ fn session_save_open_autosave_recovery_state_machine() {
     recovered.timelines[0].width = 640;
     std::thread::sleep(Duration::from_millis(5));
     strandcut_app::autosave::write_recovery(&recovered, &beside).unwrap();
+    // Crash simulation: the old session must be gone, or its
+    // live journal lock would (correctly) suppress the offer.
+    drop(session);
     let mut reopened = Session::open(&project_path).unwrap();
     assert_eq!(reopened.pending_recovery(), Some(beside.as_path()));
     reopened.accept_recovery().unwrap();

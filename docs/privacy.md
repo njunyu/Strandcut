@@ -21,8 +21,8 @@ Strandcut 是本地优先的桌面剪辑器：无账号、无云端协作。
 | 数据 | 位置 | 说明 |
 |---|---|---|
 | 项目文件 | 用户选择的位置，`.strandcut.json` | JSON 可读可 diff；保存走临时文件 + 原子替换 |
-| 自动保存恢复文件 | 有项目路径时为项目旁 `<项目>.strandcut.json.autosave`；未保存项目为用户数据目录（Windows `%APPDATA%\Strandcut` 等）的 `untitled.strandcut.json.autosave` | 编辑后静默 2 秒写入；手动保存成功后清除；打开时若较新则横幅提示恢复/放弃 |
-| 语言偏好等配置 | 用户配置目录 `preferences.txt`（Windows `%APPDATA%\Strandcut`、macOS `~/Library/Application Support/Strandcut`、Linux `$XDG_CONFIG_HOME/strandcut` 或 `~/.config/strandcut`） | 简单 `key=value`，目前仅 `language=` |
+| 崩溃 journal + 自动保存镜像 | journal 在用户数据目录 `journal/<槽>/`（快照版本环 + `session.lock` + `journal.txt`）；镜像为项目旁 `<项目>.strandcut.json.autosave` 或数据目录 `untitled.strandcut.json.autosave` | 编辑后静默约 1 秒（可调）由 worker 线程写入，保留最新 N 份（默认 5）；手动保存/正常退出清除，崩溃后下次启动横幅提示恢复/放弃，见 docs/recovery.md |
+| 语言偏好等配置 | 用户配置目录 `preferences.txt`（Windows `%APPDATA%\Strandcut`、macOS `~/Library/Application Support/Strandcut`、Linux `$XDG_CONFIG_HOME/strandcut` 或 `~/.config/strandcut`） | 简单 `key=value`（语言、吸附、日志级别、自动保存间隔/份数等） |
 | AI 模型 | 用户数据目录 `models/`（Windows `%APPDATA%\Strandcut\models`、macOS `~/Library/Application Support/Strandcut/models`、Linux `$XDG_DATA_HOME/strandcut/models` 或 `~/.local/share/strandcut/models`；`STRANDCUT_MODELS_DIR` 可覆盖） | 用户确认后下载、SHA-256 校验、可随时删除；不随包分发 |
 | 代理缓存 | 每用户缓存目录（Windows `%LOCALAPPDATA%\Strandcut\proxies`、macOS `~/Library/Caches/Strandcut/proxies`、Linux `$XDG_CACHE_HOME/strandcut/proxies`） | 可丢弃缓存，10GiB 上限 LRU 清理，界面可手动清理；导出永远用原素材 |
 | AI 生成素材 | 项目旁 `<项目名>.strandcut-media/`；未保存项目为用户数据目录 `generated/` | 配音/降噪/抠图/超分/稳定产物；原素材文件永不改动 |

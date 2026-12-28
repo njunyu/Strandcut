@@ -177,6 +177,33 @@ pub fn estimate_export_bytes(
     (duration_secs * (video_bps + audio_bps) / 8.0) as u64
 }
 
+/// Autosave quiet-interval choices (seconds), Settings panel
+/// order. The persisted preference is the seconds value; a
+/// hand-edited value outside the table maps to the nearest
+/// choice for display (the stored value is untouched until
+/// the user picks).
+pub const AUTOSAVE_INTERVAL_CHOICES: [i32; 6] = [1, 2, 5, 10, 30, 60];
+
+/// Journal ring-size choices, Settings panel order.
+pub const AUTOSAVE_VERSION_CHOICES: [i32; 5] = [1, 3, 5, 10, 20];
+
+fn nearest_index(table: &[i32], value: i32) -> usize {
+    table
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, choice)| (value - *choice).abs())
+        .map(|(index, _)| index)
+        .unwrap_or(0)
+}
+
+pub fn autosave_interval_index(secs: i32) -> usize {
+    nearest_index(&AUTOSAVE_INTERVAL_CHOICES, secs)
+}
+
+pub fn autosave_versions_index(versions: i32) -> usize {
+    nearest_index(&AUTOSAVE_VERSION_CHOICES, versions)
+}
+
 /// Frame rate without trailing zeros (30, 29.97).
 pub fn format_fps(fps: f64) -> String {
     if (fps - fps.round()).abs() < 1e-9 {
@@ -263,6 +290,21 @@ mod tests {
             export_combo_indices(&ExportPreferences::default()),
             (0, 0, 0, 2, 0, 0)
         );
+    }
+
+    #[test]
+    fn autosave_choice_indices_round_trip_and_snap_nearest() {
+        for (index, secs) in AUTOSAVE_INTERVAL_CHOICES.iter().enumerate() {
+            assert_eq!(autosave_interval_index(*secs), index);
+        }
+        for (index, versions) in AUTOSAVE_VERSION_CHOICES.iter().enumerate() {
+            assert_eq!(autosave_versions_index(*versions), index);
+        }
+        assert_eq!(autosave_interval_index(1), 0, "default ~1s debounce");
+        assert_eq!(autosave_versions_index(5), 2, "default ring size");
+        assert_eq!(autosave_interval_index(7), 2, "nearest choice (5s)");
+        assert_eq!(autosave_interval_index(10_000), 5);
+        assert_eq!(autosave_versions_index(0), 0);
     }
 
     #[test]

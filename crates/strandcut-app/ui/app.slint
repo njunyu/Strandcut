@@ -70,6 +70,8 @@ export component MainWindow inherits Window {
     in-out property <bool> pref-proxy: true;
     in-out property <int> pref-log-level: 2;
     in-out property <int> pref-accent: 0;
+    in-out property <int> pref-autosave-interval: 0;
+    in-out property <int> pref-autosave-versions: 2;
     in-out property <[ModelRowView]> model-rows;
     in-out property <int> model-busy-index: -1;
     in-out property <string> model-progress: "";
@@ -375,6 +377,9 @@ export component MainWindow inherits Window {
     in-out property <string> t-set-click-seek: "Clicking a clip moves the playhead";
     in-out property <string> t-set-proxy: "Preview proxies";
     in-out property <string> t-set-log-level: "Log level";
+    in-out property <string> t-set-autosave-interval: "Autosave interval";
+    in-out property <string> t-set-autosave-versions: "Autosave versions kept";
+    in-out property <string> t-set-autosave-note: "";
     in-out property <string> t-set-accent: "Accent color";
     in-out property <string> t-set-accent-blue: "Blue";
     in-out property <string> t-set-accent-green: "Green";
@@ -519,6 +524,7 @@ export component MainWindow inherits Window {
     callback open-settings();
     callback set-pref-bool(int, bool);
     callback set-log-level(int);
+    callback set-autosave-pref(int, int);
     callback set-accent(int);
     callback download-model(int);
     callback delete-model(int);
@@ -1060,6 +1066,8 @@ export component MainWindow inherits Window {
             pref-proxy <=> root.pref-proxy;
             pref-log-level <=> root.pref-log-level;
             pref-accent <=> root.pref-accent;
+            pref-autosave-interval <=> root.pref-autosave-interval;
+            pref-autosave-versions <=> root.pref-autosave-versions;
             model-rows <=> root.model-rows;
             model-busy-index <=> root.model-busy-index;
             model-progress <=> root.model-progress;
@@ -1076,6 +1084,9 @@ export component MainWindow inherits Window {
             t-click-seek <=> root.t-set-click-seek;
             t-proxy <=> root.t-set-proxy;
             t-log-level <=> root.t-set-log-level;
+            t-autosave-interval <=> root.t-set-autosave-interval;
+            t-autosave-versions <=> root.t-set-autosave-versions;
+            t-autosave-note <=> root.t-set-autosave-note;
             t-accent <=> root.t-set-accent;
             t-accent-blue <=> root.t-set-accent-blue;
             t-accent-green <=> root.t-set-accent-green;
@@ -1109,6 +1120,7 @@ export component MainWindow inherits Window {
             set-language(a) => { root.set-language(a); }
             set-pref-bool(a, b) => { root.set-pref-bool(a, b); }
             set-log-level(a) => { root.set-log-level(a); }
+            set-autosave-pref(a, b) => { root.set-autosave-pref(a, b); }
             set-accent(a) => { root.set-accent(a); }
             download-model(a) => { root.download-model(a); }
             delete-model(a) => { root.delete-model(a); }
