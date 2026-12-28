@@ -1,0 +1,26 @@
+[package]
+name = "strandcut-cli"
+description = "Strandcut command-line entry point (binary name: strandcut). The Windows GUI shell lands on top of the same crates later in P0."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "strandcut"
+path = "src/main.rs"
+
+[features]
+# Linked libav probe (see strandcut-media).
+libav = ["strandcut-media/libav", "strandcut-export/libav", "strandcut-mcp/libav"]
+
+[dependencies]
+strandcut-core.workspace = true
+strandcut-media.workspace = true
+strandcut-export.workspace = true
+strandcut-ai.workspace = true
+strandcut-mcp.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+strandcut-core.workspace = true

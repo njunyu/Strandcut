@@ -1,0 +1,188 @@
+// Canvas settings overlay panel.
+import { Theme } from "../theme.slint";
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+
+export component CanvasPanel inherits Rectangle {
+    in-out property <bool> title-editing;
+    in-out property <bool> canvas-panel-visible;
+    in-out property <int> canvas-preset-index;
+    in-out property <string> canvas-width-text;
+    in-out property <string> canvas-height-text;
+    in-out property <string> canvas-fps-text;
+    in-out property <int> canvas-fps-index;
+    in-out property <string> canvas-error;
+    in-out property <string> t-canvas;
+    in-out property <string> t-canvas-settings;
+    in-out property <string> t-preset;
+    in-out property <string> t-custom;
+    in-out property <string> t-preset-vertical;
+    in-out property <string> t-preset-square;
+    in-out property <string> t-width;
+    in-out property <string> t-height;
+    in-out property <string> t-frame-rate;
+    in-out property <string> t-fps-placeholder;
+    in-out property <string> t-canvas-note;
+    in-out property <string> t-match-first-media;
+    in-out property <string> t-cancel;
+    in-out property <string> t-apply-canvas;
+    callback apply-canvas-settings(string, string, string);
+    callback match-canvas-media();
+    background: Theme.scrim;
+    // Click outside the panel closes it.
+    TouchArea {
+        clicked => { root.canvas-panel-visible = false; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 480px;
+        height: 360px;
+        background: Theme.bg-panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        // Swallow clicks so the backdrop does not close.
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: root.t-canvas-settings;
+                color: Theme.text-primary;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-preset;
+                    color: Theme.text-secondary;
+                    width: 90px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: [
+                        root.t-custom,
+                        "1920×1080 (1080p)",
+                        "1280×720 (720p)",
+                        "3840×2160 (4K)",
+                        "1080×1920 (" + root.t-preset-vertical + ")",
+                        "1080×1080 (" + root.t-preset-square + ")",
+                    ];
+                    current-index <=> root.canvas-preset-index;
+                    selected => {
+                        if (self.current-index == 1) {
+                            root.canvas-width-text = "1920";
+                            root.canvas-height-text = "1080";
+                        } else if (self.current-index == 2) {
+                            root.canvas-width-text = "1280";
+                            root.canvas-height-text = "720";
+                        } else if (self.current-index == 3) {
+                            root.canvas-width-text = "3840";
+                            root.canvas-height-text = "2160";
+                        } else if (self.current-index == 4) {
+                            root.canvas-width-text = "1080";
+                            root.canvas-height-text = "1920";
+                        } else if (self.current-index == 5) {
+                            root.canvas-width-text = "1080";
+                            root.canvas-height-text = "1080";
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-width;
+                    color: Theme.text-secondary;
+                    width: 90px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    width: 120px;
+                    text <=> root.canvas-width-text;
+                    changed has-focus => {
+                        root.title-editing = self.has-focus;
+                    }
+                }
+                Text {
+                    text: root.t-height;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    width: 120px;
+                    text <=> root.canvas-height-text;
+                    changed has-focus => {
+                        root.title-editing = self.has-focus;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-frame-rate;
+                    color: Theme.text-secondary;
+                    width: 90px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    width: 110px;
+                    model: ["24", "25", "30", "50", "60"];
+                    current-index <=> root.canvas-fps-index;
+                    selected(value) => {
+                        root.canvas-fps-text = value;
+                    }
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.canvas-fps-text;
+                    placeholder-text: root.t-fps-placeholder;
+                    changed has-focus => {
+                        root.title-editing = self.has-focus;
+                    }
+                }
+                Text {
+                    text: "fps";
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.t-canvas-note;
+                color: Theme.text-dim;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if root.canvas-error != "": Text {
+                text: root.canvas-error;
+                color: Theme.error;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: root.t-match-first-media;
+                    clicked => { root.match-canvas-media(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: root.t-cancel;
+                    clicked => { root.canvas-panel-visible = false; }
+                }
+                Button {
+                    text: root.t-apply-canvas;
+                    clicked => {
+                        root.apply-canvas-settings(
+                            root.canvas-width-text,
+                            root.canvas-height-text,
+                            root.canvas-fps-text);
+                    }
+                }
+            }
+        }
+    }
+}

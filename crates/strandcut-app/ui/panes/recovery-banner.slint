@@ -1,0 +1,33 @@
+// Crash-recovery offer banner (shown conditionally by app).
+import { Theme } from "../theme.slint";
+import { IconButton } from "../components/widgets.slint";
+
+export component RecoveryBanner inherits Rectangle {
+    in-out property <string> recovery-label;
+    in-out property <string> t-recover-autosave;
+    in-out property <string> t-dismiss;
+    callback recover-autosave();
+    callback dismiss-recovery();
+    background: Theme.banner-bg;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 8px;
+        Text {
+            text: root.recovery-label;
+            color: Theme.accent-warn;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        IconButton {
+            icon: @image-url("../icons/check.svg");
+            label: root.t-recover-autosave;
+            clicked => { root.recover-autosave(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/x.svg");
+            label: root.t-dismiss;
+            clicked => { root.dismiss-recovery(); }
+        }
+    }
+}

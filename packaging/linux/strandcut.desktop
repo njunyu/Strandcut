@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Strandcut
+GenericName=Video Editor
+GenericName[zh_CN]=视频剪辑器
+Comment=Edit video on a multi-track timeline
+Comment[zh_CN]=在多轨道时间线上剪辑视频
+# GUI binary; %f passes one project/media file. For a tarball install the
+# binary must be on PATH (or rewrite Exec to an absolute path); inside an
+# AppImage, AppRun/desktop integration handles this.
+Exec=strandcut-app %f
+TryExec=strandcut-app
+Icon=strandcut
+Terminal=false
+Categories=AudioVideo;VideoEditing;
+Keywords=video;editor;timeline;剪辑;视频;时间线;
+# Project files are *.strandcut.json, registered as the custom type below
+# (a subclass of application/json -- see strandcut-mime.xml). Deliberately
+# NOT claiming plain application/json, so Strandcut does not become the
+# default handler for every .json file on the system.
+MimeType=application/x-strandcut-project;
+StartupNotify=true
+# Verify against the real WM_CLASS / app_id of the Slint binary before
+# release; adjust if it differs from the binary name.
+StartupWMClass=strandcut-app

@@ -1,0 +1,995 @@
+//! UI language: Simplified Chinese / English.
+//!
+//! Mechanism choice: a hand-maintained Rust string table
+//! injected into the Slint window as `t-*` properties, instead
+//! of Slint's `@tr` + gettext `.po` files. Reasons: most
+//! user-visible text is dynamic status messages built in Rust
+//! (file names, durations, percents), which the table formats
+//! with `{0}`/`{1}` placeholders in one place; a missing
+//! translation is a compile-time impossibility (every key has
+//! both languages in one macro row, and a unit test checks
+//! placeholder parity); and there is no extra build step
+//! (msgfmt/.po compilation) to keep working on Windows.
+//! Switching language re-pushes the `t-*` properties and
+//! refreshes dynamic labels, so it takes effect immediately.
+//!
+//! Scope: all GUI chrome (toolbar, transport, title/keyframe/
+//! transition/effect rows, canvas + export panels, recovery
+//! banner, status messages, native dialog titles, close
+//! prompt). Known error strings from session/core are mapped
+//! in [`localize_error`]; anything unmapped (ffmpeg/libav/OS
+//! error text, CLI output) stays in its original language —
+//! never blank, never a raw key.
+
+use std::path::{Path, PathBuf};
+
+/// A resolved UI language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Zh,
+}
+
+/// The user's language preference (persisted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LangPref {
+    /// Follow the system locale (zh* → Chinese, else English).
+    #[default]
+    System,
+    En,
+    Zh,
+}
+
+impl LangPref {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LangPref::System => "system",
+            LangPref::En => "en",
+            LangPref::Zh => "zh",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<LangPref> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "system" | "auto" => Some(LangPref::System),
+            "en" | "english" => Some(LangPref::En),
+            "zh" | "zh-cn" | "chinese" => Some(LangPref::Zh),
+            _ => None,
+        }
+    }
+
+    /// Combo-box index in the toolbar language picker.
+    pub fn combo_index(&self) -> i32 {
+        match self {
+            LangPref::System => 0,
+            LangPref::Zh => 1,
+            LangPref::En => 2,
+        }
+    }
+
+    pub fn from_combo_index(index: i32) -> LangPref {
+        match index {
+            1 => LangPref::Zh,
+            2 => LangPref::En,
+            _ => LangPref::System,
+        }
+    }
+
+    pub fn resolve(&self) -> Lang {
+        match self {
+            LangPref::En => Lang::En,
+            LangPref::Zh => Lang::Zh,
+            LangPref::System => system_lang(),
+        }
+    }
+}
+
+/// Pure system-language decision from locale name candidates
+/// (e.g. "zh_CN.UTF-8", "zh-Hans-CN", "en_US"): the first
+/// candidate that names a language decides; zh* → Chinese,
+/// anything else → English. Empty / "C" / "POSIX" candidates
+/// carry no language and are skipped.
+pub fn lang_from_locales<'a>(candidates: impl IntoIterator<Item = &'a str>) -> Lang {
+    for candidate in candidates {
+        let name = candidate.trim();
+        if name.is_empty() || name.eq_ignore_ascii_case("c") || name.eq_ignore_ascii_case("posix") {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        return if lower.starts_with("zh") {
+            Lang::Zh
+        } else {
+            Lang::En
+        };
+    }
+    Lang::En
+}
+
+/// System locale names for this process, most specific first.
+/// Unix: LC_ALL / LC_MESSAGES / LANG / LANGUAGE (colon list).
+/// Windows: the user default locale name from Win32
+/// `GetUserDefaultLocaleName` (e.g. "zh-CN") — the registry
+/// regional setting; env vars are still honored first so
+/// `LANG=zh_CN` works for testing on any platform.
+pub fn system_locale_candidates() -> Vec<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(var) {
+            if !value.trim().is_empty() {
+                candidates.push(value);
+            }
+        }
+    }
+    if let Ok(language) = std::env::var("LANGUAGE") {
+        candidates.extend(
+            language
+                .split(':')
+                .filter(|part| !part.trim().is_empty())
+                .map(str::to_string),
+        );
+    }
+    #[cfg(windows)]
+    if let Some(name) = windows_user_locale_name() {
+        candidates.push(name);
+    }
+    candidates
+}
+
+#[cfg(windows)]
+fn windows_user_locale_name() -> Option<String> {
+    // LOCALE_NAME_MAX_LENGTH is 85 UTF-16 code units.
+    let mut buffer = [0u16; 85];
+    // SAFETY: plain Win32 call writing into our stack buffer;
+    // returns the length including the NUL, or 0 on failure.
+    let len = unsafe {
+        extern "system" {
+            fn GetUserDefaultLocaleName(buffer: *mut u16, buffer_length: i32) -> i32;
+        }
+        GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32)
+    };
+    if len <= 1 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..(len as usize - 1)]))
+}
+
+pub fn system_lang() -> Lang {
+    let candidates = system_locale_candidates();
+    lang_from_locales(candidates.iter().map(String::as_str))
+}
+
+/// Per-user config directory, from environment values passed
+/// in (pure; [`user_config_dir`] feeds it real env). Windows:
+/// `%APPDATA%\Strandcut`; macOS: `~/Library/Application
+/// Support/Strandcut`; Linux: `$XDG_CONFIG_HOME/strandcut` or
+/// `~/.config/strandcut`.
+pub fn user_config_dir_from(
+    os: &str,
+    appdata: Option<&str>,
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    match os {
+        "windows" => appdata
+            .filter(|s| !s.is_empty())
+            .map(|appdata| PathBuf::from(appdata).join("Strandcut")),
+        "macos" => home
+            .filter(|s| !s.is_empty())
+            .map(|home| PathBuf::from(home).join("Library/Application Support/Strandcut")),
+        _ => {
+            if let Some(xdg) = xdg_config_home.filter(|s| !s.is_empty()) {
+                Some(PathBuf::from(xdg).join("strandcut"))
+            } else {
+                home.filter(|s| !s.is_empty())
+                    .map(|home| PathBuf::from(home).join(".config/strandcut"))
+            }
+        }
+    }
+}
+
+pub fn user_config_dir() -> Option<PathBuf> {
+    user_config_dir_from(
+        std::env::consts::OS,
+        std::env::var("APPDATA").ok().as_deref(),
+        std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+        std::env::var("HOME")
+            .ok()
+            .or_else(|| std::env::var("USERPROFILE").ok())
+            .as_deref(),
+    )
+    .map(strandcut_core::diag::prefer_existing_user_dir)
+}
+
+/// Preferences file inside the config dir (simple `key=value`
+/// lines; currently only `language=`).
+pub fn preferences_path() -> Option<PathBuf> {
+    user_config_dir().map(|dir| dir.join("preferences.txt"))
+}
+
+/// Parse the language preference from preferences-file text.
+/// Unknown/missing values fall back to `System`.
+pub fn parse_language_preference(text: &str) -> LangPref {
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("language=") {
+            if let Some(pref) = LangPref::parse(value) {
+                return pref;
+            }
+        }
+    }
+    LangPref::System
+}
+
+pub fn load_language_preference_from(path: &Path) -> LangPref {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_language_preference(&text),
+        Err(_) => LangPref::System,
+    }
+}
+
+pub fn load_language_preference() -> LangPref {
+    match preferences_path() {
+        Some(path) => load_language_preference_from(&path),
+        None => LangPref::System,
+    }
+}
+
+/// Persist the preference, preserving other `key=value` lines
+/// already in the file. Best-effort: failure is reported to
+/// the caller for a status note, never blocks the switch.
+pub fn save_language_preference_to(path: &Path, pref: LangPref) -> Result<(), String> {
+    let mut lines: Vec<String> = std::fs::read_to_string(path)
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.trim_start().starts_with("language="))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    lines.push(format!("language={}", pref.as_str()));
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(path, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
+pub fn save_language_preference(pref: LangPref) -> Result<(), String> {
+    let path = preferences_path().ok_or_else(|| "no config directory".to_string())?;
+    save_language_preference_to(&path, pref)
+}
+
+macro_rules! string_table {
+    ($( $key:ident => $en:expr, $zh:expr );* $(;)?) => {
+        /// Every user-visible GUI string, keyed. One macro row
+        /// carries both languages, so a key cannot exist in
+        /// only one language.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Key {
+            $( $key ),*
+        }
+
+        impl Key {
+            pub const ALL: &'static [Key] = &[ $( Key::$key ),* ];
+
+            fn pair(&self) -> (&'static str, &'static str) {
+                match self {
+                    $( Key::$key => ($en, $zh) ),*
+                }
+            }
+        }
+    };
+}
+
+string_table! {
+    // Toolbar / transport
+    New => "New", "新建";
+    Open => "Open…", "打开…";
+    ImportMedia => "Import media…", "导入素材…";
+    Save => "Save", "保存";
+    AddTitle => "Add title", "添加标题";
+    AddSubtitle => "Add subtitle", "添加字幕";
+    ImportSubtitles => "Import subtitles…", "导入字幕…";
+    ExportSubtitles => "Export subtitles…", "导出字幕…";
+    // Local AI auto-captions panel
+    AiCaptions => "Auto captions (AI)…", "自动字幕（AI）…";
+    AiCaptionsTitle => "Auto captions — local AI", "自动字幕 — 本地 AI";
+    AiModel => "Model", "模型";
+    AiLanguage => "Speech language", "语音语言";
+    AiLangAuto => "Auto-detect", "自动检测";
+    AiLangZh => "Chinese", "中文";
+    AiLangEn => "English", "英文";
+    AiScope => "Scope", "范围";
+    AiScopeTimeline => "Whole timeline (mixed audio)", "整条时间线（混音识别）";
+    AiScopeClip => "Selected clip", "选中片段";
+    AiModelReady => "Model downloaded ({0}). Recognition runs fully offline.", "模型已下载（{0}），识别完全离线运行。";
+    AiModelMissing => "Model not downloaded yet: {0} from Hugging Face (official whisper.cpp host), verified by SHA-256, stored in your user data folder. Nothing is uploaded.", "模型尚未下载：将从 Hugging Face（whisper.cpp 官方托管）下载 {0}，SHA-256 校验后存入用户数据目录，不上传任何内容。";
+    AiModelCorrupt => "Downloaded model is corrupt (wrong size) and will be re-downloaded.", "已下载模型损坏（大小不符），将重新下载。";
+    AiEngineMissing => "whisper-cli engine not found beside the app or on PATH; auto captions unavailable.", "未找到 whisper-cli 引擎（应用旁或 PATH），自动字幕不可用。";
+    AiDownloadAndGenerate => "Download & generate", "下载并生成";
+    AiGenerate => "Generate captions", "生成字幕";
+    AiCancel => "Cancel", "取消";
+    AiDeleteModel => "Delete model", "删除模型";
+    AiDownloading => "Downloading model… {0}%", "正在下载模型… {0}%";
+    AiVerifying => "Verifying model SHA-256…", "正在校验模型 SHA-256…";
+    AiExtracting => "Extracting audio…", "正在提取音频…";
+    AiRecognizing => "Recognizing speech… {0}%", "正在识别语音… {0}%";
+    AiDone => "Auto captions: added {0} subtitle cue(s), skipped {1} overlapping. One undo removes them.", "自动字幕：已添加 {0} 条字幕，跳过 {1} 条重叠。一次撤销可全部移除。";
+    AiFailed => "Auto captions failed: {0}", "自动字幕失败：{0}";
+    AiNoClipSelected => "Select a media clip first, or choose whole-timeline scope.", "请先选中一个媒体片段，或选择整条时间线范围。";
+    AiModelDeleted => "Model deleted. It can be downloaded again anytime.", "模型已删除，可随时重新下载。";
+    // Local AI tools panel (TTS / denoise / background removal)
+    AiTts => "Voiceover (AI)…", "AI 配音…";
+    AiDenoise => "Denoise clip (AI)…", "AI 降噪…";
+    AiMatte => "Remove background (AI)…", "AI 抠图…";
+    AiUpscale => "Upscale clip (AI)…", "AI 超分…";
+    AiStabilize => "Stabilize clip…", "视频稳定…";
+    AiTtsTitle => "Voiceover — local AI (Kokoro)", "AI 配音 — 本地 AI（Kokoro）";
+    AiDenoiseTitle => "Denoise — local AI (DPDFNet)", "AI 降噪 — 本地 AI（DPDFNet）";
+    AiMatteTitle => "Remove background — local AI (MODNet)", "AI 抠图 — 本地 AI（MODNet）";
+    AiUpscaleTitle => "Upscale — local AI (Real-ESRGAN)", "AI 超分 — 本地 AI（Real-ESRGAN）";
+    AiStabilizeTitle => "Stabilize — FFmpeg vidstab", "视频稳定 — FFmpeg vidstab";
+    AiTtsText => "Text", "配音文本";
+    AiTtsTextHint => "Text to speak (prefilled from the selected subtitle/title)", "要朗读的文本（已从选中字幕/标题预填）";
+    AiVoice => "Voice", "音色";
+    AiVoiceEn1 => "English female 1", "英文女声 1";
+    AiVoiceEn2 => "English female 2", "英文女声 2";
+    AiVoiceEn3 => "English female 3", "英文女声 3";
+    AiVoiceZhF => "Chinese female", "中文女声";
+    AiVoiceZhM => "Chinese male", "中文男声";
+    AiSpeed => "Speed", "语速";
+    AiStrength => "Strength", "降噪强度";
+    AiQuality => "Quality", "抠图质量";
+    AiQualityFast => "Fast (256px, ~0.2s/frame CPU)", "快速（256px，CPU 约 0.2 秒/帧）";
+    AiQualityBalanced => "Balanced (384px)", "均衡（384px）";
+    AiQualityBest => "Quality (512px, ~0.6s/frame CPU)", "高质量（512px，CPU 约 0.6 秒/帧）";
+    AiUpscaleScale => "Scale", "放大倍数";
+    AiScale2x => "2x (recommended)", "2 倍（推荐）";
+    AiScale4x => "4x (slow on CPU)", "4 倍（CPU 很慢）";
+    AiUpscaleHint => "CPU inference is slow: short clips only. Video output is capped at 3840px long side; alpha is flattened to black.", "CPU 推理慢，仅建议短片段。视频输出长边上限 3840px；透明通道会压成黑底。";
+    AiSmoothStrength => "Smoothing", "平滑强度";
+    AiStabilizeMode => "Edges", "边缘处理";
+    AiModeCrop => "Crop / zoom in (no black borders)", "裁剪放大（无黑边）";
+    AiModeBlack => "Keep frame (black borders)", "保留画幅（黑边）";
+    AiStabilizeHint => "Two-pass vidstab analysis of the selected clip; audio is kept. No model download needed.", "对选中片段做 vidstab 两遍分析，保留音频，无需下载模型。";
+    AiVidstabReady => "vidstab filters available in ffmpeg. Runs fully offline.", "ffmpeg 已含 vidstab 滤镜，完全离线运行。";
+    AiVidstabMissing => "ffmpeg has no vidstab filters (needs a GPL build with libvidstab, e.g. BtbN win64-gpl); stabilization is unavailable.", "ffmpeg 无 vidstab 滤镜（需带 libvidstab 的 GPL 构建，如 BtbN win64-gpl），视频稳定不可用。";
+    AiToolModelMissing => "Model not downloaded yet: {0} from the official source, verified by SHA-256, stored in your user data folder. Nothing is uploaded.", "模型尚未下载：将从官方源下载 {0}，SHA-256 校验后存入用户数据目录，不上传任何内容。";
+    AiToolModelReady => "Model downloaded ({0}). Runs fully offline.", "模型已下载（{0}），完全离线运行。";
+    AiSherpaMissing => "sherpa-onnx engine not found beside the app or on PATH; this AI tool is unavailable.", "未找到 sherpa-onnx 引擎（应用旁或 PATH），此 AI 工具不可用。";
+    AiOrtMissing => "ONNX Runtime library not found beside the app; background removal is unavailable.", "未找到 ONNX Runtime 库（应用旁），抠图不可用。";
+    AiDownloadAndRun => "Download & run", "下载并运行";
+    AiRun => "Run", "运行";
+    AiWorking => "Working… {0}", "处理中… {0}";
+    AiTtsDone => "Voiceover added at {0}s ({1}s). One undo removes it.", "配音已添加到 {0} 秒处（时长 {1} 秒），一次撤销可移除。";
+    AiDenoiseDone => "Denoised clip source replaced (original file kept). One undo restores it.", "已替换为降噪后的素材（原文件保留），一次撤销可恢复。";
+    AiMatteDone => "Background removed; alpha clip replaced the source (original kept). One undo restores it.", "抠图完成，带透明通道的片段已替换原素材（原文件保留），一次撤销可恢复。";
+    AiUpscaleDone => "Upscaled clip source replaced (original file kept). One undo restores it.", "已替换为超分后的素材（原文件保留），一次撤销可恢复。";
+    AiStabilizeDone => "Stabilized clip source replaced (original file kept). One undo restores it.", "已替换为稳定后的素材（原文件保留），一次撤销可恢复。";
+    AiToolFailed => "AI tool failed: {0}", "AI 工具失败：{0}";
+    AiSelectMediaClip => "Select a video, audio or image clip first.", "请先选中一个视频、音频或图片片段。";
+    AiTtsEmptyText => "Enter the text to speak first.", "请先输入要朗读的文本。";
+    Canvas => "Canvas", "画布";
+    ExportMp4 => "Export MP4…", "导出 MP4…";
+    CancelExport => "Cancel export", "取消导出";
+    Undo => "Undo", "撤销";
+    Redo => "Redo", "重做";
+    Language => "Language", "语言";
+    LangSystem => "System", "跟随系统";
+    RecoverAutosave => "Recover autosave", "恢复自动保存";
+    Dismiss => "Dismiss", "忽略";
+    Play => "Play", "播放";
+    Pause => "Pause", "暂停";
+    Split => "Split (S)", "分割 (S)";
+    Delete => "Delete", "删除";
+    RippleDelete => "Ripple delete", "波纹删除";
+    ProxyOn => "Proxy: On", "代理：开";
+    ProxyOff => "Proxy: Off", "代理：关";
+    ClearProxies => "Clear proxies", "清理代理";
+    Opacity => "Opacity", "不透明度";
+    Fit => "Fit", "适应";
+    Snap => "Snapping", "吸附";
+    ZoomIn => "Zoom in", "放大";
+    ZoomOut => "Zoom out", "缩小";
+    // Layout panes (library / preview / inspector / timeline)
+    MediaLibrary => "Media library", "素材库";
+    Inspector => "Inspector", "属性";
+    LibraryEmpty => "No media yet. Import a file to start.", "暂无素材，导入文件开始剪辑。";
+    LibraryHint => "Click an item to append it to the timeline.", "点击素材将其追加到时间线。";
+    InspectorEmpty => "Select a clip to edit its properties.", "选中片段后在此编辑属性。";
+    JumpStart => "Go to start", "跳到开头";
+    JumpEnd => "Go to end", "跳到结尾";
+    // Title editor row
+    TitleLabel => "Title:", "标题：";
+    SubtitleLabel => "Subtitle:", "字幕：";
+    SubtitlePlaceholder => "Subtitle text", "字幕文字";
+    SubtitleDefault => "Subtitle", "字幕";
+    ApplySubtitle => "Apply subtitle", "应用字幕";
+    TitlePlaceholder => "Title text", "标题文字";
+    TitleDefault => "Title", "标题";
+    Size => "Size", "字号";
+    ColorWhite => "White", "白色";
+    ColorYellow => "Yellow", "黄色";
+    ColorBlack => "Black", "黑色";
+    ColorRed => "Red", "红色";
+    ColorCyan => "Cyan", "青色";
+    AnchorTop => "Top", "顶部";
+    AnchorCenter => "Center", "居中";
+    AnchorBottom => "Bottom", "底部";
+    ApplyTitle => "Apply title", "应用标题";
+    // P1 keyframe / transition / effect rows
+    Keyframes => "Keyframes", "关键帧";
+    PropOpacity => "Opacity", "不透明度";
+    PropScale => "Scale", "缩放";
+    PropOffsetX => "Offset X", "X 偏移";
+    PropOffsetY => "Offset Y", "Y 偏移";
+    PropVolume => "Volume", "音量";
+    PropSpeed => "Speed", "速度";
+    Speed => "Speed", "变速";
+    SpeedNote => "Constant speed keeps the source span (2x = half duration) and clears the speed curve; audio pitch is preserved.", "恒定变速保持源素材跨度（2x = 时长减半）并清除速度曲线；音频保调。";
+    AddKeyframe => "◆ Add at playhead", "◆ 在播放头添加";
+    DeleteKeyframe => "Delete ◆", "删除 ◆";
+    Scale => "Scale", "缩放";
+    Volume => "Volume", "音量";
+    Transition => "Transition", "转场";
+    TransitionNone => "None", "无";
+    TransitionCrossfade => "Crossfade", "交叉淡化";
+    TransitionDip => "Dip to black", "淡入淡出";
+    Effects => "Effects", "特效";
+    AddBrightness => "+ Brightness", "+ 亮度";
+    AddContrast => "+ Contrast", "+ 对比度";
+    AddSaturation => "+ Saturation", "+ 饱和度";
+    AddBlur => "+ Blur", "+ 模糊";
+    EffectBrightness => "brightness", "亮度";
+    EffectContrast => "contrast", "对比度";
+    EffectSaturation => "saturation", "饱和度";
+    EffectBlur => "blur", "模糊";
+    // Track headers / badges (display mapping of stored names)
+    TrackTitles => "Titles", "标题轨";
+    TrackSubtitles => "Subtitles", "字幕轨";
+    TrackNumbered => "Track {0}", "轨道 {0}";
+    ProxyBadgeGenerating => "proxy…", "代理生成中…";
+    ProxyBadgeReady => "proxy", "代理";
+    ProxyBadgeFailed => "proxy failed", "代理失败";
+    // Canvas panel
+    CanvasSettings => "Canvas settings", "画布设置";
+    Preset => "Preset", "预设";
+    Custom => "Custom", "自定义";
+    PresetVertical => "vertical", "竖屏";
+    PresetSquare => "square", "方形";
+    Width => "Width", "宽度";
+    Height => "Height", "高度";
+    FrameRate => "Frame rate", "帧率";
+    FpsCustomPlaceholder => "fps (custom allowed)", "帧率（可自定义）";
+    CanvasNote => "Width/height must be even (H.264 yuv420p), 16–7680. Titles keep canvas-relative position and font size.",
+        "宽高必须为偶数（H.264 yuv420p），范围 16–7680。标题保持相对画布的位置与字号。";
+    MatchFirstMedia => "Match first media", "匹配首个素材";
+    Cancel => "Cancel", "取消";
+    ApplyCanvas => "Apply canvas", "应用画布";
+    // Export panel
+    ExportSettings => "Export settings", "导出设置";
+    Resolution => "Resolution", "分辨率";
+    FollowCanvas => "Follow canvas", "跟随画布";
+    Res720 => "720p (short side 720)", "720p（短边 720）";
+    Res1080 => "1080p (short side 1080)", "1080p（短边 1080）";
+    Res4k => "4K (short side 2160)", "4K（短边 2160）";
+    QualityCrf => "Quality CRF", "质量 CRF";
+    CrfNote => "Lower CRF = higher quality, larger file. The slider is in H.264 scale; AV1 maps it +12.",
+        "CRF 越低画质越高、文件越大。滑杆为 H.264 尺度；AV1 自动映射 +12。";
+    Codec => "Codec", "编码格式";
+    Subtitles => "Subtitles", "字幕";
+    SubtitleBurn => "Burn into video", "烧录到画面";
+    SubtitleEmbed => "Embed subtitle stream (mov_text)", "内嵌字幕流 (mov_text)";
+    SubtitleBoth => "Burn + embed", "烧录 + 内嵌";
+    SubtitleNone => "Do not include", "不包含字幕";
+    Encoder => "Encoder", "编码器";
+    SoftwareEncoder => "Software (libx264)", "软件编码 (libx264)";
+    SoftwareEncoderHevc => "Software (libx265)", "软件编码 (libx265)";
+    SoftwareEncoderAv1 => "Software (libsvtav1)", "软件编码 (libsvtav1)";
+    AudioBitrate => "Audio bitrate", "音频码率";
+    Close => "Close", "关闭";
+    Export => "Export…", "导出…";
+    Exporting => "Exporting…", "导出中…";
+    ExportEstimate => "Output {0}×{1} @ {2}fps · rough size estimate ≈ {3} (CRF is a quality target; actual size depends on content)",
+        "输出 {0}×{1} @ {2}fps · 文件大小粗估 ≈ {3}（CRF 是质量目标，实际大小取决于内容）";
+    ExportNoteLibav => "Hardware encoders (NVENC/QuickSync/AMF) are probed at export; if unavailable the export fails with a fallback hint instead of silently switching.",
+        "硬件编码器（NVENC/QuickSync/AMF）导出时探测；不可用时导出会报错并提示回退，不会静默切换。";
+    ExportNoteDefault => "Default build (ffmpeg subprocess): codec, subtitles, constant speed, resolution, frame rate, CRF and audio bitrate apply; hardware encoders and speed curves need the libav build.",
+        "默认构建（ffmpeg 子进程）：编码格式、字幕、恒定变速、分辨率、帧率、CRF、音频码率生效；硬件编码与速度曲线需 libav 构建。";
+    // Labels / status messages
+    Ready => "Ready", "就绪";
+    Untitled => "Untitled", "未命名";
+    NoClipSelected => "No clip selected", "未选中片段";
+    NoClipAtPlayhead => "No clip at playhead", "播放头处无片段";
+    SelectedClip => "Selected: {0} ({1}s at {2}s)", "已选中：{0}（{1} 秒，位于 {2} 秒）";
+    RecoveryFound => "Newer autosave found: {0}", "发现较新的自动保存：{0}";
+    Welcome => "Import media to begin. Space = play/pause, S = split, drag clips to move/trim (Alt = no snap), Shift+wheel = scroll.",
+        "导入素材开始剪辑。空格 = 播放/暂停，S = 分割，拖动片段移动/裁剪（Alt = 关闭吸附），Shift+滚轮 = 横向滚动。";
+    RecoveryHint => "A newer autosave was found — recover it from the banner above.",
+        "发现较新的自动保存——可用上方横幅恢复。";
+    Autosaved => "Autosaved recovery file.", "已自动保存恢复文件。";
+    AutosaveFailed => "Autosave failed: {0}", "自动保存失败：{0}";
+    ProxiesReady => "Proxies ready — preview now uses proxy media.",
+        "代理已就绪——预览改用代理素材。";
+    ProxiesSomeFailed => "Some proxies failed to generate — preview uses original media for those.",
+        "部分代理生成失败——这些素材预览使用原文件。";
+    NewProject => "New project.", "已新建项目。";
+    OpenedRecovery => "Opened project — a newer autosave is available above.",
+        "项目已打开——上方有较新的自动保存可恢复。";
+    Opened => "Opened {0}", "已打开 {0}";
+    Imported => "Imported {0} file(s).", "已导入 {0} 个文件。";
+    ExportRunning => "Export already running…", "导出已在进行…";
+    ExportingFile => "Exporting {0} …", "正在导出 {0} …";
+    ExportingProgress => "Exporting {0} … {1}%", "正在导出 {0} … {1}%";
+    Exported => "Exported {0}", "已导出 {0}";
+    CancellingExport => "Cancelling export…", "正在取消导出…";
+    CanvasApplied => "Canvas {0}×{1} @ {2}fps (undoable).",
+        "画布已设为 {0}×{1} @ {2}fps（可撤销）。";
+    CanvasMatched => "Canvas matched to first media: {0}×{1} @ {2}fps.",
+        "画布已匹配首个素材：{0}×{1} @ {2}fps。";
+    NothingToChange => "Nothing to change.", "没有可更改的内容。";
+    Undone => "Undo.", "已撤销。";
+    NothingUndo => "Nothing to undo.", "没有可撤销的操作。";
+    Redone => "Redo.", "已重做。";
+    NothingRedo => "Nothing to redo.", "没有可重做的操作。";
+    NothingToPlay => "Nothing to play yet — import media first.",
+        "暂无可播放内容——请先导入素材。";
+    NothingPlayable => "Nothing playable on visible tracks.",
+        "可见轨道上没有可播放的片段。";
+    PlayingNoAudio => "Playing without audio ({0}).", "无音频播放（{0}）。";
+    SplitDone => "Split at playhead.", "已在播放头处分割。";
+    Deleted => "Deleted selected clip.", "已删除选中片段。";
+    RippleDeleted => "Ripple-deleted selected clip (later clips shifted).",
+        "已波纹删除选中片段（后续片段已前移）。";
+    TitleAdded => "Title added at playhead — edit it in the inspector.",
+        "已在播放头处添加标题——在属性栏编辑。";
+    SubtitleAdded => "Subtitle added at playhead — edit it in the inspector.",
+        "已在播放头处添加字幕——在属性栏编辑。";
+    SubtitlesImported => "Imported {0} subtitle cue(s), skipped {1} (overlap or unparsable).",
+        "已导入 {0} 条字幕，跳过 {1} 条（重叠或无法解析）。";
+    SubtitlesExported => "Exported {0} subtitle cue(s) to {1}",
+        "已导出 {0} 条字幕到 {1}";
+    NoSubtitles => "No subtitles to export yet.", "暂无字幕可导出。";
+    SpeedSet => "Speed {0}x (duration {1}s).", "速度 {0}x（时长 {1} 秒）。";
+    ProxiesOnMsg => "Proxies on — high-resolution media will generate proxies in the background.",
+        "代理已开启——高分辨率素材将在后台生成代理。";
+    ProxiesOffMsg => "Proxies off — preview uses original media.",
+        "代理已关闭——预览使用原素材。";
+    ProxyCacheCleared => "Proxy cache cleared ({0} MB freed). Toggle Proxy off/on to regenerate.",
+        "代理缓存已清理（释放 {0} MB）。关闭再开启代理可重新生成。";
+    Recovered => "Recovered autosave. Save to keep it.", "已恢复自动保存，保存后保留。";
+    RecoveryDismissed => "Autosave recovery dismissed.", "已忽略自动保存恢复。";
+    TitleUpdated => "Title updated.", "标题已更新。";
+    SubtitleUpdated => "Subtitle updated.", "字幕已更新。";
+    MoveStatus => "Move: starts {0}s, duration {1}s{2}", "移动：起始 {0} 秒，时长 {1} 秒{2}";
+    OtherTrack => " (other track)", "（其他轨道）";
+    TrimStatus => "Trim: {0}s .. {1}s (duration {2}s)", "裁剪：{0} 秒 .. {1} 秒（时长 {2} 秒）";
+    ClipMoved => "Clip moved.", "片段已移动。";
+    ClipTrimmed => "Clip trimmed.", "片段已裁剪。";
+    DragCancelled => "Drag cancelled.", "拖动已取消。";
+    Saved => "Saved {0}", "已保存 {0}";
+    PreviewLoadFailed => "could not load preview frame: {0}", "无法加载预览帧：{0}";
+    LanguageSet => "Language: {0}", "语言：{0}";
+    // Native dialogs
+    UnsavedTitle => "Unsaved changes", "未保存的更改";
+    UnsavedDesc => "Save changes before closing?", "关闭前保存更改吗？";
+    DialogOpenProject => "Open Strandcut project", "打开 Strandcut 项目";
+    DialogImport => "Import media", "导入素材";
+    DialogExport => "Export MP4", "导出 MP4";
+    DialogSave => "Save Strandcut project", "保存 Strandcut 项目";
+    DialogImportSubtitles => "Import subtitles (SRT / WebVTT)", "导入字幕（SRT / WebVTT）";
+    DialogExportSubtitles => "Export subtitles", "导出字幕";
+    FilterProject => "Strandcut project", "Strandcut 项目";
+    FilterMedia => "Media", "媒体文件";
+    FilterMp4 => "MP4 video", "MP4 视频";
+    FilterSubtitles => "Subtitles (SRT / WebVTT)", "字幕文件 (SRT / WebVTT)";
+    // Mapped error messages (session/core/settings)
+    ErrNoClipSelected => "no clip selected", "未选中片段";
+    ErrNoRecovery => "no recovery pending", "没有待恢复的自动保存";
+    ErrNoVideoMatch => "no video in the media library to match", "素材库中没有可匹配的视频";
+    ErrNoVideoSize => "{0} has no video size", "{0} 没有视频尺寸";
+    ErrNoTimeline => "project has no active timeline", "项目没有活动时间线";
+    ErrNoPathSaveAs => "project has no path yet; use Save As", "项目尚未保存，请使用另存为";
+    ErrNoTracks => "timeline has no tracks", "时间线没有轨道";
+    ErrNoDuration => "could not determine duration of {0}", "无法确定 {0} 的时长";
+    ErrTransitionTooLong => "transition {0}s is longer than the previous clip ({1}s)",
+        "转场 {0} 秒长于前一片段（{1} 秒）";
+    ErrTransitionNeedsPrev => "transition needs a previous clip ending exactly at this clip's start",
+        "转场需要前一片段恰好在本片段起始处结束";
+    ErrNoClipSplit => "no clip under the playhead to split", "播放头下没有可分割的片段";
+    ErrNotTitle => "selected clip is not a title", "选中片段不是标题";
+    ErrSpeedKind => "speed applies to video/audio clips", "变速仅适用于视频/音频片段";
+    ErrSpeedOverlap => "slower speed would overlap the next clip", "变慢后会与下一片段重叠，请先留出空间";
+    ErrSubtitleOnMediaTrack => "subtitle clips cannot go on the {0} track", "字幕片段不能放在{0}上";
+    ErrTargetTrack => "target track does not exist", "目标轨道不存在";
+    ErrTitleOnMediaTrack => "title clips cannot go on the {0} track", "标题片段不能放在{0}上";
+    ErrMediaOnTitleTrack => "media clips cannot go on the {0} track", "媒体片段不能放在{0}上";
+    ErrWidthWhole => "Width must be a whole number", "宽度必须是整数";
+    ErrHeightWhole => "Height must be a whole number", "高度必须是整数";
+    ErrFpsNumber => "Frame rate must be a number", "帧率必须是数字";
+    ErrCanvasDimRange => "canvas {0} {1} out of range {2}..={3}", "画布{0} {1} 超出范围 {2}..={3}";
+    ErrCanvasDimOdd => "canvas {0} {1} is odd; H.264 yuv420p needs even dimensions",
+        "画布{0} {1} 为奇数；H.264 yuv420p 需要偶数尺寸";
+    ErrCanvasFpsRange => "canvas fps {0} out of range {1}..={2}",
+        "画布帧率 {0} 超出范围 {1}..={2}";
+    DimWidth => "width", "宽度";
+    DimHeight => "height", "高度";
+    ErrInvalidEdit => "invalid edit: {0}", "无效编辑：{0}";
+    ErrClipNotFound => "clip {0} not found", "找不到片段 {0}";
+    ErrTrackNotFound => "track {0} not found", "找不到轨道 {0}";
+    ErrTimelineNotFound => "timeline {0} not found", "找不到时间线 {0}";
+    ErrMediaNotFound => "media item {0} not found", "找不到素材 {0}";
+}
+
+/// Look up a string. Missing translations cannot happen (see
+/// module docs); English is the fallback by construction.
+pub fn tr(lang: Lang, key: Key) -> &'static str {
+    let (en, zh) = key.pair();
+    match lang {
+        Lang::En => en,
+        Lang::Zh => {
+            if zh.is_empty() {
+                en
+            } else {
+                zh
+            }
+        }
+    }
+}
+
+/// Look up and substitute `{0}`, `{1}`, … placeholders.
+pub fn trf(lang: Lang, key: Key, args: &[&str]) -> String {
+    let mut out = tr(lang, key).to_string();
+    for (index, arg) in args.iter().enumerate() {
+        out = out.replace(&format!("{{{index}}}"), arg);
+    }
+    out
+}
+
+/// Display name for a stored track name: the built-in defaults
+/// localize, user-named tracks pass through untouched.
+pub fn track_display_name(lang: Lang, stored: &str) -> String {
+    if stored == "Titles" {
+        return tr(lang, Key::TrackTitles).to_string();
+    }
+    if stored == "Subtitles" {
+        return tr(lang, Key::TrackSubtitles).to_string();
+    }
+    if let Some(number) = stored.strip_prefix("Track ") {
+        if number.chars().all(|c| c.is_ascii_digit()) && !number.is_empty() {
+            return trf(lang, Key::TrackNumbered, &[number]);
+        }
+    }
+    stored.to_string()
+}
+
+/// Proxy badge text for a media-layer badge token.
+pub fn proxy_badge(lang: Lang, token: &str) -> String {
+    match token {
+        "proxy…" => tr(lang, Key::ProxyBadgeGenerating).to_string(),
+        "proxy" => tr(lang, Key::ProxyBadgeReady).to_string(),
+        "proxy failed" => tr(lang, Key::ProxyBadgeFailed).to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Effect row label for a core effect kind label token.
+pub fn effect_label(lang: Lang, token: &str) -> String {
+    match token {
+        "brightness" => tr(lang, Key::EffectBrightness).to_string(),
+        "contrast" => tr(lang, Key::EffectContrast).to_string(),
+        "saturation" => tr(lang, Key::EffectSaturation).to_string(),
+        "blur" => tr(lang, Key::EffectBlur).to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn dim_name(lang: Lang, token: &str) -> &'static str {
+    match token {
+        "width" => tr(lang, Key::DimWidth),
+        "height" => tr(lang, Key::DimHeight),
+        _ => "",
+    }
+}
+
+/// Map a known English error message (session/core/settings)
+/// to the UI language. Unmapped messages — ffmpeg/libav/OS
+/// error text with embedded paths and codes — pass through
+/// unchanged rather than being mangled or hidden.
+pub fn localize_error(lang: Lang, message: &str) -> String {
+    if lang == Lang::En {
+        return message.to_string();
+    }
+    let exact: &[(&str, Key)] = &[
+        ("no clip selected", Key::ErrNoClipSelected),
+        ("no recovery pending", Key::ErrNoRecovery),
+        (
+            "no video in the media library to match",
+            Key::ErrNoVideoMatch,
+        ),
+        ("project has no active timeline", Key::ErrNoTimeline),
+        ("project has no path yet; use Save As", Key::ErrNoPathSaveAs),
+        ("timeline has no tracks", Key::ErrNoTracks),
+        ("no clip under the playhead to split", Key::ErrNoClipSplit),
+        ("selected clip is not a title", Key::ErrNotTitle),
+        ("speed applies to video/audio clips", Key::ErrSpeedKind),
+        (
+            "slower speed would overlap the next clip",
+            Key::ErrSpeedOverlap,
+        ),
+        ("target track does not exist", Key::ErrTargetTrack),
+        ("Width must be a whole number", Key::ErrWidthWhole),
+        ("Height must be a whole number", Key::ErrHeightWhole),
+        ("Frame rate must be a number", Key::ErrFpsNumber),
+    ];
+    for (english, key) in exact {
+        if message == *english {
+            return tr(lang, *key).to_string();
+        }
+    }
+    // Canvas panel errors append the bounds restatement; map
+    // the core part and keep the suffix readable.
+    if let Some(rest) = message.strip_prefix("canvas ") {
+        if let Some(mapped) = localize_canvas_error(lang, rest) {
+            return mapped;
+        }
+    }
+    if let Some(rest) = message.strip_prefix("invalid edit: ") {
+        let inner = localize_error(lang, rest);
+        return trf(lang, Key::ErrInvalidEdit, &[&inner]);
+    }
+    for (prefix, key) in [
+        ("clip ", Key::ErrClipNotFound),
+        ("track ", Key::ErrTrackNotFound),
+        ("timeline ", Key::ErrTimelineNotFound),
+        ("media item ", Key::ErrMediaNotFound),
+    ] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            if let Some(id) = rest.strip_suffix(" not found") {
+                return trf(lang, key, &[id]);
+            }
+        }
+    }
+    if let Some(path) = message.strip_suffix(" has no video size") {
+        return trf(lang, Key::ErrNoVideoSize, &[path]);
+    }
+    if let Some(path) = message.strip_prefix("could not determine duration of ") {
+        return trf(lang, Key::ErrNoDuration, &[path]);
+    }
+    if message == "transition needs a previous clip ending exactly at this clip's start" {
+        return tr(lang, Key::ErrTransitionNeedsPrev).to_string();
+    }
+    if let Some(rest) = message.strip_prefix("transition ") {
+        // "1.50s is longer than the previous clip (1.00s)"
+        if let Some((duration, tail)) = rest.split_once("s is longer than the previous clip (") {
+            if let Some(previous) = tail.strip_suffix("s)") {
+                return trf(lang, Key::ErrTransitionTooLong, &[duration, previous]);
+            }
+        }
+    }
+    for (kind, key) in [
+        ("title", Key::ErrTitleOnMediaTrack),
+        ("subtitle", Key::ErrSubtitleOnMediaTrack),
+        ("media", Key::ErrMediaOnTitleTrack),
+    ] {
+        if let Some(rest) = message.strip_prefix(&format!("{kind} clips cannot go on the ")) {
+            if let Some(track) = rest.strip_suffix(" track") {
+                let track = track_display_name(lang, track);
+                return trf(lang, key, &[&track]);
+            }
+        }
+    }
+    message.to_string()
+}
+
+fn localize_canvas_error(lang: Lang, rest: &str) -> Option<String> {
+    // rest: "width 1919 is odd; H.264 yuv420p needs even
+    // dimensions (width/height even, 16..=7680; fps 1..=240)"
+    // or "fps 0 out of range 1..=240 (...)" etc. The trailing
+    // parenthetical restatement is dropped: the mapped message
+    // already states the rule.
+    let core = rest.split(" (width/height even").next().unwrap_or(rest);
+    let mut parts = core.splitn(3, ' ');
+    let subject = parts.next()?;
+    let value = parts.next()?;
+    let tail = parts.next()?;
+    if subject == "fps" {
+        let range = tail.strip_prefix("out of range ")?;
+        let (lo, hi) = range.split_once("..=")?;
+        return Some(trf(lang, Key::ErrCanvasFpsRange, &[value, lo, hi]));
+    }
+    let dim = dim_name(lang, subject);
+    if dim.is_empty() {
+        return None;
+    }
+    if tail.starts_with("is odd") {
+        return Some(trf(lang, Key::ErrCanvasDimOdd, &[dim, value]));
+    }
+    if let Some(range) = tail.strip_prefix("out of range ") {
+        let (lo, hi) = range.split_once("..=")?;
+        return Some(trf(lang, Key::ErrCanvasDimRange, &[dim, value, lo, hi]));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placeholders(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('{') {
+            let Some(end) = rest[start..].find('}') else {
+                break;
+            };
+            found.push(rest[start..=start + end].to_string());
+            rest = &rest[start + end + 1..];
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn table_complete_and_placeholders_match() {
+        assert!(Key::ALL.len() > 100);
+        for key in Key::ALL {
+            let (en, zh) = key.pair();
+            assert!(!en.trim().is_empty(), "{key:?} missing English");
+            assert!(!zh.trim().is_empty(), "{key:?} missing Chinese");
+            assert_eq!(
+                placeholders(en),
+                placeholders(zh),
+                "{key:?} placeholder mismatch: {en:?} vs {zh:?}"
+            );
+            // Chinese must actually be translated, not a copy
+            // of the English (brand/format-only strings exempt).
+            if en.chars().any(|c| c.is_ascii_alphabetic()) && !en.contains("Strandcut") {
+                assert_ne!(en, zh, "{key:?} Chinese is untranslated");
+            }
+        }
+    }
+
+    #[test]
+    fn format_substitutes_placeholders() {
+        assert_eq!(trf(Lang::Zh, Key::Imported, &["3"]), "已导入 3 个文件。");
+        assert_eq!(
+            trf(Lang::En, Key::Saved, &["/tmp/a.json"]),
+            "Saved /tmp/a.json"
+        );
+        assert_eq!(tr(Lang::Zh, Key::RippleDelete), "波纹删除");
+        assert_eq!(tr(Lang::En, Key::RippleDelete), "Ripple delete");
+    }
+
+    #[test]
+    fn system_language_decision() {
+        assert_eq!(lang_from_locales(["zh_CN.UTF-8"]), Lang::Zh);
+        assert_eq!(lang_from_locales(["zh-Hans-CN"]), Lang::Zh);
+        assert_eq!(lang_from_locales(["ZH"]), Lang::Zh);
+        assert_eq!(lang_from_locales(["en_US.UTF-8"]), Lang::En);
+        assert_eq!(lang_from_locales(["ja_JP"]), Lang::En);
+        assert_eq!(lang_from_locales(["", "C", "zh_TW"]), Lang::Zh);
+        assert_eq!(lang_from_locales(["C.UTF-8"]), Lang::En);
+        assert_eq!(lang_from_locales([] as [&str; 0]), Lang::En);
+        // First real language wins (LC_ALL beats LANG).
+        assert_eq!(lang_from_locales(["en_US", "zh_CN"]), Lang::En);
+    }
+
+    #[test]
+    fn preference_parse_and_combo_round_trip() {
+        for pref in [LangPref::System, LangPref::En, LangPref::Zh] {
+            assert_eq!(LangPref::parse(pref.as_str()), Some(pref));
+            assert_eq!(LangPref::from_combo_index(pref.combo_index()), pref);
+        }
+        assert_eq!(parse_language_preference("language=zh\n"), LangPref::Zh);
+        assert_eq!(
+            parse_language_preference("# comment\nother=1\nlanguage=en\n"),
+            LangPref::En
+        );
+        assert_eq!(parse_language_preference(""), LangPref::System);
+        assert_eq!(parse_language_preference("language=xx\n"), LangPref::System);
+    }
+
+    #[test]
+    fn config_dir_per_platform() {
+        assert_eq!(
+            user_config_dir_from("windows", Some(r"C:\Users\u\AppData\Roaming"), None, None),
+            Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("Strandcut"))
+        );
+        assert_eq!(
+            user_config_dir_from("macos", None, None, Some("/Users/u")),
+            Some(PathBuf::from(
+                "/Users/u/Library/Application Support/Strandcut"
+            ))
+        );
+        assert_eq!(
+            user_config_dir_from("linux", None, Some("/home/u/.config"), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/strandcut"))
+        );
+        assert_eq!(
+            user_config_dir_from("linux", None, None, Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/strandcut"))
+        );
+        assert_eq!(user_config_dir_from("windows", None, None, None), None);
+    }
+
+    #[test]
+    fn preference_persistence_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "strandcut-i18n-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("nested/preferences.txt");
+        // Missing file → System.
+        assert_eq!(load_language_preference_from(&path), LangPref::System);
+        save_language_preference_to(&path, LangPref::Zh).unwrap();
+        assert_eq!(load_language_preference_from(&path), LangPref::Zh);
+        // Other keys survive a rewrite.
+        std::fs::write(&path, "other=keep\nlanguage=zh\n").unwrap();
+        save_language_preference_to(&path, LangPref::En).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("other=keep"), "{text}");
+        assert_eq!(load_language_preference_from(&path), LangPref::En);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn error_mapping_covers_known_and_passes_unknown() {
+        assert_eq!(localize_error(Lang::Zh, "no clip selected"), "未选中片段");
+        assert_eq!(
+            localize_error(Lang::Zh, "invalid edit: clip 7 not found"),
+            "无效编辑：找不到片段 7"
+        );
+        assert_eq!(
+            localize_error(
+                Lang::Zh,
+                "canvas width 1919 is odd; H.264 yuv420p needs even dimensions \
+                 (width/height even, 16..=7680; fps 1..=240)"
+            ),
+            "画布宽度 1919 为奇数；H.264 yuv420p 需要偶数尺寸"
+        );
+        assert_eq!(
+            localize_error(
+                Lang::Zh,
+                "transition 1.50s is longer than the previous clip (1.00s)"
+            ),
+            "转场 1.50 秒长于前一片段（1.00 秒）"
+        );
+        assert_eq!(
+            localize_error(Lang::Zh, "media clips cannot go on the Titles track"),
+            "媒体片段不能放在标题轨上"
+        );
+        // Unmapped (ffmpeg/OS text) passes through, never blank.
+        let raw = "ffmpeg exited with code 1: Invalid argument";
+        assert_eq!(localize_error(Lang::Zh, raw), raw);
+        // English is identity.
+        assert_eq!(
+            localize_error(Lang::En, "no clip selected"),
+            "no clip selected"
+        );
+    }
+
+    #[test]
+    fn track_and_badge_display_names() {
+        assert_eq!(track_display_name(Lang::Zh, "Titles"), "标题轨");
+        assert_eq!(track_display_name(Lang::Zh, "Subtitles"), "字幕轨");
+        assert_eq!(
+            localize_error(Lang::Zh, "subtitle clips cannot go on the Track 1 track"),
+            "字幕片段不能放在轨道 1上"
+        );
+        assert_eq!(
+            localize_error(Lang::Zh, "slower speed would overlap the next clip"),
+            "变慢后会与下一片段重叠，请先留出空间"
+        );
+        assert_eq!(track_display_name(Lang::Zh, "Track 2"), "轨道 2");
+        assert_eq!(track_display_name(Lang::Zh, "My B-roll"), "My B-roll");
+        assert_eq!(track_display_name(Lang::En, "Track 2"), "Track 2");
+        assert_eq!(proxy_badge(Lang::Zh, "proxy failed"), "代理失败");
+        assert_eq!(effect_label(Lang::Zh, "saturation"), "饱和度");
+    }
+}

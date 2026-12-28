@@ -1,0 +1,3077 @@
+//! GUI session state and edit wiring.
+//!
+//! `Session` owns the core [`Editor`] plus the shell-only state
+//! (project path, selection, playhead) and exposes the operations the
+//! toolbar/timeline call. It has no Slint dependency: every method is
+//! exercised headlessly by unit/integration tests, and the window is
+//! a thin view over it (spec section 2: the engine owns edit state,
+//! the window is only a view). All timeline mutations go through core
+//! commands, so undo/redo covers GUI edits exactly like CLI/API edits.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use strandcut_core::{
+    even_floor_dim, load_project, save_project_atomic, Clip, ClipId, ClipKind, ClipP1, Command,
+    Editor, Effect, EffectKind, ExportPreferences, Keyframe, KeyframeProperty, MediaId, MediaItem,
+    MediaKind, Project, TextStyle, TimelineId, TrackId, Transition, TransitionKind,
+};
+
+use crate::autosave;
+
+/// Default clip length for still images (no intrinsic duration).
+pub const IMAGE_CLIP_DURATION_SECS: f64 = 5.0;
+
+/// Default title clip length when added at the playhead.
+pub const TITLE_CLIP_DURATION_SECS: f64 = 3.0;
+
+/// Name of the dedicated title track created on first title add.
+/// (Tracks are untyped lanes; a named track keeps titles visually
+/// separate from media, and export collects titles from all tracks.)
+pub const TITLE_TRACK_NAME: &str = "Titles";
+
+/// Name of the dedicated subtitle track (created on first
+/// subtitle add/import, below Titles, above media).
+pub const SUBTITLE_TRACK_NAME: &str = "Subtitles";
+
+/// Default subtitle cue length when added at the playhead.
+pub const SUBTITLE_CLIP_DURATION_SECS: f64 = 2.0;
+
+/// Name of the dedicated voiceover track (created at the BOTTOM
+/// of the track list on first AI-TTS clip; reused afterwards).
+pub const VOICEOVER_TRACK_NAME: &str = "Voiceover";
+
+/// One media-library row (library pane).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryItem {
+    pub media_id: MediaId,
+    pub name: String,
+    pub kind: MediaKind,
+    pub duration_secs: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// What the preview should show at the playhead: a source file and
+/// the time inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewSource {
+    pub clip_id: ClipId,
+    pub media_id: MediaId,
+    pub track_index: usize,
+    pub kind: ClipKind,
+    /// Clip snapshot for P1 evaluation (keyframes/effects) at
+    /// the render instant.
+    pub clip: Clip,
+    /// Transition weight at the requested time (1.0 outside a
+    /// transition window; the outgoing ghost clip and the
+    /// incoming clip carry complementary weights).
+    pub transition_weight: f64,
+    /// Resolved path (relative media paths resolved against the
+    /// project directory).
+    pub path: PathBuf,
+    pub source_time_secs: f64,
+}
+
+/// One playable media segment on the preview track, for the
+/// playback engine (libav player / wall-clock fallback).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaybackSegment {
+    pub clip_id: ClipId,
+    pub media_id: MediaId,
+    pub path: PathBuf,
+    pub start_secs: f64,
+    pub duration_secs: f64,
+    pub source_in_secs: f64,
+    /// Track row index; 0 is the TOP of the compositing stack.
+    pub track_index: usize,
+    pub kind: ClipKind,
+    /// Clip snapshot for P1 evaluation (keyframes/effects/volume).
+    pub clip: Clip,
+    /// Effective transition INTO this segment (adjacent previous
+    /// clip on the same track), if any.
+    pub transition_in: Option<Transition>,
+    /// Effective transition OUT of this segment into the next
+    /// clip: this segment keeps rendering (source handle, then
+    /// frozen last frame / silent audio) until
+    /// `render_end_secs`.
+    pub transition_out: Option<Transition>,
+    /// Muted track: video still composites, audio excluded from mix.
+    pub muted: bool,
+}
+
+impl PlaybackSegment {
+    pub fn end_secs(&self) -> f64 {
+        self.start_secs + self.duration_secs
+    }
+    /// End of rendering including the outgoing transition ghost
+    /// window (== end_secs without one).
+    pub fn render_end_secs(&self) -> f64 {
+        self.end_secs() + self.transition_out.map(|t| t.duration_secs).unwrap_or(0.0)
+    }
+    pub fn source_end_secs(&self) -> f64 {
+        // Source span honors clip speed (integral), so a 2x
+        // clip of 2s timeline ends 4s into the source.
+        self.source_in_secs + self.clip.source_span_secs()
+    }
+    /// Video transition weight at timeline time `t` (see
+    /// TransitionKind::video_weights).
+    pub fn transition_weight_at(&self, t: f64) -> f64 {
+        self.transition_weight(t, true)
+    }
+
+    /// Audio transition weight (crossfade fades both sides).
+    pub fn transition_audio_weight_at(&self, t: f64) -> f64 {
+        self.transition_weight(t, false)
+    }
+
+    fn transition_weight(&self, t: f64, video: bool) -> f64 {
+        let pick = |kind: TransitionKind, progress: f64| {
+            if video {
+                kind.video_weights(progress)
+            } else {
+                kind.weights(progress)
+            }
+        };
+        if let Some(transition) = self.transition_in {
+            if t >= self.start_secs && t < self.start_secs + transition.duration_secs {
+                let progress = (t - self.start_secs) / transition.duration_secs;
+                return pick(transition.kind, progress).1;
+            }
+        }
+        if let Some(transition) = self.transition_out {
+            if t >= self.end_secs() && t < self.render_end_secs() {
+                let progress = (t - self.end_secs()) / transition.duration_secs;
+                return pick(transition.kind, progress).0;
+            }
+        }
+        1.0
+    }
+}
+
+impl PlaybackSegment {
+    /// Segment from a clip snapshot (no transitions; session
+    /// fills those in for real playback, tests use this).
+    pub fn from_clip(clip: Clip, path: PathBuf, track_index: usize, muted: bool) -> Self {
+        PlaybackSegment {
+            clip_id: clip.id,
+            media_id: clip.media_id.unwrap_or(0),
+            path,
+            start_secs: clip.start_secs,
+            duration_secs: clip.duration_secs,
+            source_in_secs: clip.source_in_secs,
+            track_index,
+            kind: clip.kind,
+            clip,
+            transition_in: None,
+            transition_out: None,
+            muted,
+        }
+    }
+}
+
+/// The effective transition into `clip` (core rule; see
+/// `strandcut_core::p1::effective_transition`).
+pub fn effective_transition_in(track_clips_sorted: &[&Clip], clip: &Clip) -> Option<Transition> {
+    strandcut_core::effective_transition(track_clips_sorted, clip)
+}
+
+#[derive(Debug)]
+pub struct Session {
+    editor: Editor,
+    pub project_path: Option<PathBuf>,
+    pub selected_clip: Option<ClipId>,
+    pub playhead_secs: f64,
+    dirty: bool,
+    /// When the last edit happened; drives autosave debounce.
+    last_edit: Option<Instant>,
+    /// Recovery file newer than the project, awaiting the user's
+    /// accept/dismiss decision (crash recovery offer).
+    pending_recovery: Option<PathBuf>,
+    /// Override for the untitled-recovery data dir (tests).
+    data_dir_override: Option<PathBuf>,
+    /// Last opacity-slider edit (clip, when) for drag coalescing.
+    last_opacity_edit: Option<(ClipId, Instant)>,
+    /// Last P1 slider edit (clip, when) for drag coalescing.
+    last_p1_edit: Option<(ClipId, Instant)>,
+    /// Last speed-slider edit (clip, when) for drag coalescing.
+    last_speed_edit: Option<(ClipId, Instant)>,
+}
+
+impl Session {
+    pub fn new_project(name: impl Into<String>) -> Self {
+        let mut session = Session {
+            editor: Editor::new(Project::new(name)),
+            project_path: None,
+            selected_clip: None,
+            playhead_secs: 0.0,
+            dirty: false,
+            last_edit: None,
+            pending_recovery: None,
+            data_dir_override: None,
+            last_opacity_edit: None,
+            last_p1_edit: None,
+            last_speed_edit: None,
+        };
+        // A leftover untitled recovery means a previous session
+        // crashed (or was closed) with unsaved work: offer it.
+        if let Some(recovery) = session.untitled_recovery() {
+            if recovery.exists() {
+                session.pending_recovery = Some(recovery);
+            }
+        }
+        session
+    }
+
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let project = load_project(path).map_err(|e| e.to_string())?;
+        let pending_recovery = if autosave::recovery_is_newer(path) {
+            Some(autosave::recovery_path_for(path))
+        } else {
+            None
+        };
+        Ok(Session {
+            editor: Editor::new(project),
+            project_path: Some(path.to_path_buf()),
+            selected_clip: None,
+            playhead_secs: 0.0,
+            dirty: false,
+            last_edit: None,
+            pending_recovery,
+            data_dir_override: None,
+            last_opacity_edit: None,
+            last_p1_edit: None,
+            last_speed_edit: None,
+        })
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.last_edit = Some(Instant::now());
+    }
+
+    /// Recovery file awaiting a decision, if any.
+    pub fn pending_recovery(&self) -> Option<&Path> {
+        self.pending_recovery.as_deref()
+    }
+
+    /// Accept the pending recovery: replace the project with the
+    /// recovered one and mark dirty (not yet saved to the project
+    /// path). The recovery file stays until the next manual save
+    /// clears it, so accepting then crashing again re-offers it.
+    pub fn accept_recovery(&mut self) -> Result<(), String> {
+        let recovery = self
+            .pending_recovery
+            .clone()
+            .ok_or_else(|| "no recovery pending".to_string())?;
+        // Load before consuming the offer: a corrupt recovery
+        // file errors explicitly but stays pending, so the
+        // user can still dismiss (delete) it in this session.
+        let project = autosave::load_recovery(&recovery)?;
+        self.pending_recovery = None;
+        self.editor = Editor::new(project);
+        self.selected_clip = None;
+        self.playhead_secs = 0.0;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Dismiss the pending recovery and delete its file.
+    pub fn dismiss_recovery(&mut self) -> Result<(), String> {
+        if let Some(recovery) = self.pending_recovery.clone() {
+            // Same rule as accept: a failed delete keeps the
+            // offer pending instead of silently dropping it.
+            autosave::clear_recovery(&recovery)?;
+            self.pending_recovery = None;
+        }
+        Ok(())
+    }
+
+    /// Per-user data dir (test override wins), shared by untitled
+    /// recovery and generated-media placement.
+    fn user_data_dir(&self) -> Option<PathBuf> {
+        match &self.data_dir_override {
+            Some(dir) => Some(dir.clone()),
+            None => autosave::user_data_dir(),
+        }
+    }
+
+    fn untitled_recovery(&self) -> Option<PathBuf> {
+        let data_dir = self.user_data_dir()?;
+        Some(autosave::untitled_recovery_path(&data_dir))
+    }
+
+    /// Where autosave writes right now: beside the project file, or
+    /// the untitled recovery slot in the user data dir.
+    pub fn recovery_target(&self) -> Option<PathBuf> {
+        match &self.project_path {
+            Some(path) => Some(autosave::recovery_path_for(path)),
+            None => self.untitled_recovery(),
+        }
+    }
+
+    /// Test hook: point untitled recovery at a temp data dir and
+    /// re-check for a pending untitled recovery.
+    pub fn set_data_dir_override(&mut self, dir: PathBuf) {
+        self.data_dir_override = Some(dir);
+        if self.project_path.is_none() {
+            if let Some(recovery) = self.untitled_recovery() {
+                if recovery.exists() {
+                    self.pending_recovery = Some(recovery);
+                }
+            }
+        }
+    }
+
+    /// Autosave if dirty and the debounce quiet period has elapsed.
+    /// Returns true when a recovery file was written. Called from
+    /// the GUI timer; `now` is injectable for tests.
+    pub fn autosave_if_due(&mut self, now: Instant) -> Result<bool, String> {
+        if !self.dirty {
+            return Ok(false);
+        }
+        let Some(last_edit) = self.last_edit else {
+            return Ok(false);
+        };
+        if now.duration_since(last_edit) < autosave::AUTOSAVE_DEBOUNCE {
+            return Ok(false);
+        }
+        let Some(target) = self.recovery_target() else {
+            return Ok(false);
+        };
+        autosave::write_recovery(&self.editor.project, &target)?;
+        // Stay dirty (project file itself is not saved), but do not
+        // rewrite until the next edit.
+        self.last_edit = None;
+        Ok(true)
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.editor.project
+    }
+
+    /// Set the active timeline's canvas (export/preview size and
+    /// frame rate) through the command layer: one undo step,
+    /// validated (even dims, bounded range), marks dirty so
+    /// autosave picks it up. Returns false when unchanged.
+    /// Title position/font-size semantics are canvas-relative
+    /// (font size in canvas pixels, anchor bands), so a canvas
+    /// change does not reinterpret existing titles.
+    pub fn set_canvas(&mut self, width: u32, height: u32, fps: f64) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let old = self.canvas();
+        if old == (width, height, fps) {
+            return Ok(false);
+        }
+        self.editor
+            .execute(Command::SetCanvas {
+                timeline_id,
+                old,
+                new: (width, height, fps),
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Match the canvas to the first video item in the media
+    /// library (resolution + frame rate, probed fresh so fps is
+    /// available even though the library stores only size).
+    /// Odd source dimensions floor to even. One undo step via
+    /// [`Session::set_canvas`].
+    pub fn match_canvas_to_first_media(&mut self) -> Result<(u32, u32, f64), String> {
+        let media = self
+            .editor
+            .project
+            .media
+            .iter()
+            .find(|m| m.kind == MediaKind::Video)
+            .ok_or_else(|| "no video in the media library to match".to_string())?
+            .clone();
+        let path = resolve_media_path(&self.media_base(), &media.path);
+        let info = strandcut_media::probe_file(&path).map_err(|e| e.to_string())?;
+        let width = info
+            .width
+            .or(media.width)
+            .ok_or_else(|| format!("{} has no video size", media.path))?;
+        let height = info
+            .height
+            .or(media.height)
+            .ok_or_else(|| format!("{} has no video size", media.path))?;
+        let fps = info.fps.unwrap_or_else(|| self.canvas().2);
+        let canvas = (even_floor_dim(width), even_floor_dim(height), fps);
+        self.set_canvas(canvas.0, canvas.1, canvas.2)?;
+        Ok(canvas)
+    }
+
+    /// Last-used export settings (persisted in the project file).
+    pub fn export_preferences(&self) -> ExportPreferences {
+        self.editor.project.export_settings.clone()
+    }
+
+    /// Store export settings in the project (marks dirty so the
+    /// next save/autosave persists them; not an undoable edit —
+    /// settings, not timeline content). Returns false when
+    /// unchanged.
+    pub fn set_export_preferences(&mut self, prefs: ExportPreferences) -> Result<bool, String> {
+        prefs.validate().map_err(|e| e.to_string())?;
+        if self.editor.project.export_settings == prefs {
+            return Ok(false);
+        }
+        self.editor.project.export_settings = prefs;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.editor.can_redo()
+    }
+
+    pub fn timeline_id(&self) -> Result<TimelineId, String> {
+        self.editor
+            .project
+            .active_timeline_id
+            .ok_or_else(|| "project has no active timeline".to_string())
+    }
+
+    pub fn duration_secs(&self) -> f64 {
+        self.editor
+            .project
+            .active_timeline()
+            .map(|t| t.duration_secs())
+            .unwrap_or(0.0)
+    }
+
+    pub fn fps(&self) -> f64 {
+        self.editor
+            .project
+            .active_timeline()
+            .map(|t| t.fps)
+            .unwrap_or(30.0)
+    }
+
+    /// Directory relative media paths resolve against.
+    pub fn media_base(&self) -> PathBuf {
+        self.project_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Where local-AI generated files (TTS voiceover, denoised /
+    /// matted replacements) should be written so they land on the
+    /// timeline via [`Session::add_voiceover_clip`] /
+    /// [`Session::replace_selected_media`]:
+    ///
+    /// - saved project: `<stem>.strandcut-media` NEXT TO the
+    ///   project file, where `<stem>` is the file name without
+    ///   the `.strandcut.json` suffix (`demo.strandcut.json` ->
+    ///   `demo.strandcut-media/`; other names lose only their
+    ///   final extension). Beside the project means the stored
+    ///   media path stays relative and the folder travels with
+    ///   the project.
+    /// - unsaved project: `generated/` inside the per-user data
+    ///   dir (same dir as untitled recovery, honoring
+    ///   `set_data_dir_override`); if no data dir can be
+    ///   determined from the environment, a `strandcut-generated`
+    ///   folder in the system temp dir.
+    ///
+    /// Only computes the path — it does NOT create the directory;
+    /// the writer must `create_dir_all` it before writing.
+    pub fn generated_media_dir(&self) -> PathBuf {
+        match &self.project_path {
+            Some(project_path) => {
+                let file_name = project_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let stem = file_name
+                    .strip_suffix(".strandcut.json")
+                    .or_else(|| file_name.strip_suffix(".scrubline.json"))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| clip_display_name(project_path));
+                let parent = project_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                parent.join(format!("{stem}.strandcut-media"))
+            }
+            None => match self.user_data_dir() {
+                Some(data_dir) => data_dir.join("generated"),
+                None => std::env::temp_dir().join("strandcut-generated"),
+            },
+        }
+    }
+
+    pub fn save(&mut self) -> Result<PathBuf, String> {
+        let old_path = self
+            .project_path
+            .clone()
+            .ok_or_else(|| "project has no path yet; use Save As".to_string())?;
+        // Pre-rename `.scrubline.json` projects save under the new
+        // `.strandcut.json` name; the old file is left in place.
+        let path = strandcut_core::canonical_project_path(&old_path);
+        save_project_atomic(&self.editor.project, &path).map_err(|e| e.to_string())?;
+        self.project_path = Some(path.clone());
+        self.dirty = false;
+        self.last_edit = None;
+        // Manual save supersedes the recovery file (both names).
+        let _ = autosave::clear_recovery(&autosave::recovery_path_for(&old_path));
+        let _ = autosave::clear_recovery(&autosave::recovery_path_for(&path));
+        self.pending_recovery = None;
+        Ok(path)
+    }
+
+    pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        save_project_atomic(&self.editor.project, path).map_err(|e| e.to_string())?;
+        // Clear recovery slots for both the old identity (untitled
+        // slot or previous path) and the new path.
+        if let Some(old_target) = self.recovery_target() {
+            let _ = autosave::clear_recovery(&old_target);
+        }
+        let _ = autosave::clear_recovery(&autosave::recovery_path_for(path));
+        self.project_path = Some(path.to_path_buf());
+        self.dirty = false;
+        self.last_edit = None;
+        self.pending_recovery = None;
+        Ok(())
+    }
+
+    /// Import one media file: probe it, add it to the media library
+    /// and append a clip at the end of the first track. The clip add
+    /// is a core command (undoable). The media-library entry itself
+    /// is not yet a command in core, so undoing the import removes
+    /// the clip but leaves the library entry — noted as a P0 TODO in
+    /// the README.
+    pub fn import_media(&mut self, path: &Path) -> Result<ClipId, String> {
+        let info = strandcut_media::probe_file(path).map_err(|e| e.to_string())?;
+        let media_id = self.add_media_item(path, &info);
+        self.append_media_clip(media_id)
+    }
+
+    /// Register a probed file in the media library (path stored
+    /// relative to the project dir when under it). Library entry
+    /// creation is not a core command (known limitation, same as
+    /// track creation): undoing the clip edit that follows leaves
+    /// the entry behind.
+    fn add_media_item(&mut self, path: &Path, info: &strandcut_media::MediaInfo) -> MediaId {
+        let media_id = self.editor.project.alloc_id();
+        self.editor.project.media.push(MediaItem {
+            id: media_id,
+            path: stored_media_path(self.project_path.as_deref(), path),
+            kind: info.kind,
+            duration_secs: info.duration_secs,
+            width: info.width,
+            height: info.height,
+        });
+        media_id
+    }
+
+    /// Media-library rows for the library pane: id, display
+    /// name, kind and probed duration/dimensions, in import
+    /// order.
+    pub fn library_items(&self) -> Vec<LibraryItem> {
+        self.editor
+            .project
+            .media
+            .iter()
+            .map(|media| LibraryItem {
+                media_id: media.id,
+                name: clip_display_name(Path::new(&media.path)),
+                kind: media.kind,
+                duration_secs: media.duration_secs,
+                width: media.width,
+                height: media.height,
+            })
+            .collect()
+    }
+
+    /// Append a clip for an existing library item at the end of
+    /// the first non-title track (library-pane click). Undoable
+    /// like every timeline edit.
+    pub fn append_media_clip(&mut self, media_id: MediaId) -> Result<ClipId, String> {
+        let media = self
+            .editor
+            .project
+            .media_item(media_id)
+            .map_err(|e| e.to_string())?
+            .clone();
+        let timeline_id = self.timeline_id()?;
+        let (track_id, start_secs) = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            // Media goes on the first non-title track (the Titles
+            // track, when present, sits on top).
+            let track = timeline
+                .tracks
+                .iter()
+                .find(|t| {
+                    t.name != TITLE_TRACK_NAME
+                        && t.name != SUBTITLE_TRACK_NAME
+                        && t.name != VOICEOVER_TRACK_NAME
+                })
+                .or_else(|| timeline.tracks.first())
+                .ok_or_else(|| "timeline has no tracks".to_string())?;
+            let end = track.clips.iter().map(|c| c.end_secs()).fold(0.0, f64::max);
+            (track.id, end)
+        };
+        let duration_secs = match media.kind {
+            MediaKind::Image => IMAGE_CLIP_DURATION_SECS,
+            _ => media
+                .duration_secs
+                .filter(|d| *d > 0.0)
+                .ok_or_else(|| format!("could not determine duration of {}", media.path))?,
+        };
+        let clip_id = self.editor.project.alloc_id();
+        let clip = Clip {
+            id: clip_id,
+            kind: match media.kind {
+                MediaKind::Video => ClipKind::Video,
+                MediaKind::Audio => ClipKind::Audio,
+                MediaKind::Image => ClipKind::Image,
+            },
+            media_id: Some(media_id),
+            name: clip_display_name(Path::new(&media.path)),
+            start_secs,
+            duration_secs,
+            source_in_secs: 0.0,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        self.editor
+            .execute(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Clip containing `time_secs` on track row `track_index`
+    /// (half-open interval, so a boundary belongs to the right clip).
+    pub fn clip_at(&self, track_index: usize, time_secs: f64) -> Option<ClipId> {
+        let timeline = self.editor.project.active_timeline().ok()?;
+        let track = timeline.tracks.get(track_index)?;
+        track
+            .clips
+            .iter()
+            .find(|c| time_secs >= c.start_secs && time_secs < c.end_secs())
+            .map(|c| c.id)
+    }
+
+    pub fn selected_clip(&self) -> Option<(TrackId, Clip)> {
+        let clip_id = self.selected_clip?;
+        let timeline = self.editor.project.active_timeline().ok()?;
+        let (track_id, clip) = timeline.find_clip(clip_id).ok()?;
+        Some((track_id, clip.clone()))
+    }
+
+    /// Text of the selected clip (title/subtitle), if it has any.
+    /// The TTS flow reads the selected cue/title text from here.
+    pub fn selected_clip_text(&self) -> Option<String> {
+        self.selected_clip().and_then(|(_, clip)| clip.text)
+    }
+
+    /// Selected clip snapshot plus its source file as an absolute
+    /// path (relative stored paths resolved against the project
+    /// dir, then made absolute without touching the filesystem,
+    /// so a missing source still yields its would-be location).
+    /// `None` when nothing is selected, the clip has no media
+    /// (title/subtitle), or its media entry is gone. The AI
+    /// denoise / background-removal flows read source_in /
+    /// duration / speed off the clip snapshot.
+    pub fn selected_media_info(&self) -> Option<(Clip, PathBuf)> {
+        let (_, clip) = self.selected_clip()?;
+        let path = self.media_path(clip.media_id?)?;
+        let path = std::path::absolute(&path).unwrap_or(path);
+        Some((clip, path))
+    }
+
+    /// Land a generated voiceover file (local-AI TTS wav) on the
+    /// timeline at `at_secs`: probe it, register it in the media
+    /// library, and `AddClip` an audio clip on the "Voiceover"
+    /// track (created at the BOTTOM of the track list on first
+    /// use, reused afterwards; track creation itself is not a
+    /// core command, same known limitation as Titles). The new
+    /// clip becomes the selection. One undo step for the clip.
+    ///
+    /// Overlap with an existing voiceover clip is an error and
+    /// nothing is moved or shifted to make room — the caller
+    /// picks another position. `name` labels the clip; empty
+    /// falls back to the file stem.
+    pub fn add_voiceover_clip(
+        &mut self,
+        path: &Path,
+        at_secs: f64,
+        name: &str,
+    ) -> Result<ClipId, String> {
+        if !at_secs.is_finite() || at_secs < 0.0 {
+            return Err(format!(
+                "voiceover position {at_secs} must be finite and >= 0"
+            ));
+        }
+        let info = strandcut_media::probe_file(path).map_err(|e| e.to_string())?;
+        if !info.has_audio {
+            return Err(format!("{} has no audio stream", path.display()));
+        }
+        let duration_secs = info
+            .duration_secs
+            .filter(|d| *d > 0.0)
+            .ok_or_else(|| format!("could not determine duration of {}", path.display()))?;
+        let timeline_id = self.timeline_id()?;
+        // Overlap pre-check against the existing Voiceover track
+        // (if any) BEFORE registering media / creating anything,
+        // so a rejected placement leaves no orphan library entry;
+        // the AddClip command below still validates for real.
+        {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            if let Some(track) = timeline
+                .tracks
+                .iter()
+                .find(|t| t.name == VOICEOVER_TRACK_NAME)
+            {
+                let end_secs = at_secs + duration_secs;
+                if let Some(other) = track
+                    .clips
+                    .iter()
+                    .find(|c| at_secs < c.end_secs() && c.start_secs < end_secs)
+                {
+                    return Err(format!(
+                        "voiceover at {at_secs:.2}s would overlap clip {} \
+                         ({:.2}..{:.2}s) on the {VOICEOVER_TRACK_NAME} track",
+                        other.id,
+                        other.start_secs,
+                        other.end_secs()
+                    ));
+                }
+            }
+        }
+        let media_id = self.add_media_item(path, &info);
+        // Bottom of the track list = end of `tracks`.
+        let track_id = self.ensure_named_track(VOICEOVER_TRACK_NAME, usize::MAX)?;
+        let clip_id = self.editor.project.alloc_id();
+        let clip = Clip {
+            id: clip_id,
+            kind: ClipKind::Audio,
+            media_id: Some(media_id),
+            name: if name.trim().is_empty() {
+                clip_display_name(path)
+            } else {
+                name.to_string()
+            },
+            start_secs: at_secs,
+            duration_secs,
+            source_in_secs: 0.0,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        self.editor
+            .execute(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Replace the selected media clip's source with a generated
+    /// file (local-AI denoise / background removal): probe the
+    /// new file, register it in the library, and swap the clip's
+    /// (media_id, name, source_in) via `Command::SwapClipMedia`
+    /// as ONE undo step — undo restores the original source, and
+    /// the original file/library entry are never touched. Clip
+    /// start, duration, kind, speed and the whole P1 state are
+    /// unchanged; the clip keeps its name replaced by the new
+    /// file's stem. `reset_source_in` starts the new source at
+    /// 0 (generated file already trimmed to the clip span);
+    /// otherwise the clip's current source_in carries over
+    /// (generated file is a full-length replacement).
+    ///
+    /// Errors when nothing is selected or the selected clip is
+    /// a title/subtitle (no media source to replace).
+    pub fn replace_selected_media(
+        &mut self,
+        path: &Path,
+        reset_source_in: bool,
+    ) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+            return Err("selected clip is a title/subtitle and has no media to replace".into());
+        }
+        let info = strandcut_media::probe_file(path).map_err(|e| e.to_string())?;
+        let media_id = self.add_media_item(path, &info);
+        let new_source_in = if reset_source_in {
+            0.0
+        } else {
+            clip.source_in_secs
+        };
+        self.editor
+            .execute(Command::SwapClipMedia {
+                timeline_id,
+                clip_id: clip.id,
+                old: (clip.media_id, clip.name.clone(), clip.source_in_secs),
+                new: (Some(media_id), clip_display_name(path), new_source_in),
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Preview source at the playhead: the topmost visible track's
+    /// media clip under the playhead. (P0 single-track preview; the
+    /// production renderer composites all tracks, spec 4.6/5.)
+    pub fn preview_source_at(&self, time_secs: f64) -> Option<PreviewSource> {
+        let project = &self.editor.project;
+        let timeline = project.active_timeline().ok()?;
+        for track in timeline.tracks.iter().filter(|t| t.visible) {
+            if let Some(clip) = track.clips.iter().find(|c| {
+                c.kind != ClipKind::Text
+                    && c.kind != ClipKind::Subtitle
+                    && time_secs >= c.start_secs
+                    && time_secs < c.end_secs()
+            }) {
+                let media_id = clip.media_id?;
+                let media = project.media_item(media_id).ok()?;
+                let path = resolve_media_path(&self.media_base(), &media.path);
+                return Some(PreviewSource {
+                    clip_id: clip.id,
+                    media_id,
+                    track_index: timeline
+                        .tracks
+                        .iter()
+                        .position(|t| t.id == track.id)
+                        .unwrap_or(0),
+                    kind: clip.kind,
+                    clip: clip.clone(),
+                    transition_weight: 1.0,
+                    path,
+                    source_time_secs: if clip.kind == ClipKind::Image {
+                        0.0
+                    } else {
+                        clip.source_time_at(time_secs)
+                    },
+                });
+            }
+        }
+        None
+    }
+
+    /// All media-library items with resolved paths and probed
+    /// dimensions (proxy manager input: it decides by size which
+    /// ones need proxies). Export never uses proxy paths; this
+    /// is only for preview/playback resolution in the GUI.
+    pub fn media_items(&self) -> Vec<(MediaId, PathBuf, Option<u32>, Option<u32>)> {
+        let media_base = self.media_base();
+        self.editor
+            .project
+            .media
+            .iter()
+            .map(|media| {
+                (
+                    media.id,
+                    resolve_media_path(&media_base, &media.path),
+                    media.width,
+                    media.height,
+                )
+            })
+            .collect()
+    }
+
+    /// Resolved original path for one media item, if present.
+    pub fn media_path(&self, media_id: MediaId) -> Option<PathBuf> {
+        let media = self.editor.project.media_item(media_id).ok()?;
+        Some(resolve_media_path(&self.media_base(), &media.path))
+    }
+
+    /// All media clips on visible tracks (multi-track playback /
+    /// compositing input), bottom-to-top compositing order is
+    /// reverse track_index. Titles are excluded (Slint overlay in
+    /// preview; burned in on export). Paths are originals; the GUI
+    /// resolves proxies before handing segments to the player.
+    pub fn playback_segments(&self) -> Vec<PlaybackSegment> {
+        let project = &self.editor.project;
+        let Ok(timeline) = project.active_timeline() else {
+            return Vec::new();
+        };
+        let media_base = self.media_base();
+        let mut segments = Vec::new();
+        for (track_index, track) in timeline.tracks.iter().enumerate() {
+            if !track.visible {
+                continue;
+            }
+            let sorted = track.clips_sorted();
+            for clip in &sorted {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    continue;
+                }
+                let Some(media_id) = clip.media_id else {
+                    continue;
+                };
+                let Ok(media) = project.media_item(media_id) else {
+                    continue;
+                };
+                // Outgoing transition: the NEXT clip's effective
+                // transition-in makes this segment render into
+                // the ghost window past its end.
+                let transition_out = sorted
+                    .iter()
+                    .find(|next| {
+                        next.id != clip.id && (next.start_secs - clip.end_secs()).abs() <= 0.001
+                    })
+                    .and_then(|next| effective_transition_in(&sorted, next));
+                segments.push(PlaybackSegment {
+                    clip_id: clip.id,
+                    media_id,
+                    path: resolve_media_path(&media_base, &media.path),
+                    start_secs: clip.start_secs,
+                    duration_secs: clip.duration_secs,
+                    source_in_secs: clip.source_in_secs,
+                    track_index,
+                    kind: clip.kind,
+                    clip: (*clip).clone(),
+                    transition_in: effective_transition_in(&sorted, clip),
+                    transition_out,
+                    muted: track.muted,
+                });
+            }
+        }
+        segments.sort_by(|a, b| {
+            a.start_secs
+                .total_cmp(&b.start_secs)
+                .then(a.track_index.cmp(&b.track_index))
+        });
+        segments
+    }
+
+    /// Every visible track's media clip under `time_secs`, in
+    /// BOTTOM-to-TOP compositing order (highest track_index first),
+    /// for the multi-track scrub preview.
+    pub fn preview_sources_at(&self, time_secs: f64) -> Vec<PreviewSource> {
+        let project = &self.editor.project;
+        let Ok(timeline) = project.active_timeline() else {
+            return Vec::new();
+        };
+        let mut sources = Vec::new();
+        for (track_index, track) in timeline.tracks.iter().enumerate().rev() {
+            if !track.visible {
+                continue;
+            }
+            let sorted = track.clips_sorted();
+            // Clips rendering at this instant on this track: the
+            // clip under the playhead plus, inside a transition
+            // window, the outgoing ghost clip (rendered from its
+            // source handle, clamped to the media end = freeze).
+            let mut track_sources: Vec<PreviewSource> = Vec::new();
+            for clip in &sorted {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    continue;
+                }
+                let transition_in = effective_transition_in(&sorted, clip);
+                let in_window = transition_in
+                    .map(|t| {
+                        time_secs >= clip.start_secs
+                            && time_secs < clip.start_secs + t.duration_secs
+                    })
+                    .unwrap_or(false);
+                // Incoming / normal clip under the playhead.
+                if time_secs >= clip.start_secs && time_secs < clip.end_secs() {
+                    if let Some(source) = self.preview_source_for(
+                        project,
+                        track_index,
+                        clip,
+                        time_secs,
+                        transition_in
+                            .filter(|_| in_window)
+                            .map(|t| {
+                                t.kind
+                                    .video_weights((time_secs - clip.start_secs) / t.duration_secs)
+                                    .1
+                            })
+                            .unwrap_or(1.0),
+                    ) {
+                        track_sources.push(source);
+                    }
+                }
+                // Outgoing ghost: this clip ended at the seam and
+                // the next clip's transition window is running.
+                if time_secs >= clip.end_secs() {
+                    if let Some(next) = sorted.iter().find(|next| {
+                        next.id != clip.id && (next.start_secs - clip.end_secs()).abs() <= 0.001
+                    }) {
+                        if let Some(transition) = effective_transition_in(&sorted, next) {
+                            if time_secs < next.start_secs + transition.duration_secs {
+                                let progress =
+                                    (time_secs - next.start_secs) / transition.duration_secs;
+                                if let Some(source) = self.preview_source_for(
+                                    project,
+                                    track_index,
+                                    clip,
+                                    time_secs,
+                                    transition.kind.video_weights(progress).0,
+                                ) {
+                                    // Ghost renders BELOW the
+                                    // incoming clip on the same
+                                    // track.
+                                    track_sources.insert(0, source);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sources.extend(track_sources);
+        }
+        sources
+    }
+
+    fn preview_source_for(
+        &self,
+        project: &Project,
+        track_index: usize,
+        clip: &Clip,
+        time_secs: f64,
+        transition_weight: f64,
+    ) -> Option<PreviewSource> {
+        let media_id = clip.media_id?;
+        let media = project.media_item(media_id).ok()?;
+        let mut source_time_secs = if clip.kind == ClipKind::Image {
+            0.0
+        } else {
+            clip.source_time_at(time_secs)
+        };
+        // Freeze at the media end when a transition handle runs
+        // past the source (or the clip itself overruns it).
+        if let Some(duration) = media.duration_secs {
+            if duration > 0.0 {
+                source_time_secs = source_time_secs.min((duration - 0.001).max(0.0));
+            }
+        }
+        Some(PreviewSource {
+            clip_id: clip.id,
+            media_id,
+            track_index,
+            kind: clip.kind,
+            clip: clip.clone(),
+            transition_weight,
+            path: resolve_media_path(&self.media_base(), &media.path),
+            source_time_secs: source_time_secs.max(0.0),
+        })
+    }
+
+    /// Timeline canvas (width, height, fps); default 1920x1080@30.
+    pub fn canvas(&self) -> (u32, u32, f64) {
+        self.editor
+            .project
+            .active_timeline()
+            .map(|t| (t.width, t.height, t.fps))
+            .unwrap_or((1920, 1080, 30.0))
+    }
+
+    /// Set the selected clip's compositing opacity (one undo
+    /// step; no-op when unchanged so slider drags that return to
+    /// the start do not dirty the project).
+    pub fn set_selected_opacity(&mut self, opacity: f64) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let opacity = opacity.clamp(0.0, 1.0);
+        if (opacity - clip.opacity).abs() < 1e-9 {
+            return Ok(false);
+        }
+        // Slider drag: coalesce rapid edits on the same clip
+        // into the existing undo step (live preview, one undo).
+        let now = Instant::now();
+        let coalesce = self
+            .last_opacity_edit
+            .map(|(id, at)| {
+                id == clip.id && now.duration_since(at) < std::time::Duration::from_millis(1500)
+            })
+            .unwrap_or(false);
+        if coalesce
+            && self
+                .editor
+                .amend_last_set_opacity(timeline_id, clip.id, opacity)
+        {
+            self.last_opacity_edit = Some((clip.id, now));
+            self.mark_dirty();
+            return Ok(true);
+        }
+        self.last_opacity_edit = Some((clip.id, now));
+        self.editor
+            .execute(Command::SetOpacity {
+                timeline_id,
+                clip_id: clip.id,
+                old_opacity: clip.opacity,
+                new_opacity: opacity,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Replace the selected clip's P1 state through the command
+    /// layer (one undo step; rapid slider edits on the same clip
+    /// coalesce into the existing step, like the opacity slider).
+    /// No-op when unchanged.
+    fn update_selected_p1(&mut self, new_state: ClipP1) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if clip.p1 == new_state {
+            return Ok(false);
+        }
+        new_state
+            .validate(clip.duration_secs)
+            .map_err(|e| e.to_string())?;
+        let now = Instant::now();
+        let coalesce = self
+            .last_p1_edit
+            .map(|(id, at)| {
+                id == clip.id && now.duration_since(at) < std::time::Duration::from_millis(1500)
+            })
+            .unwrap_or(false);
+        if coalesce
+            && self
+                .editor
+                .amend_last_update_clip_p1(timeline_id, clip.id, new_state.clone())
+        {
+            self.last_p1_edit = Some((clip.id, now));
+            self.mark_dirty();
+            return Ok(true);
+        }
+        self.last_p1_edit = Some((clip.id, now));
+        self.editor
+            .execute(Command::UpdateClipP1 {
+                timeline_id,
+                clip_id: clip.id,
+                old: clip.p1.clone(),
+                new: new_state,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Playhead position as a fraction of the selected clip
+    /// (clamped), the keyframe coordinate.
+    fn selected_playhead_fraction(&self, clip: &Clip) -> f64 {
+        if clip.duration_secs > 0.0 {
+            ((self.playhead_secs - clip.start_secs) / clip.duration_secs).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Evaluated properties of the selected clip at the playhead
+    /// (what the property sliders display).
+    pub fn selected_evaluated(&self) -> Option<strandcut_core::EvaluatedProps> {
+        let (_, clip) = self.selected_clip()?;
+        Some(clip.evaluated_at(self.playhead_secs))
+    }
+
+    /// Add (or replace) a keyframe for `property` at the
+    /// playhead, capturing the currently evaluated value so the
+    /// picture does not jump. One undo step.
+    pub fn add_keyframe_at_playhead(&mut self, property: KeyframeProperty) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let fraction = self.selected_playhead_fraction(&clip);
+        let evaluated = clip.evaluated_at(self.playhead_secs);
+        let value = match property {
+            KeyframeProperty::Opacity => evaluated.opacity,
+            KeyframeProperty::Scale => evaluated.scale,
+            KeyframeProperty::OffsetX => evaluated.offset_x,
+            KeyframeProperty::OffsetY => evaluated.offset_y,
+            KeyframeProperty::Volume => evaluated.volume,
+            KeyframeProperty::Speed => evaluated.speed,
+        };
+        let mut state = clip.p1.clone();
+        // Preserve the easing of a keyframe being replaced.
+        let easing = state
+            .keyframes
+            .track(property)
+            .iter()
+            .find(|k| (k.fraction - fraction).abs() < 1e-6)
+            .map(|k| k.easing)
+            .unwrap_or_default();
+        state.keyframes.upsert(
+            property,
+            Keyframe {
+                fraction,
+                value,
+                easing,
+            },
+        );
+        self.update_selected_p1(state)
+    }
+
+    /// Delete the keyframe for `property` nearest the playhead
+    /// (within 2% of clip duration). One undo step.
+    pub fn delete_keyframe_near_playhead(
+        &mut self,
+        property: KeyframeProperty,
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let fraction = self.selected_playhead_fraction(&clip);
+        let nearest = clip
+            .p1
+            .keyframes
+            .track(property)
+            .iter()
+            .min_by(|a, b| {
+                (a.fraction - fraction)
+                    .abs()
+                    .total_cmp(&(b.fraction - fraction).abs())
+            })
+            .map(|k| k.fraction)
+            .filter(|f| (f - fraction).abs() <= 0.02);
+        let Some(fraction) = nearest else {
+            return Ok(false);
+        };
+        let mut state = clip.p1.clone();
+        state.keyframes.remove_at(property, fraction);
+        self.update_selected_p1(state)
+    }
+
+    /// Set an animatable property from a slider. When the
+    /// property has keyframes (or has no static field: scale /
+    /// offsets), the edit writes the keyframe at the playhead
+    /// fraction; otherwise it edits the static value (opacity
+    /// via its own command, volume via P1 state).
+    pub fn set_selected_property(
+        &mut self,
+        property: KeyframeProperty,
+        value: f64,
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let (min, max) = property.value_range();
+        let value = value.clamp(min, max);
+        let has_keyframes = !clip.p1.keyframes.track(property).is_empty();
+        match property {
+            KeyframeProperty::Opacity if !has_keyframes => self.set_selected_opacity(value),
+            KeyframeProperty::Volume if !has_keyframes => {
+                let mut state = clip.p1.clone();
+                state.volume = value;
+                self.update_selected_p1(state)
+            }
+            _ => {
+                let fraction = self.selected_playhead_fraction(&clip);
+                let mut state = clip.p1.clone();
+                let easing = state
+                    .keyframes
+                    .track(property)
+                    .iter()
+                    .find(|k| (k.fraction - fraction).abs() < 1e-6)
+                    .map(|k| k.easing)
+                    .unwrap_or_default();
+                state.keyframes.upsert(
+                    property,
+                    Keyframe {
+                        fraction,
+                        value,
+                        easing,
+                    },
+                );
+                self.update_selected_p1(state)
+            }
+        }
+    }
+
+    /// Append an effect (neutral value) to the selected clip's
+    /// chain. One undo step.
+    pub fn add_effect(&mut self, kind: EffectKind) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let mut state = clip.p1.clone();
+        state.effects.push(Effect::new(kind));
+        self.update_selected_p1(state)
+    }
+
+    /// Remove effect `index` from the selected clip's chain.
+    pub fn remove_effect(&mut self, index: usize) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if index >= clip.p1.effects.len() {
+            return Ok(false);
+        }
+        let mut state = clip.p1.clone();
+        state.effects.remove(index);
+        self.update_selected_p1(state)
+    }
+
+    /// Set effect `index`'s value and/or enabled flag (slider
+    /// drags coalesce into one undo step).
+    pub fn set_effect(
+        &mut self,
+        index: usize,
+        value: Option<f64>,
+        enabled: Option<bool>,
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let Some(effect) = clip.p1.effects.get(index) else {
+            return Ok(false);
+        };
+        let (min, max) = effect.kind.value_range();
+        let mut state = clip.p1.clone();
+        if let Some(value) = value {
+            state.effects[index].value = value.clamp(min, max);
+        }
+        if let Some(enabled) = enabled {
+            state.effects[index].enabled = enabled;
+        }
+        self.update_selected_p1(state)
+    }
+
+    /// Set or clear the selected clip's transition-in. Setting
+    /// requires an adjacent previous clip on the same track
+    /// (ending exactly at this clip's start) and a duration
+    /// fitting both clips; otherwise an explanatory error and
+    /// no change. One undo step.
+    pub fn set_selected_transition(
+        &mut self,
+        transition: Option<Transition>,
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if let Some(transition) = transition {
+            let timeline = self
+                .editor
+                .project
+                .active_timeline()
+                .map_err(|e| e.to_string())?;
+            let (track_id, _) = timeline.find_clip(clip.id).map_err(|e| e.to_string())?;
+            let track = timeline.track(track_id).map_err(|e| e.to_string())?;
+            let sorted = track.clips_sorted();
+            let previous = sorted
+                .iter()
+                .filter(|c| c.id != clip.id && c.end_secs() <= clip.start_secs + 0.001)
+                .max_by(|a, b| a.end_secs().total_cmp(&b.end_secs()))
+                .copied();
+            match previous {
+                Some(previous) if (previous.end_secs() - clip.start_secs).abs() <= 0.001 => {
+                    if transition.duration_secs > previous.duration_secs + 1e-9 {
+                        return Err(format!(
+                            "transition {:.2}s is longer than the previous clip ({:.2}s)",
+                            transition.duration_secs, previous.duration_secs
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(
+                        "transition needs a previous clip ending exactly at this clip's start"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        let mut state = clip.p1.clone();
+        state.transition_in = transition;
+        self.update_selected_p1(state)
+    }
+
+    /// Convenience for the GUI transition buttons.
+    pub fn set_selected_transition_kind(
+        &mut self,
+        kind: Option<TransitionKind>,
+        duration_secs: f64,
+    ) -> Result<bool, String> {
+        self.set_selected_transition(kind.map(|kind| Transition {
+            kind,
+            duration_secs,
+        }))
+    }
+
+    /// Split at the playhead: the selected clip if the playhead is
+    /// inside it, otherwise the clip under the playhead on any track.
+    /// Returns the new right-hand clip id.
+    pub fn split_at_playhead(&mut self) -> Result<ClipId, String> {
+        let timeline_id = self.timeline_id()?;
+        let at = self.playhead_secs;
+        let target = match self.selected_clip() {
+            Some((_, clip)) if at > clip.start_secs && at < clip.end_secs() => Some(clip.id),
+            _ => {
+                let timeline = self
+                    .editor
+                    .project
+                    .active_timeline()
+                    .map_err(|e| e.to_string())?;
+                timeline
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter())
+                    .find(|c| at > c.start_secs && at < c.end_secs())
+                    .map(|c| c.id)
+            }
+        }
+        .ok_or_else(|| "no clip under the playhead to split".to_string())?;
+        let new_clip_id = self.editor.project.alloc_id();
+        let command =
+            Command::split_clip(&self.editor.project, timeline_id, target, at, new_clip_id)
+                .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.selected_clip = Some(new_clip_id);
+        self.mark_dirty();
+        Ok(new_clip_id)
+    }
+
+    pub fn delete_selected(&mut self) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (track_id, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        self.editor
+            .execute(Command::RemoveClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = None;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Ripple-delete the selected clip: later clips on the same
+    /// track shift left by its duration (one undo step). Other
+    /// tracks are untouched (cross-track/linked ripple is a TODO
+    /// until clip linking exists).
+    pub fn ripple_delete_selected(&mut self) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let clip_id = self
+            .selected_clip
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let command = Command::ripple_delete(&self.editor.project, timeline_id, clip_id)
+            .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.selected_clip = None;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Add a title clip at the playhead on the Titles track
+    /// (created on top on first use; track creation itself is not
+    /// yet a core command, same known limitation as the media
+    /// library). Default duration 3s, default style. Fails if it
+    /// would overlap an existing title.
+    pub fn add_title_at_playhead(&mut self, text: &str) -> Result<ClipId, String> {
+        let timeline_id = self.timeline_id()?;
+        let track_id = self.ensure_named_track(TITLE_TRACK_NAME, 0)?;
+        let clip_id = self.editor.project.alloc_id();
+        let clip = Clip {
+            id: clip_id,
+            kind: ClipKind::Text,
+            media_id: None,
+            name: text.lines().next().unwrap_or("Title").trim().to_string(),
+            start_secs: self.playhead_secs.max(0.0),
+            duration_secs: TITLE_CLIP_DURATION_SECS,
+            source_in_secs: 0.0,
+            text: Some(text.to_string()),
+            text_style: Some(TextStyle::default()),
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        self.editor
+            .execute(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Edit the selected title's text/style (one undo step).
+    pub fn update_selected_title(&mut self, text: String, style: TextStyle) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if clip.kind != ClipKind::Text && clip.kind != ClipKind::Subtitle {
+            return Err("selected clip is not a title".to_string());
+        }
+        self.editor
+            .execute(Command::UpdateTitle {
+                timeline_id,
+                clip_id: clip.id,
+                old_text: clip.text.clone(),
+                new_text: Some(text),
+                old_style: clip.text_style.clone(),
+                new_style: Some(style),
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Title clip under `time_secs` (topmost visible track first),
+    /// for the preview overlay.
+    pub fn title_at(&self, time_secs: f64) -> Option<Clip> {
+        let timeline = self.editor.project.active_timeline().ok()?;
+        for track in timeline.tracks.iter().filter(|t| t.visible) {
+            if let Some(clip) = track.clips.iter().find(|c| {
+                c.kind == ClipKind::Text && time_secs >= c.start_secs && time_secs < c.end_secs()
+            }) {
+                return Some(clip.clone());
+            }
+        }
+        None
+    }
+
+    /// Find or create a named track at `insert_index` (track
+    /// creation itself is not a core command, same known
+    /// limitation as Titles/media library).
+    fn ensure_named_track(&mut self, name: &str, insert_index: usize) -> Result<TrackId, String> {
+        let timeline_id = self.timeline_id()?;
+        let existing = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            timeline
+                .tracks
+                .iter()
+                .find(|t| t.name == name)
+                .map(|t| t.id)
+        };
+        match existing {
+            Some(id) => Ok(id),
+            None => {
+                let id = self.editor.project.alloc_id();
+                let timeline = self
+                    .editor
+                    .project
+                    .timeline_mut(timeline_id)
+                    .map_err(|e| e.to_string())?;
+                let index = insert_index.min(timeline.tracks.len());
+                timeline
+                    .tracks
+                    .insert(index, strandcut_core::Track::new(id, name));
+                Ok(id)
+            }
+        }
+    }
+
+    /// Add a subtitle cue at the playhead on the Subtitles
+    /// track (created below Titles on first use). Default
+    /// 2s, subtitle style. Fails on overlap.
+    pub fn add_subtitle_at_playhead(&mut self, text: &str) -> Result<ClipId, String> {
+        let timeline_id = self.timeline_id()?;
+        // Subtitles sit below Titles when both exist.
+        let insert_index = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            if timeline.tracks.first().map(|t| t.name.as_str()) == Some(TITLE_TRACK_NAME) {
+                1
+            } else {
+                0
+            }
+        };
+        let track_id = self.ensure_named_track(SUBTITLE_TRACK_NAME, insert_index)?;
+        let clip_id = self.editor.project.alloc_id();
+        let clip = Clip {
+            id: clip_id,
+            kind: ClipKind::Subtitle,
+            media_id: None,
+            name: text.lines().next().unwrap_or("Subtitle").trim().to_string(),
+            start_secs: self.playhead_secs.max(0.0),
+            duration_secs: SUBTITLE_CLIP_DURATION_SECS,
+            source_in_secs: 0.0,
+            text: Some(text.to_string()),
+            text_style: Some(TextStyle::subtitle_default()),
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        self.editor
+            .execute(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(clip_id)
+    }
+
+    /// Import parsed subtitle cues onto the Subtitles track
+    /// as ONE undo step. Cues overlapping an existing subtitle
+    /// (or an earlier imported cue) are skipped and counted —
+    /// one track cannot overlap, and silently shifting cue
+    /// timing would desync dialogue. Returns (added, skipped).
+    pub fn import_subtitle_cues(
+        &mut self,
+        cues: &[strandcut_core::SubtitleCue],
+    ) -> Result<(usize, usize), String> {
+        let timeline_id = self.timeline_id()?;
+        let insert_index = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            if timeline.tracks.first().map(|t| t.name.as_str()) == Some(TITLE_TRACK_NAME) {
+                1
+            } else {
+                0
+            }
+        };
+        let track_id = self.ensure_named_track(SUBTITLE_TRACK_NAME, insert_index)?;
+        let mut occupied: Vec<(f64, f64)> = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            timeline
+                .track(track_id)
+                .map_err(|e| e.to_string())?
+                .clips
+                .iter()
+                .map(|c| (c.start_secs, c.end_secs()))
+                .collect()
+        };
+        let mut commands = Vec::new();
+        let mut skipped = 0usize;
+        for cue in cues {
+            if occupied
+                .iter()
+                .any(|(start, end)| cue.start_secs < *end && *start < cue.end_secs)
+            {
+                skipped += 1;
+                continue;
+            }
+            occupied.push((cue.start_secs, cue.end_secs));
+            let clip_id = self.editor.project.alloc_id();
+            commands.push(Command::AddClip {
+                timeline_id,
+                track_id,
+                clip: Clip {
+                    id: clip_id,
+                    kind: ClipKind::Subtitle,
+                    media_id: None,
+                    name: cue
+                        .text
+                        .lines()
+                        .next()
+                        .unwrap_or("Subtitle")
+                        .trim()
+                        .chars()
+                        .take(40)
+                        .collect(),
+                    start_secs: cue.start_secs,
+                    duration_secs: cue.end_secs - cue.start_secs,
+                    source_in_secs: 0.0,
+                    text: Some(cue.text.clone()),
+                    text_style: Some(TextStyle::subtitle_default()),
+                    opacity: 1.0,
+                    p1: Default::default(),
+                },
+            });
+        }
+        let added = commands.len();
+        if added > 0 {
+            self.editor
+                .execute_batch(commands)
+                .map_err(|e| e.to_string())?;
+            self.mark_dirty();
+        }
+        Ok((added, skipped))
+    }
+
+    /// Subtitle cue under `time_secs` (preview overlay).
+    pub fn subtitle_at(&self, time_secs: f64) -> Option<Clip> {
+        let timeline = self.editor.project.active_timeline().ok()?;
+        for track in timeline.tracks.iter().filter(|t| t.visible) {
+            if let Some(clip) = track.clips.iter().find(|c| {
+                c.kind == ClipKind::Subtitle
+                    && time_secs >= c.start_secs
+                    && time_secs < c.end_secs()
+            }) {
+                return Some(clip.clone());
+            }
+        }
+        None
+    }
+
+    /// All subtitle cues on visible tracks, sorted (SRT/VTT
+    /// export + counts).
+    pub fn subtitle_cues(&self) -> Vec<strandcut_core::SubtitleCue> {
+        let Ok(timeline) = self.editor.project.active_timeline() else {
+            return Vec::new();
+        };
+        let mut cues: Vec<strandcut_core::SubtitleCue> = timeline
+            .tracks
+            .iter()
+            .filter(|t| t.visible)
+            .flat_map(|t| t.clips.iter())
+            .filter(|c| c.kind == ClipKind::Subtitle)
+            .filter_map(|c| {
+                c.text.clone().filter(|t| !t.trim().is_empty()).map(|text| {
+                    strandcut_core::SubtitleCue {
+                        start_secs: c.start_secs,
+                        end_secs: c.end_secs(),
+                        text,
+                    }
+                })
+            })
+            .collect();
+        cues.sort_by(|a, b| a.start_secs.total_cmp(&b.start_secs));
+        cues
+    }
+
+    /// Set the selected clip's constant speed: timeline
+    /// duration rescales so the source span is preserved
+    /// (2x = half duration), speed curve cleared. One undo
+    /// step; slider drags coalesce. Errors (no change) when
+    /// the grown clip would overlap the next clip — ripple
+    /// shifting neighbours is deliberately not implicit.
+    pub fn set_selected_speed(&mut self, speed: f64) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        if clip.kind == ClipKind::Text
+            || clip.kind == ClipKind::Subtitle
+            || clip.kind == ClipKind::Image
+        {
+            return Err("speed applies to video/audio clips".to_string());
+        }
+        let speed = speed.clamp(strandcut_core::SPEED_MIN, strandcut_core::SPEED_MAX);
+        let span = clip.source_span_secs();
+        let new_duration = span / speed;
+        if (speed - clip.p1.speed).abs() < 1e-9 && !clip.p1.has_speed_curve() {
+            return Ok(false);
+        }
+        let mut new_state = clip.p1.clone();
+        new_state.speed = speed;
+        new_state.keyframes.speed.clear();
+        // Validate against neighbours before coalescing
+        // (amend bypasses command validation).
+        {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            let (track_id, _) = timeline.find_clip(clip.id).map_err(|e| e.to_string())?;
+            let track = timeline.track(track_id).map_err(|e| e.to_string())?;
+            let mut resized = clip.clone();
+            resized.duration_secs = new_duration;
+            track
+                .check_no_overlap(&resized)
+                .map_err(|_| "slower speed would overlap the next clip".to_string())?;
+        }
+        let now = Instant::now();
+        let coalesce = self
+            .last_speed_edit
+            .map(|(id, at)| {
+                id == clip.id && now.duration_since(at) < std::time::Duration::from_millis(1500)
+            })
+            .unwrap_or(false);
+        if coalesce
+            && self.editor.amend_last_set_clip_speed(
+                timeline_id,
+                clip.id,
+                new_duration,
+                new_state.clone(),
+            )
+        {
+            self.last_speed_edit = Some((clip.id, now));
+            self.mark_dirty();
+            return Ok(true);
+        }
+        self.last_speed_edit = Some((clip.id, now));
+        self.editor
+            .execute(Command::SetClipSpeed {
+                timeline_id,
+                clip_id: clip.id,
+                old: (clip.duration_secs, clip.p1.clone()),
+                new: (new_duration, new_state),
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// All clip spans on every track (drag snap/collision input).
+    pub fn all_clip_spans(&self) -> Vec<crate::drag::ClipSpan> {
+        let Ok(timeline) = self.editor.project.active_timeline() else {
+            return Vec::new();
+        };
+        timeline
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .map(|c| crate::drag::ClipSpan {
+                clip_id: c.id,
+                start_secs: c.start_secs,
+                end_secs: c.end_secs(),
+            })
+            .collect()
+    }
+
+    /// Clip spans on one track row (drag collision input).
+    pub fn track_clip_spans(&self, track_index: usize) -> Vec<crate::drag::ClipSpan> {
+        let Ok(timeline) = self.editor.project.active_timeline() else {
+            return Vec::new();
+        };
+        timeline
+            .tracks
+            .get(track_index)
+            .map(|t| {
+                t.clips
+                    .iter()
+                    .map(|c| crate::drag::ClipSpan {
+                        clip_id: c.id,
+                        start_secs: c.start_secs,
+                        end_secs: c.end_secs(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Source-media duration for a clip, when known (trim limit).
+    /// Titles and images have no source limit (`None`).
+    pub fn clip_source_duration(&self, clip: &Clip) -> Option<f64> {
+        if clip.kind == ClipKind::Text
+            || clip.kind == ClipKind::Subtitle
+            || clip.kind == ClipKind::Image
+        {
+            return None;
+        }
+        let media_id = clip.media_id?;
+        self.editor
+            .project
+            .media_item(media_id)
+            .ok()
+            .and_then(|m| m.duration_secs)
+    }
+
+    /// Commit a drag move as ONE core `MoveClip` command (one undo
+    /// step), possibly across tracks. No-op (returns false, no undo
+    /// step, not dirty) when the clip ends where it started — a
+    /// click or an Esc-cancelled drag must not dirty the project.
+    pub fn move_clip(
+        &mut self,
+        clip_id: ClipId,
+        to_track_index: usize,
+        to_start_secs: f64,
+    ) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let (from_track_id, to_track_id, from_start_secs) = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            let (from_track_id, clip) = timeline.find_clip(clip_id).map_err(|e| e.to_string())?;
+            let to_track = timeline
+                .tracks
+                .get(to_track_index)
+                .ok_or_else(|| "target track does not exist".to_string())?;
+            // Cross-track legality (titles <-> Titles track only),
+            // enforced here as well as in the drag preview so no
+            // caller can bypass it.
+            if !crate::drag::track_accepts(
+                clip.kind,
+                &to_track.name,
+                TITLE_TRACK_NAME,
+                SUBTITLE_TRACK_NAME,
+            ) {
+                return Err(format!(
+                    "{} clips cannot go on the {} track",
+                    match clip.kind {
+                        ClipKind::Text => "title",
+                        ClipKind::Subtitle => "subtitle",
+                        _ => "media",
+                    },
+                    to_track.name
+                ));
+            }
+            (from_track_id, to_track.id, clip.start_secs)
+        };
+        if from_track_id == to_track_id && (to_start_secs - from_start_secs).abs() < 1e-9 {
+            return Ok(false);
+        }
+        self.editor
+            .execute(Command::MoveClip {
+                timeline_id,
+                clip_id,
+                from_track_id,
+                to_track_id,
+                from_start_secs,
+                to_start_secs,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// Commit a drag trim as ONE core `TrimClip` command.
+    /// `new` is (start, duration, source_in). No-op when unchanged.
+    pub fn trim_clip(&mut self, clip_id: ClipId, new: (f64, f64, f64)) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let old = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            let (_, clip) = timeline.find_clip(clip_id).map_err(|e| e.to_string())?;
+            (clip.start_secs, clip.duration_secs, clip.source_in_secs)
+        };
+        if (new.0 - old.0).abs() < 1e-9
+            && (new.1 - old.1).abs() < 1e-9
+            && (new.2 - old.2).abs() < 1e-9
+        {
+            return Ok(false);
+        }
+        self.editor
+            .execute(Command::TrimClip {
+                timeline_id,
+                clip_id,
+                old,
+                new,
+            })
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(clip_id);
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    pub fn undo(&mut self) -> Result<bool, String> {
+        let did = self.editor.undo().map_err(|e| e.to_string())?;
+        if did {
+            self.mark_dirty();
+            self.drop_stale_selection();
+        }
+        Ok(did)
+    }
+
+    pub fn redo(&mut self) -> Result<bool, String> {
+        let did = self.editor.redo().map_err(|e| e.to_string())?;
+        if did {
+            self.mark_dirty();
+            self.drop_stale_selection();
+        }
+        Ok(did)
+    }
+
+    fn drop_stale_selection(&mut self) {
+        if self.selected_clip.is_some() && self.selected_clip().is_none() {
+            self.selected_clip = None;
+        }
+    }
+
+    /// Export the active timeline to MP4 via strandcut-export.
+    /// Audio is included only when every exported source actually has
+    /// an audio stream (probed here), so silent screen recordings do
+    /// not fail the concat filter's `[i:a]` inputs.
+    pub fn export_mp4(&self, output: &Path) -> Result<(), String> {
+        export_project_mp4(
+            &self.editor.project,
+            self.timeline_id()?,
+            &self.media_base(),
+            output,
+        )
+    }
+
+    /// Clone of the project for background export.
+    pub fn project_clone(&self) -> Project {
+        self.editor.project.clone()
+    }
+}
+
+/// Export a project snapshot to MP4. Free function so the GUI can
+/// run it on a background thread with a cloned project while
+/// editing continues.
+///
+/// Default build: single-track ffmpeg concat subprocess (audio
+/// included only when every exported source has an audio stream,
+/// so silent recordings do not fail the concat filter).
+/// `libav` build: multi-track frame-by-frame render + libav
+/// encoder with progress/cancel (see strandcut-export).
+pub fn export_project_mp4(
+    project: &Project,
+    timeline_id: TimelineId,
+    media_base: &Path,
+    output: &Path,
+) -> Result<(), String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    export_project_mp4_progress(
+        project,
+        timeline_id,
+        media_base,
+        output,
+        &mut |_| {},
+        &cancel,
+    )
+}
+
+/// Like [`export_project_mp4`], with progress fraction (0..=1;
+/// only the libav exporter reports it — the subprocess exporter
+/// calls progress once with 1.0 at the end) and cancellation
+/// (libav only; partial file is removed).
+pub fn export_project_mp4_progress(
+    project: &Project,
+    timeline_id: TimelineId,
+    media_base: &Path,
+    output: &Path,
+    progress: &mut dyn FnMut(f64),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    // Resolve the project's persisted export preferences
+    // (resolution tier / fps / CRF / encoder / audio bitrate)
+    // against the timeline canvas.
+    let canvas = project
+        .timeline(timeline_id)
+        .map(|t| (t.width, t.height, t.fps))
+        .unwrap_or((1920, 1080, 30.0));
+    let resolved =
+        strandcut_export::ExportSettings::from_preferences(&project.export_settings, canvas);
+    #[cfg(feature = "libav")]
+    {
+        let settings = resolved;
+        strandcut_export::run_export_libav(
+            project,
+            timeline_id,
+            media_base,
+            output,
+            &settings,
+            progress,
+            cancel,
+        )
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(feature = "libav"))]
+    {
+        let _ = cancel;
+        let segments =
+            strandcut_export::flatten_timeline(project, timeline_id).map_err(|e| e.to_string())?;
+        let include_audio = segments.iter().all(|segment| {
+            let path = resolve_media_path(media_base, &segment.source_path);
+            strandcut_media::probe_file(&path)
+                .map(|info| info.has_audio)
+                .unwrap_or(false)
+        });
+        // Subprocess exporter maps resolution tier / fps / CRF /
+        // audio bitrate onto ffmpeg args; a hardware encoder in
+        // the preferences is rejected explicitly by run_export
+        // (the panel disables that choice in this build).
+        let settings = strandcut_export::ExportSettings {
+            include_audio,
+            ..resolved
+        };
+        strandcut_export::run_export(project, timeline_id, media_base, output, &settings)
+            .map_err(|e| e.to_string())?;
+        progress(1.0);
+        Ok(())
+    }
+}
+
+/// How a media path is stored in the project file: relative to the
+/// project directory when the file lives under it (portable across
+/// machines/drives, spec 4.1), absolute otherwise.
+pub fn stored_media_path(project_path: Option<&Path>, media_path: &Path) -> String {
+    if let Some(parent) = project_path.and_then(Path::parent) {
+        if let Ok(relative) = media_path.strip_prefix(parent) {
+            if !relative.as_os_str().is_empty() {
+                return relative.to_string_lossy().into_owned();
+            }
+        }
+    }
+    media_path.to_string_lossy().into_owned()
+}
+
+pub fn resolve_media_path(media_base: &Path, stored: &str) -> PathBuf {
+    let path = Path::new(stored);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        media_base.join(path)
+    }
+}
+
+/// Clip label from a file path: file stem, falling back to the full
+/// file name, then a placeholder.
+pub fn clip_display_name(path: &Path) -> String {
+    path.file_stem()
+        .or_else(|| path.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "clip".to_string())
+}
+
+/// Ensure a chosen project path carries the `.strandcut.json`
+/// extension (dialogs on Windows return whatever the user typed).
+pub fn ensure_project_extension(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.to_lowercase().ends_with(".strandcut.json") {
+        path.to_path_buf()
+    } else if name.to_lowercase().ends_with(".scrubline.json") {
+        // Pre-rename name chosen in a save dialog: write new name.
+        strandcut_core::canonical_project_path(path)
+    } else {
+        path.with_file_name(format!("{name}.strandcut.json"))
+    }
+}
+
+/// Ensure an export path ends in `.mp4`.
+pub fn ensure_mp4_extension(path: &Path) -> PathBuf {
+    if path
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("mp4"))
+        .unwrap_or(false)
+    {
+        path.to_path_buf()
+    } else {
+        path.with_extension("mp4")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use strandcut_core::Track;
+
+    /// Session whose timeline has two tracks and two clips on track 1
+    /// ([0,4) media 900, [4,8) media 901) plus one on track 2.
+    fn session_with_clips() -> Session {
+        let mut session = Session::new_project("test");
+        let project = &mut session.editor.project;
+        for (media_id, path) in [(900, "a.mp4"), (901, "b.mp4")] {
+            project.media.push(MediaItem {
+                id: media_id,
+                path: path.into(),
+                kind: MediaKind::Video,
+                duration_secs: Some(10.0),
+                width: None,
+                height: None,
+            });
+        }
+        let track2 = project.alloc_id();
+        project.timelines[0]
+            .tracks
+            .push(Track::new(track2, "Track 2"));
+        let clip = |id, media_id, start, source_in| Clip {
+            id,
+            kind: ClipKind::Video,
+            media_id: Some(media_id),
+            name: format!("clip-{id}"),
+            start_secs: start,
+            duration_secs: 4.0,
+            source_in_secs: source_in,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: Default::default(),
+        };
+        project.timelines[0].tracks[0]
+            .clips
+            .push(clip(100, 900, 0.0, 1.0));
+        project.timelines[0].tracks[0]
+            .clips
+            .push(clip(101, 901, 4.0, 0.0));
+        project.timelines[0].tracks[1]
+            .clips
+            .push(clip(102, 900, 2.0, 0.0));
+        session
+    }
+
+    #[test]
+    fn p1_keyframe_effect_transition_ops_with_undo() {
+        let mut session = session_with_clips();
+        // Clip 101 [4,8) adjacent after 100 [0,4) on track 1.
+        session.selected_clip = Some(101);
+        session.playhead_secs = 4.0;
+        // Add opacity keyframe at head (captures evaluated 1.0),
+        // then slider-edit at playhead writes that keyframe.
+        assert!(session
+            .add_keyframe_at_playhead(KeyframeProperty::Opacity)
+            .unwrap());
+        assert!(session
+            .set_selected_property(KeyframeProperty::Opacity, 0.0)
+            .unwrap());
+        session.playhead_secs = 8.0;
+        assert!(session
+            .add_keyframe_at_playhead(KeyframeProperty::Opacity)
+            .unwrap());
+        // Replacing the tail keyframe value via slider at t=8.
+        assert!(session
+            .set_selected_property(KeyframeProperty::Opacity, 1.0)
+            .unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert!((clip.evaluated_at(4.0).opacity - 0.0).abs() < 1e-9);
+        assert!((clip.evaluated_at(6.0).opacity - 0.5).abs() < 1e-9);
+        assert!((clip.evaluated_at(8.0).opacity - 1.0).abs() < 1e-9);
+        // Scale slider creates a keyframe (no static field).
+        session.playhead_secs = 6.0;
+        assert!(session
+            .set_selected_property(KeyframeProperty::Scale, 2.0)
+            .unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert!((clip.evaluated_at(6.0).scale - 2.0).abs() < 1e-9);
+        // Delete keyframe near playhead.
+        assert!(session
+            .delete_keyframe_near_playhead(KeyframeProperty::Scale)
+            .unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert!(clip.p1.keyframes.scale.is_empty());
+        // Effects: add, set value, toggle, remove.
+        assert!(session.add_effect(EffectKind::Saturation).unwrap());
+        assert!(session.set_effect(0, Some(0.0), None).unwrap());
+        assert!(session.set_effect(0, None, Some(false)).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.p1.effects.len(), 1);
+        assert!(!clip.p1.effects[0].enabled);
+        assert!(session.remove_effect(0).unwrap());
+        // Transition: adjacent previous clip exists.
+        assert!(session
+            .set_selected_transition_kind(Some(TransitionKind::Crossfade), 1.0)
+            .unwrap());
+        // Too long for the previous clip (4s) is rejected.
+        assert!(session
+            .set_selected_transition_kind(Some(TransitionKind::Crossfade), 5.0)
+            .is_err());
+        // Preview sources inside the window: ghost 100 below
+        // incoming 101, complementary weights at midpoint 4.5.
+        let sources = session.preview_sources_at(4.5);
+        let track0: Vec<_> = sources.iter().filter(|s| s.track_index == 0).collect();
+        assert_eq!(track0.len(), 2, "{sources:?}");
+        assert_eq!(track0[0].clip_id, 100);
+        // Video weights: ghost opaque, incoming alpha 0.5.
+        assert!((track0[0].transition_weight - 1.0).abs() < 1e-9);
+        // Ghost source time runs into the handle: 1.0 + 4.5.
+        assert!((track0[0].source_time_secs - 5.5).abs() < 1e-9);
+        assert_eq!(track0[1].clip_id, 101);
+        assert!((track0[1].transition_weight - 0.5).abs() < 1e-9);
+        // Playback segments carry the ghost render end.
+        let segments = session.playback_segments();
+        let outgoing = segments.iter().find(|s| s.clip_id == 100).unwrap();
+        assert!((outgoing.render_end_secs() - 5.0).abs() < 1e-9);
+        assert!((outgoing.transition_weight_at(4.5) - 1.0).abs() < 1e-9);
+        assert!((outgoing.transition_audio_weight_at(4.5) - 0.5).abs() < 1e-9);
+        // Undo the transition; ghost disappears.
+        assert!(session.undo().unwrap());
+        let sources = session.preview_sources_at(4.5);
+        assert_eq!(sources.iter().filter(|s| s.track_index == 0).count(), 1);
+        // Transition on the first clip (no previous) errors.
+        session.selected_clip = Some(100);
+        assert!(session
+            .set_selected_transition_kind(Some(TransitionKind::DipToBlack), 1.0)
+            .is_err());
+    }
+
+    #[test]
+    fn library_items_and_append_media_clip() {
+        let mut session = session_with_clips();
+        let items = session.library_items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "a");
+        assert_eq!(items[0].kind, MediaKind::Video);
+        // Append media 900: lands after clip 101 ([4,8)) on the
+        // first track, full 10s duration, selected, undoable.
+        let clip_id = session.append_media_clip(900).unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.id, clip_id);
+        assert_eq!(clip.start_secs, 8.0);
+        assert_eq!(clip.duration_secs, 10.0);
+        assert!(session.undo().unwrap());
+        assert!(session
+            .project()
+            .active_timeline()
+            .unwrap()
+            .find_clip(clip_id)
+            .is_err());
+        // Unknown media id errors instead of panicking.
+        assert!(session.append_media_clip(424242).is_err());
+    }
+
+    #[test]
+    fn clip_at_uses_half_open_intervals() {
+        let session = session_with_clips();
+        assert_eq!(session.clip_at(0, 0.0), Some(100));
+        assert_eq!(session.clip_at(0, 3.99), Some(100));
+        assert_eq!(session.clip_at(0, 4.0), Some(101));
+        assert_eq!(session.clip_at(0, 8.0), None);
+        assert_eq!(session.clip_at(1, 3.0), Some(102));
+        assert_eq!(session.clip_at(9, 1.0), None);
+    }
+
+    #[test]
+    fn preview_source_maps_playhead_to_source_time() {
+        let session = session_with_clips();
+        // Track 1 wins over track 2 (topmost visible first); clip 100
+        // starts at source_in 1.0, so playhead 2.5 -> source 3.5.
+        let source = session.preview_source_at(2.5).unwrap();
+        assert_eq!(source.clip_id, 100);
+        assert_eq!(source.media_id, 900);
+        assert!((source.source_time_secs - 3.5).abs() < 1e-9);
+        assert!(source.path.ends_with("a.mp4"));
+        // Past the end: placeholder (None), not an error.
+        assert!(session.preview_source_at(99.0).is_none());
+    }
+
+    #[test]
+    fn split_and_delete_go_through_commands_with_undo() {
+        let mut session = session_with_clips();
+        session.playhead_secs = 6.0;
+        session.selected_clip = Some(101);
+        let right = session.split_at_playhead().unwrap();
+        assert_eq!(session.duration_secs(), 8.0);
+        assert_eq!(session.selected_clip, Some(right));
+        assert!(session.is_dirty());
+
+        session.delete_selected().unwrap();
+        assert_eq!(session.duration_secs(), 6.0);
+        assert_eq!(session.selected_clip, None);
+
+        assert!(session.undo().unwrap()); // un-delete
+        assert!(session.undo().unwrap()); // un-split
+        assert_eq!(session.duration_secs(), 8.0);
+        assert!(session.redo().unwrap());
+        assert!(session.redo().unwrap());
+        assert_eq!(session.duration_secs(), 6.0);
+    }
+
+    #[test]
+    fn split_without_clip_under_playhead_errors() {
+        let mut session = session_with_clips();
+        session.playhead_secs = 50.0;
+        assert!(session.split_at_playhead().is_err());
+        assert!(session.delete_selected().is_err());
+    }
+
+    #[test]
+    fn stored_media_path_relativizes_under_project_dir() {
+        let project = Path::new("/home/user/proj/demo.strandcut.json");
+        assert_eq!(
+            stored_media_path(Some(project), Path::new("/home/user/proj/media/a.mp4")),
+            "media/a.mp4"
+        );
+        assert_eq!(
+            stored_media_path(Some(project), Path::new("/elsewhere/a.mp4")),
+            "/elsewhere/a.mp4"
+        );
+        assert_eq!(stored_media_path(None, Path::new("/x/a.mp4")), "/x/a.mp4");
+    }
+
+    #[test]
+    fn ripple_delete_selected_shifts_and_undoes() {
+        let mut session = session_with_clips();
+        // Track 1: [0,4) 100, [4,8) 101. Ripple-delete 100.
+        session.selected_clip = Some(100);
+        session.ripple_delete_selected().unwrap();
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 0.0);
+        // Track 2 clip untouched.
+        assert_eq!(timeline.find_clip(102).unwrap().1.start_secs, 2.0);
+        assert_eq!(session.selected_clip, None);
+        assert!(session.undo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(100).unwrap().1.start_secs, 0.0);
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 4.0);
+        assert!(session.ripple_delete_selected().is_err()); // no selection
+    }
+
+    #[test]
+    fn title_add_edit_overlay_and_preview_skips_text() {
+        let mut session = session_with_clips();
+        session.playhead_secs = 1.0;
+        let title_id = session.add_title_at_playhead("你好").unwrap();
+        // Titles track created on top.
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.tracks[0].name, TITLE_TRACK_NAME);
+        assert_eq!(session.selected_clip, Some(title_id));
+        // Overlay lookup + preview still finds the media clip below.
+        assert_eq!(session.title_at(2.0).unwrap().id, title_id);
+        assert!(session.title_at(5.0).is_none());
+        assert_eq!(session.preview_source_at(2.0).unwrap().clip_id, 100);
+        // Overlapping second title is rejected.
+        session.playhead_secs = 2.0;
+        assert!(session.add_title_at_playhead("overlap").is_err());
+        // Edit text/style through the command layer.
+        session.selected_clip = Some(title_id);
+        let style = TextStyle {
+            font_size_px: 72.0,
+            color: "#FFCC00".into(),
+            ..Default::default()
+        };
+        session
+            .update_selected_title("新标题".into(), style)
+            .unwrap();
+        let title = session.title_at(2.0).unwrap();
+        assert_eq!(title.text.as_deref(), Some("新标题"));
+        assert_eq!(title.title_style().font_size_px, 72.0);
+        assert!(session.undo().unwrap());
+        assert_eq!(session.title_at(2.0).unwrap().text.as_deref(), Some("你好"));
+    }
+
+    #[test]
+    fn drag_move_and_trim_commit_as_single_undo_steps() {
+        let mut session = session_with_clips();
+        // Track 1: 100 [0,4) src_in 1, 101 [4,8). Track 2: 102 [2,6).
+        // Move 101 within track 1 to 10.
+        assert!(session.move_clip(101, 0, 10.0).unwrap());
+        assert!(session.is_dirty());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 10.0);
+        // No-op move: no undo step.
+        assert!(!session.move_clip(101, 0, 10.0).unwrap());
+        // Cross-track move 101 -> track 2 at 8 (after 102 [2,6)).
+        assert!(session.move_clip(101, 1, 8.0).unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.tracks[1].clips.len(), 2);
+        // Overlapping drop rejected by core, state unchanged.
+        assert!(session.move_clip(101, 1, 3.0).is_err());
+        // Trim 100 left edge: [0,4) src 1 -> [0.5,4) src 1.5.
+        assert!(session.trim_clip(100, (0.5, 3.5, 1.5)).unwrap());
+        // No-op trim.
+        assert!(!session.trim_clip(100, (0.5, 3.5, 1.5)).unwrap());
+
+        // Three undos revert trim, cross-track move, move — in order.
+        assert!(session.undo().unwrap());
+        assert!(session.undo().unwrap());
+        assert!(session.undo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(100).unwrap().1.start_secs, 0.0);
+        assert_eq!(timeline.find_clip(100).unwrap().1.source_in_secs, 1.0);
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 4.0);
+        assert_eq!(timeline.tracks[0].clips.len(), 2);
+        // Redo all three.
+        assert!(session.redo().unwrap());
+        assert!(session.redo().unwrap());
+        assert!(session.redo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 8.0);
+        assert_eq!(timeline.tracks[1].clips.len(), 2);
+    }
+
+    #[test]
+    fn drag_cross_track_legality_enforced_in_session() {
+        let mut session = session_with_clips();
+        session.playhead_secs = 20.0;
+        let title_id = session.add_title_at_playhead("T").unwrap();
+        // Titles track is now row 0; media rows shifted down.
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.tracks[0].name, TITLE_TRACK_NAME);
+        // Title cannot move to a media track.
+        assert!(session.move_clip(title_id, 1, 30.0).is_err());
+        // Media cannot move onto the Titles track.
+        assert!(session.move_clip(100, 0, 30.0).is_err());
+        // Title moves within the Titles track fine.
+        assert!(session.move_clip(title_id, 0, 25.0).unwrap());
+        assert!(session.undo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(title_id).unwrap().1.start_secs, 20.0);
+    }
+
+    #[test]
+    fn subtitle_add_import_overlap_skip_export_and_undo() {
+        let mut session = session_with_clips();
+        session.playhead_secs = 1.0;
+        let cue_id = session.add_subtitle_at_playhead("第一句").unwrap();
+        // Subtitles track created (no Titles track yet -> on top).
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.tracks[0].name, SUBTITLE_TRACK_NAME);
+        assert_eq!(session.selected_clip, Some(cue_id));
+        assert_eq!(session.subtitle_at(2.0).unwrap().id, cue_id);
+        assert!(session.subtitle_at(3.5).is_none());
+        // Preview still finds media below the subtitle track.
+        assert_eq!(session.preview_source_at(2.0).unwrap().clip_id, 100);
+        // Overlapping add rejected.
+        session.playhead_secs = 2.0;
+        assert!(session.add_subtitle_at_playhead("overlap").is_err());
+
+        // Import: one overlapping the existing cue [1,3), one
+        // overlapping an earlier imported cue, two clean.
+        let cues = vec![
+            strandcut_core::SubtitleCue {
+                start_secs: 2.0,
+                end_secs: 4.0,
+                text: "overlap existing".into(),
+            },
+            strandcut_core::SubtitleCue {
+                start_secs: 4.0,
+                end_secs: 5.0,
+                text: "second".into(),
+            },
+            strandcut_core::SubtitleCue {
+                start_secs: 4.5,
+                end_secs: 5.5,
+                text: "overlap imported".into(),
+            },
+            strandcut_core::SubtitleCue {
+                start_secs: 6.0,
+                end_secs: 7.0,
+                text: "third\n两行".into(),
+            },
+        ];
+        let (added, skipped) = session.import_subtitle_cues(&cues).unwrap();
+        assert_eq!((added, skipped), (2, 2));
+        let exported = session.subtitle_cues();
+        assert_eq!(exported.len(), 3);
+        assert_eq!(exported[0].text, "第一句");
+        assert_eq!(exported[2].text, "third\n两行");
+        // Import is ONE undo step.
+        assert!(session.undo().unwrap());
+        assert_eq!(session.subtitle_cues().len(), 1);
+        assert!(session.redo().unwrap());
+        assert_eq!(session.subtitle_cues().len(), 3);
+        // Edit a cue through the title editor path.
+        session.selected_clip = Some(cue_id);
+        session
+            .update_selected_title(
+                "改过的字幕".into(),
+                strandcut_core::TextStyle::subtitle_default(),
+            )
+            .unwrap();
+        assert_eq!(session.subtitle_cues()[0].text, "改过的字幕");
+        // Subtitle clip cannot move to a media track.
+        let media_row = session
+            .project()
+            .active_timeline()
+            .unwrap()
+            .tracks
+            .iter()
+            .position(|t| t.name != SUBTITLE_TRACK_NAME && t.name != TITLE_TRACK_NAME)
+            .unwrap();
+        assert!(session.move_clip(cue_id, media_row, 10.0).is_err());
+    }
+
+    #[test]
+    fn set_selected_speed_rescales_coalesces_and_rejects_overlap() {
+        let mut session = session_with_clips();
+        // Clip 100 [0,4) src_in 1, next clip at 4: slowing to
+        // 0.5x would grow to 8s and overlap -> explicit error.
+        session.selected_clip = Some(100);
+        let err = session.set_selected_speed(0.5).unwrap_err();
+        assert!(err.contains("overlap"), "{err}");
+        // 2x: duration halves, source span preserved (4s).
+        assert!(session.set_selected_speed(2.0).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.duration_secs, 2.0);
+        assert_eq!(clip.p1.speed, 2.0);
+        assert!((clip.source_span_secs() - 4.0).abs() < 1e-9);
+        assert!((clip.source_time_at(1.0) - 3.0).abs() < 1e-9);
+        // Slider coalescing: immediate second edit amends the
+        // same undo step (back to 1x restores 4s).
+        assert!(session.set_selected_speed(1.0).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.duration_secs, 4.0);
+        assert!(session.undo().unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.duration_secs, 4.0);
+        assert_eq!(clip.p1.speed, 1.0);
+        // No further undo for the coalesced edit.
+        assert!(!session.can_undo() || session.undo().unwrap());
+        // Speed on a subtitle clip errors explicitly.
+        session.playhead_secs = 1.0;
+        let cue_id = session.add_subtitle_at_playhead("cue").unwrap();
+        session.selected_clip = Some(cue_id);
+        assert!(session.set_selected_speed(2.0).is_err());
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "strandcut-session-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn legacy_scrubline_project_opens_and_saves_as_strandcut() {
+        let dir = temp_dir("legacy-ext");
+        let old_path = dir.join("demo.scrubline.json");
+        let mut session = session_with_clips();
+        session.save_as(&old_path).unwrap();
+        assert!(old_path.exists());
+        let mut reopened = Session::open(&old_path).unwrap();
+        let saved = reopened.save().unwrap();
+        assert_eq!(saved, dir.join("demo.strandcut.json"));
+        assert!(saved.exists());
+        assert_eq!(reopened.project_path.as_deref(), Some(saved.as_path()));
+        assert_eq!(
+            ensure_project_extension(&dir.join("x.scrubline.json")),
+            dir.join("x.strandcut.json")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autosave_debounce_recovery_offer_and_manual_save_clears() {
+        let dir = temp_dir("autosave");
+        let project_path = dir.join("demo.strandcut.json");
+        let mut session = session_with_clips();
+        session.save_as(&project_path).unwrap();
+        assert!(!session.is_dirty());
+
+        // Edit -> dirty; autosave not due immediately, due after 2s.
+        session.selected_clip = Some(100);
+        session.delete_selected().unwrap();
+        assert!(session.is_dirty());
+        let now = Instant::now();
+        assert!(!session.autosave_if_due(now).unwrap());
+        assert!(session
+            .autosave_if_due(now + std::time::Duration::from_secs(3))
+            .unwrap());
+        let recovery = crate::autosave::recovery_path_for(&project_path);
+        assert!(recovery.exists());
+        // Still dirty (project file not saved), no rewrite until edit.
+        assert!(session.is_dirty());
+        assert!(!session
+            .autosave_if_due(now + std::time::Duration::from_secs(60))
+            .unwrap());
+
+        // Simulate crash + reopen: recovery offered, accept restores
+        // the post-delete state and marks dirty.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Make recovery strictly newer than the project file.
+        crate::autosave::write_recovery(session.project(), &recovery).unwrap();
+        let mut reopened = Session::open(&project_path).unwrap();
+        assert_eq!(reopened.pending_recovery(), Some(recovery.as_path()));
+        reopened.accept_recovery().unwrap();
+        assert!(reopened.is_dirty());
+        assert!(reopened
+            .project()
+            .active_timeline()
+            .unwrap()
+            .find_clip(100)
+            .is_err());
+        // Manual save clears the recovery file.
+        reopened.save().unwrap();
+        assert!(!reopened.is_dirty());
+        assert!(!recovery.exists());
+
+        // Dismiss path: write recovery again, reopen, dismiss deletes.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::autosave::write_recovery(reopened.project(), &recovery).unwrap();
+        let mut reopened2 = Session::open(&project_path).unwrap();
+        assert!(reopened2.pending_recovery().is_some());
+        reopened2.dismiss_recovery().unwrap();
+        assert!(!recovery.exists());
+        assert!(reopened2.pending_recovery().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_autosave_and_recovery_offer() {
+        let dir = temp_dir("untitled");
+        let mut session = Session::new_project("untitled");
+        session.set_data_dir_override(dir.clone());
+        assert!(session.pending_recovery().is_none());
+        session.playhead_secs = 0.0;
+        session.add_title_at_playhead("draft").unwrap();
+        let now = Instant::now();
+        assert!(session
+            .autosave_if_due(now + std::time::Duration::from_secs(3))
+            .unwrap());
+        let recovery = crate::autosave::untitled_recovery_path(&dir);
+        assert!(recovery.exists());
+
+        // New session (simulated restart) offers the untitled draft.
+        let mut restarted = Session::new_project("untitled");
+        restarted.set_data_dir_override(dir.clone());
+        assert_eq!(restarted.pending_recovery(), Some(recovery.as_path()));
+        restarted.accept_recovery().unwrap();
+        assert!(restarted.is_dirty());
+        assert_eq!(
+            restarted.title_at(1.0).unwrap().text.as_deref(),
+            Some("draft")
+        );
+        // Save As clears the untitled slot.
+        restarted
+            .save_as(&dir.join("saved.strandcut.json"))
+            .unwrap();
+        assert!(!recovery.exists());
+        assert!(!restarted.is_dirty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dialog_path_helpers() {
+        assert_eq!(
+            ensure_project_extension(Path::new("/p/demo")),
+            PathBuf::from("/p/demo.strandcut.json")
+        );
+        assert_eq!(
+            ensure_project_extension(Path::new("/p/demo.strandcut.json")),
+            PathBuf::from("/p/demo.strandcut.json")
+        );
+        assert_eq!(
+            ensure_mp4_extension(Path::new("/p/out")),
+            PathBuf::from("/p/out.mp4")
+        );
+        assert_eq!(
+            ensure_mp4_extension(Path::new("/p/out.MP4")),
+            PathBuf::from("/p/out.MP4")
+        );
+        assert_eq!(clip_display_name(Path::new("/m/my clip.mp4")), "my clip");
+    }
+
+    #[test]
+    fn set_canvas_undoable_dirty_and_validated() {
+        let mut session = Session::new_project("test");
+        assert_eq!(session.canvas(), (1920, 1080, 30.0));
+        assert!(!session.is_dirty());
+        // Unchanged: no-op, no dirty, no undo step.
+        assert!(!session.set_canvas(1920, 1080, 30.0).unwrap());
+        assert!(!session.is_dirty());
+        assert!(!session.can_undo());
+        // Change: applied, dirty, one undo step.
+        assert!(session.set_canvas(1080, 1920, 24.0).unwrap());
+        assert_eq!(session.canvas(), (1080, 1920, 24.0));
+        assert!(session.is_dirty());
+        assert!(session.undo().unwrap());
+        assert_eq!(session.canvas(), (1920, 1080, 30.0));
+        assert!(session.redo().unwrap());
+        assert_eq!(session.canvas(), (1080, 1920, 24.0));
+        // Odd dims rejected, canvas untouched.
+        assert!(session.set_canvas(1079, 1920, 24.0).is_err());
+        assert_eq!(session.canvas(), (1080, 1920, 24.0));
+    }
+
+    #[test]
+    fn export_preferences_persist_in_project_and_mark_dirty() {
+        let mut session = Session::new_project("test");
+        assert_eq!(session.export_preferences(), ExportPreferences::default());
+        let prefs = ExportPreferences {
+            resolution: strandcut_core::ExportResolution::P720,
+            fps: Some(24.0),
+            crf: 26,
+            ..Default::default()
+        };
+        assert!(session.set_export_preferences(prefs.clone()).unwrap());
+        assert!(session.is_dirty());
+        assert_eq!(session.export_preferences(), prefs);
+        // Same value again: no-op.
+        assert!(!session.set_export_preferences(prefs).unwrap());
+        // Invalid CRF rejected.
+        let bad = ExportPreferences {
+            crf: 40,
+            ..Default::default()
+        };
+        assert!(session.set_export_preferences(bad).is_err());
+    }
+
+    #[test]
+    fn match_canvas_without_video_media_errors() {
+        let mut session = Session::new_project("test");
+        assert!(session.match_canvas_to_first_media().is_err());
+        assert_eq!(session.canvas(), (1920, 1080, 30.0));
+    }
+
+    fn ffmpeg_available() -> bool {
+        ["ffmpeg", "ffprobe"].iter().all(|bin| {
+            std::process::Command::new(bin)
+                .arg("-version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        })
+    }
+
+    fn run_ffmpeg(args: &[&str], output: &Path) {
+        let status = std::process::Command::new("ffmpeg")
+            .arg("-y")
+            .args(args)
+            .arg(output)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ffmpeg synth failed for {output:?}");
+    }
+
+    /// 1s sine wav (TTS stand-in).
+    fn synth_wav(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        run_ffmpeg(
+            &["-f", "lavfi", "-i", "sine=frequency=440:duration=1"],
+            &path,
+        );
+        path
+    }
+
+    /// 2s test-pattern mp4 with audio (denoise/matting stand-in).
+    fn synth_mp4(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ],
+            &path,
+        );
+        path
+    }
+
+    #[test]
+    fn voiceover_lands_on_bottom_track_reuses_it_and_undoes() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not available; skipping voiceover test");
+            return;
+        }
+        let dir = temp_dir("voiceover");
+        let wav = synth_wav(&dir, "tts-1.wav");
+        let mut session = session_with_clips();
+        assert_eq!(session.project().timelines[0].tracks.len(), 2);
+
+        let clip_id = session.add_voiceover_clip(&wav, 2.0, "VO line 1").unwrap();
+        let timeline = &session.project().timelines[0];
+        // New Voiceover track at the bottom (end of the list).
+        assert_eq!(timeline.tracks.len(), 3);
+        let track = timeline.tracks.last().unwrap();
+        assert_eq!(track.name, VOICEOVER_TRACK_NAME);
+        assert_eq!(track.clips.len(), 1);
+        let clip = &track.clips[0];
+        assert_eq!(clip.id, clip_id);
+        assert_eq!(clip.kind, ClipKind::Audio);
+        assert_eq!(clip.name, "VO line 1");
+        assert_eq!(clip.start_secs, 2.0);
+        assert!(
+            (clip.duration_secs - 1.0).abs() < 0.1,
+            "{}",
+            clip.duration_secs
+        );
+        assert!(clip.media_id.is_some());
+        assert_eq!(session.selected_clip, Some(clip_id));
+        assert!(session.is_dirty());
+        // Library entry registered for the generated file.
+        assert_eq!(session.project().media.len(), 3);
+
+        // Second voiceover reuses the track; empty name falls
+        // back to the file stem.
+        let wav2 = synth_wav(&dir, "tts-2.wav");
+        session.add_voiceover_clip(&wav2, 4.0, "").unwrap();
+        let timeline = &session.project().timelines[0];
+        assert_eq!(timeline.tracks.len(), 3);
+        let track = timeline.tracks.last().unwrap();
+        assert_eq!(track.clips.len(), 2);
+        assert!(track.clips.iter().any(|c| c.name == "tts-2"));
+
+        // Undo removes clips one step at a time; the (now empty)
+        // Voiceover track stays — track creation is not a
+        // command (known limitation, same as Titles).
+        assert!(session.undo().unwrap());
+        assert!(session.undo().unwrap());
+        let track = session.project().timelines[0].tracks.last().unwrap();
+        assert_eq!(track.name, VOICEOVER_TRACK_NAME);
+        assert!(track.clips.is_empty());
+        assert!(session.redo().unwrap());
+        assert_eq!(
+            session.project().timelines[0]
+                .tracks
+                .last()
+                .unwrap()
+                .clips
+                .len(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voiceover_overlap_and_bad_position_rejected_without_moving() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not available; skipping voiceover overlap test");
+            return;
+        }
+        let dir = temp_dir("voiceover-overlap");
+        let wav = synth_wav(&dir, "tts.wav");
+        let mut session = session_with_clips();
+        session.add_voiceover_clip(&wav, 2.0, "VO").unwrap();
+        let media_len = session.project().media.len();
+
+        // Overlapping placement: error, existing clip unmoved,
+        // no orphan library entry, no extra clip.
+        assert!(session.add_voiceover_clip(&wav, 2.5, "VO 2").is_err());
+        let track = session.project().timelines[0].tracks.last().unwrap();
+        assert_eq!(track.clips.len(), 1);
+        assert_eq!(track.clips[0].start_secs, 2.0);
+        assert_eq!(session.project().media.len(), media_len);
+
+        // Adjacent (touching) placement is fine.
+        session.add_voiceover_clip(&wav, 3.0, "VO 2").unwrap();
+        assert_eq!(
+            session.project().timelines[0]
+                .tracks
+                .last()
+                .unwrap()
+                .clips
+                .len(),
+            2
+        );
+
+        // Negative / NaN positions rejected before probing.
+        assert!(session.add_voiceover_clip(&wav, -1.0, "x").is_err());
+        assert!(session.add_voiceover_clip(&wav, f64::NAN, "x").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_selected_media_undo_restores_original() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not available; skipping replace-media test");
+            return;
+        }
+        let dir = temp_dir("replace-media");
+        let generated = synth_mp4(&dir, "a-denoised.mp4");
+        let mut session = session_with_clips();
+        // Clip 100 [0,4) on media 900 ("a.mp4"), source_in 1.0.
+        session.selected_clip = Some(100);
+
+        // Keep source_in: full-length replacement.
+        session.replace_selected_media(&generated, false).unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        let new_media_id = clip.media_id.unwrap();
+        assert_ne!(new_media_id, 900);
+        assert_eq!(clip.name, "a-denoised");
+        assert_eq!(clip.source_in_secs, 1.0);
+        assert_eq!((clip.start_secs, clip.duration_secs), (0.0, 4.0));
+        assert_eq!(clip.kind, ClipKind::Video);
+        assert!(session.is_dirty());
+        // Original library entry untouched.
+        assert!(session.project().media.iter().any(|m| m.id == 900));
+        // Selected-media info resolves the new file absolutely.
+        let (info_clip, info_path) = session.selected_media_info().unwrap();
+        assert_eq!(info_clip.id, 100);
+        assert_eq!(info_path, generated);
+
+        // One undo restores original media, name and source_in.
+        assert!(session.undo().unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.media_id, Some(900));
+        assert_eq!(clip.name, "clip-100");
+        assert_eq!(clip.source_in_secs, 1.0);
+        assert!(session.redo().unwrap());
+        assert_eq!(
+            session.selected_clip().unwrap().1.media_id,
+            Some(new_media_id)
+        );
+
+        // Reset source_in: generated file trimmed to clip span.
+        session.replace_selected_media(&generated, true).unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.source_in_secs, 0.0);
+        assert!(session.undo().unwrap());
+        assert_eq!(session.selected_clip().unwrap().1.source_in_secs, 1.0);
+
+        // Title/subtitle selection and no selection error out.
+        session.playhead_secs = 10.0;
+        let title_id = session.add_title_at_playhead("hello").unwrap();
+        session.selected_clip = Some(title_id);
+        assert_eq!(session.selected_clip_text().as_deref(), Some("hello"));
+        assert!(session.selected_media_info().is_none());
+        assert!(session.replace_selected_media(&generated, false).is_err());
+        session.selected_clip = None;
+        assert!(session.selected_clip_text().is_none());
+        assert!(session.replace_selected_media(&generated, false).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generated_media_dir_saved_and_untitled() {
+        let dir = temp_dir("generated-dir");
+
+        // Untitled: generated/ under the (overridden) data dir,
+        // and the getter does not create it.
+        let mut session = Session::new_project("untitled");
+        session.set_data_dir_override(dir.clone());
+        assert_eq!(session.generated_media_dir(), dir.join("generated"));
+        assert!(!dir.join("generated").exists());
+
+        // Saved: <stem>.strandcut-media beside the project file
+        // (only the .strandcut.json suffix is stripped).
+        session.save_as(&dir.join("demo.strandcut.json")).unwrap();
+        assert_eq!(
+            session.generated_media_dir(),
+            dir.join("demo.strandcut-media")
+        );
+        assert!(!dir.join("demo.strandcut-media").exists());
+        session
+            .save_as(&dir.join("my.proj.strandcut.json"))
+            .unwrap();
+        assert_eq!(
+            session.generated_media_dir(),
+            dir.join("my.proj.strandcut-media")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

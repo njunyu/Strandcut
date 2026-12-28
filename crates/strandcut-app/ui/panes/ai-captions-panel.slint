@@ -1,0 +1,176 @@
+// Local AI auto-captions overlay panel.
+import { Theme } from "../theme.slint";
+import { Button, ComboBox } from "std-widgets.slint";
+
+export component AiCaptionsPanel inherits Rectangle {
+    in-out property <bool> ai-panel-visible;
+    in-out property <int> ai-model-index;
+    in-out property <int> ai-language-index;
+    in-out property <int> ai-scope-index;
+    in-out property <bool> ai-busy;
+    in-out property <bool> ai-model-ready;
+    in-out property <string> ai-model-state;
+    in-out property <string> ai-progress;
+    in-out property <string> ai-start-label;
+    in-out property <string> t-ai-captions;
+    in-out property <string> t-ai-captions-title;
+    in-out property <string> t-ai-model;
+    in-out property <string> t-ai-language;
+    in-out property <string> t-ai-lang-auto;
+    in-out property <string> t-ai-lang-zh;
+    in-out property <string> t-ai-lang-en;
+    in-out property <string> t-ai-scope;
+    in-out property <string> t-ai-scope-timeline;
+    in-out property <string> t-ai-scope-clip;
+    in-out property <string> t-ai-cancel;
+    in-out property <string> t-ai-delete-model;
+    in-out property <string> t-close;
+    callback ai-settings-changed(int, int, int);
+    callback ai-start();
+    callback ai-cancel();
+    callback ai-delete-model();
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.ai-panel-visible = false; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 520px;
+        height: 420px;
+        background: Theme.bg-panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Image {
+                    source: @image-url("../icons/sparkles.svg");
+                    width: 20px;
+                    height: 20px;
+                    colorize: Theme.accent-warn;
+                }
+                Text {
+                    text: root.t-ai-captions-title;
+                    color: Theme.text-primary;
+                    font-size: 17px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-ai-model;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.ai-busy;
+                    model: [
+                        "Tiny (39M · 32 MB)",
+                        "Base (74M · 60 MB)",
+                        "Small (244M · 190 MB)",
+                        "Large v3 Turbo (809M · 574 MB)",
+                    ];
+                    current-index <=> root.ai-model-index;
+                    selected => {
+                        root.ai-settings-changed(
+                            self.current-index,
+                            root.ai-language-index,
+                            root.ai-scope-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-ai-language;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.ai-busy;
+                    model: [
+                        root.t-ai-lang-auto,
+                        root.t-ai-lang-zh,
+                        root.t-ai-lang-en,
+                    ];
+                    current-index <=> root.ai-language-index;
+                    selected => {
+                        root.ai-settings-changed(
+                            root.ai-model-index,
+                            self.current-index,
+                            root.ai-scope-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-ai-scope;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.ai-busy;
+                    model: [
+                        root.t-ai-scope-timeline,
+                        root.t-ai-scope-clip,
+                    ];
+                    current-index <=> root.ai-scope-index;
+                    selected => {
+                        root.ai-settings-changed(
+                            root.ai-model-index,
+                            root.ai-language-index,
+                            self.current-index);
+                    }
+                }
+            }
+            Text {
+                text: root.ai-model-state;
+                color: Theme.accent-warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if root.ai-progress != "": Text {
+                text: root.ai-progress;
+                color: Theme.accent-light;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                if root.ai-model-ready && !root.ai-busy: Button {
+                    text: root.t-ai-delete-model;
+                    clicked => { root.ai-delete-model(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: root.t-close;
+                    clicked => { root.ai-panel-visible = false; }
+                }
+                if root.ai-busy: Button {
+                    text: root.t-ai-cancel;
+                    clicked => { root.ai-cancel(); }
+                }
+                Button {
+                    text: root.ai-start-label;
+                    enabled: !root.ai-busy;
+                    clicked => { root.ai-start(); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "strandcut-mcp"
+description = "Strandcut Model Context Protocol (MCP) server: stdio JSON-RPC 2.0 tools that drive one editing session through the core command layer. Thin hand-written dual-era protocol layer (2026-07-28 modern + legacy initialize handshake); see docs/mcp.md."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Multi-track frame-by-frame export over linked libav* (see
+# strandcut-export). Default OFF: the subprocess concat
+# exporter is the default-build path, exactly like the CLI.
+libav = ["strandcut-media/libav", "strandcut-export/libav"]
+
+[dependencies]
+strandcut-core.workspace = true
+strandcut-media.workspace = true
+strandcut-export.workspace = true
+strandcut-ai.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Already a runtime dependency; exposed to integration tests
+# (fuzz harness) without adding any new package.
+serde_json.workspace = true

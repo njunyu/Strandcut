@@ -1,0 +1,48 @@
+# 功能建议模板（待建仓后生效）
+name: 功能建议（Feature request）
+description: 提出新功能或改进。先查 README 路线图与既有 Issue 是否已覆盖。
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Strandcut 是本地优先、无账号的剪辑器；云端协作、专业调色节点、
+        多机位、360°/HDR、首期插件市场与内置素材库明确不做（见 README）。
+        涉及新第三方件（引擎/模型/图标）请一并给出许可信息。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题（Problem）
+      description: 你在什么剪辑场景下遇到了什么困难？现在如何绕过？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案（Proposed solution）
+      description: 期望的交互与行为；涉及时间线语义时说明撤销粒度、与现有轨道规则的关系。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案（Alternatives considered）
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属领域（Area）
+      options:
+        - 时间线编辑
+        - 预览/播放
+        - 导出
+        - 标题/字幕
+        - 本地 AI
+        - MCP 接口
+        - 界面/双语
+        - 其他
+  - type: textarea
+    id: licensing
+    attributes:
+      label: 第三方许可（如涉及）（Third-party licensing, if any）
+      description: 若方案依赖新引擎/模型/素材，给出来源与许可；模型权重须符合「用户确认后下载、不打包」口径（docs/ai.md）。

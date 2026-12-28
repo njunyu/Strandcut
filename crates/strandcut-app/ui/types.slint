@@ -1,0 +1,51 @@
+// View-model structs pushed from Rust (geometry.rs / session.rs)
+// into the window as models. Shared by app.slint and the panes.
+
+export struct ClipView {
+    id: int,
+    x: length,
+    y: length,
+    width: length,
+    label: string,
+    selected: bool,
+    is-title: bool,
+    is-subtitle: bool,
+    // True for the clip being dragged (rendered as a ghost at its
+    // preview position; the model itself is untouched until drop).
+    dragging: bool,
+    // Proxy state badge: "" (none/original), "proxy…" generating,
+    // "proxy" ready (preview decodes the proxy), "proxy failed".
+    proxy-badge: string,
+    // Transition-in band width at the clip head (0 = none).
+    transition-width: length,
+}
+
+export struct MarkerView {
+    x: length,
+    y: length,
+}
+
+export struct EffectView {
+    label: string,
+    value: float,
+    minimum: float,
+    maximum: float,
+    enabled: bool,
+}
+
+export struct TrackView {
+    label: string,
+    y: length,
+}
+
+export struct AssetView {
+    name: string,
+    detail: string,
+    // 0 video, 1 audio, 2 image (library row icon).
+    kind: int,
+}
+
+export struct TickView {
+    x: length,
+    label: string,
+}

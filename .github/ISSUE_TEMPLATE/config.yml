@@ -1,0 +1,5 @@
+# Issue 模板配置（待建仓后生效）
+# 安全漏洞不走公开 Issue：报告渠道待决策，见 SECURITY.md。
+# 建仓并定案报告渠道后，在此补 contact_links 指向私密报告入口。
+blank_issues_enabled: false
+contact_links: []

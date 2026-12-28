@@ -1,0 +1,836 @@
+// Strandcut main window: assembly only. Layout structure
+// aligned with Concat's workspace, own branding (see
+// docs/layout-alignment.md); component conventions in
+// docs/ui-components.md. The window is a pure view: state is
+// pushed in as properties/models from Rust, events go out as
+// callbacks; panes receive properties in / callbacks out.
+import { Theme } from "theme.slint";
+import { TitleBar } from "panes/title-bar.slint";
+import { RecoveryBanner } from "panes/recovery-banner.slint";
+import { LibraryPane } from "panes/library-pane.slint";
+import { PreviewPane } from "panes/preview-pane.slint";
+import { InspectorPane } from "panes/inspector-pane.slint";
+import { TimelineTray } from "panes/timeline-tray.slint";
+import { TimelinePane } from "panes/timeline-pane.slint";
+import { StatusBar } from "panes/status-bar.slint";
+import { CanvasPanel } from "panes/canvas-panel.slint";
+import { ExportPanel } from "panes/export-panel.slint";
+import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
+import { AiToolPanel } from "panes/ai-tool-panel.slint";
+import { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView } from "types.slint";
+export { ClipView, MarkerView, EffectView, TrackView, AssetView, TickView } from "types.slint";
+
+export component MainWindow inherits Window {
+    title: root.window-title;
+    in-out property <string> window-title: "Strandcut";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 1024px;
+    min-height: 560px;
+    background: Theme.bg-window;
+
+    in-out property <[ClipView]> clips;
+    in-out property <[AssetView]> assets;
+    in-out property <[MarkerView]> keyframe-markers;
+    in-out property <[EffectView]> effects;
+    in-out property <[TrackView]> tracks;
+    in-out property <[TickView]> ticks;
+    in-out property <length> playhead-x: 96px;
+    in-out property <length> timeline-height: 140px;
+    in-out property <string> timecode: "00:00:00:00";
+    in-out property <string> duration-label: "0:00";
+    in-out property <string> status: "Ready";
+    in-out property <string> project-label: "Untitled";
+    in-out property <string> selected-label: "No clip selected";
+    in-out property <bool> can-undo: false;
+    in-out property <bool> snap-enabled: true;
+    // Timeline viewport width, mirrored for fit-zoom callers.
+    in-out property <length> timeline-width: 0px;
+    in-out property <bool> can-redo: false;
+    in-out property <bool> playing: false;
+    in-out property <image> preview-image;
+    in-out property <bool> has-preview: false;
+    in-out property <string> preview-label: "No clip at playhead";
+    // Title overlay on the preview (Slint text; export burns the
+    // same title with ffmpeg drawtext — font rendering may differ
+    // slightly between preview and export, P0 transitional).
+    in-out property <bool> has-overlay: false;
+    in-out property <string> overlay-text: "";
+    in-out property <length> overlay-font-size: 28px;
+    in-out property <color> overlay-color: Theme.text-primary;
+    // 0 = top, 1 = center, 2 = bottom.
+    in-out property <int> overlay-anchor: 2;
+    in-out property <int> overlay-align: 1;
+    in-out property <float> overlay-opacity: 1.0;
+    // Subtitle overlay: bottom-centre cue with a dark box,
+    // matching the export burn-in style (outline + box).
+    in-out property <bool> has-subtitle-overlay: false;
+    in-out property <string> subtitle-overlay-text: "";
+    in-out property <length> subtitle-overlay-font-size: 22px;
+    // Title editor row (visible when a title clip is selected).
+    in-out property <bool> title-editor-visible: false;
+    // The same editor edits subtitle cues (heading switches).
+    in-out property <bool> title-editor-is-subtitle: false;
+    in-out property <string> title-text: "";
+    in-out property <int> title-font-size: 48;
+    in-out property <int> title-color-index: 0;
+    in-out property <int> title-anchor-index: 2;
+    // True while the title LineEdit has focus: global shortcuts
+    // (space/S/Delete) must not fire while typing.
+    in-out property <bool> title-editing: false;
+    // Crash-recovery offer banner.
+    in-out property <bool> has-recovery: false;
+    in-out property <string> recovery-label: "";
+    // Horizontal scrollbar thumb (computed in Rust; hidden when the
+    // whole timeline fits the viewport).
+    in-out property <bool> has-scrollbar: false;
+    in-out property <length> scrollbar-thumb-x: 96px;
+    in-out property <length> scrollbar-thumb-width: 100px;
+    // Snap guide line while dragging a clip edge/start onto a
+    // candidate (playhead / clip edge / 0).
+    in-out property <bool> has-snap-line: false;
+    in-out property <length> snap-line-x: 96px;
+    // Pointer cursor over the timeline: 0 default, 1 ew-resize
+    // (trim edge), 2 grabbing (dragging a clip).
+    in-out property <int> timeline-cursor: 0;
+    // Proxy toggle button label ("Proxy: On" / "Proxy: Off").
+    in-out property <string> proxy-label: "Proxy: On";
+    // Selected-clip opacity slider (compositing; 0..1).
+    in-out property <bool> opacity-visible: false;
+    in-out property <float> opacity-value: 1.0;
+    // P1 property row (selected clip): keyframe property picker,
+    // scale/offset/volume sliders (evaluated at the playhead),
+    // transition picker + duration.
+    in-out property <bool> p1-visible: false;
+    in-out property <int> keyframe-property-index: 0;
+    in-out property <float> scale-value: 1.0;
+    in-out property <float> offset-x-value: 0.0;
+    in-out property <float> offset-y-value: 0.0;
+    in-out property <float> volume-value: 1.0;
+    // Constant-speed section (video/audio clips only).
+    in-out property <bool> speed-visible: false;
+    in-out property <float> speed-value: 1.0;
+    in-out property <int> transition-index: 0;
+    in-out property <float> transition-duration: 1.0;
+    // Export in progress (shows Cancel export; libav exporter
+    // reports progress % in the status bar).
+    in-out property <bool> exporting: false;
+    // Canvas label for the toolbar button ("1920×1080 @ 30fps").
+    in-out property <string> canvas-label: "1920×1080 @ 30fps";
+    // Canvas settings panel (embedded overlay).
+    in-out property <bool> canvas-panel-visible: false;
+    in-out property <int> canvas-preset-index: 1;
+    in-out property <string> canvas-width-text: "1920";
+    in-out property <string> canvas-height-text: "1080";
+    in-out property <string> canvas-fps-text: "30";
+    in-out property <int> canvas-fps-index: 2;
+    in-out property <string> canvas-error: "";
+    // Export settings panel (embedded overlay).
+    in-out property <bool> export-panel-visible: false;
+    in-out property <int> export-resolution-index: 0;
+    in-out property <int> export-fps-index: 0;
+    in-out property <float> export-crf: 18;
+    in-out property <int> export-encoder-index: 0;
+    in-out property <int> export-audio-index: 2;
+    // Codec: 0 H.264, 1 HEVC, 2 AV1. Subtitles: 0 burn,
+    // 1 embed mov_text, 2 both, 3 none.
+    in-out property <int> export-codec-index: 0;
+    in-out property <int> export-subtitle-index: 0;
+    // Hardware encoders only work in the libav build; the panel
+    // disables the choice (with a note) in the default build.
+    in-out property <bool> export-encoder-enabled: false;
+    in-out property <string> export-note: "";
+    in-out property <string> export-estimate: "";
+    // Local AI auto-captions panel (embedded overlay).
+    in-out property <bool> ai-panel-visible: false;
+    // Model tier index into the catalog: 0 tiny, 1 base,
+    // 2 small, 3 large-v3-turbo. Language: 0 auto, 1 zh, 2 en.
+    // Scope: 0 whole timeline, 1 selected clip.
+    in-out property <int> ai-model-index: 1;
+    in-out property <int> ai-language-index: 0;
+    in-out property <int> ai-scope-index: 0;
+    in-out property <bool> ai-busy: false;
+    in-out property <bool> ai-model-ready: false;
+    in-out property <string> ai-model-state: "";
+    in-out property <string> ai-progress: "";
+    in-out property <string> ai-start-label: "Generate captions";
+    // Local AI tools panel: tool 0 TTS, 1 denoise, 2 matte,
+    // 3 upscale, 4 stabilize (no model download).
+    in-out property <bool> ai-tool-panel-visible: false;
+    in-out property <int> ai-tool-index: 0;
+    in-out property <string> ai-tool-title: "";
+    in-out property <string> ai-tool-text: "";
+    in-out property <int> ai-voice-index: 3;
+    in-out property <float> ai-speed: 1.0;
+    in-out property <float> ai-strength: 80;
+    in-out property <int> ai-quality-index: 1;
+    in-out property <int> ai-upscale-index: 0;
+    in-out property <float> ai-stabilize-strength: 50;
+    in-out property <int> ai-stabilize-mode-index: 0;
+    in-out property <bool> ai-tool-busy: false;
+    in-out property <bool> ai-tool-model-ready: false;
+    in-out property <string> ai-tool-model-state: "";
+    in-out property <string> ai-tool-progress: "";
+    in-out property <string> ai-tool-start-label: "Run";
+    // UI language strings (pushed from Rust i18n table;
+    // defaults are English so the window is sane pre-init).
+    in-out property <int> language-index: 0;
+    in-out property <string> t-new: "New";
+    in-out property <string> t-open: "Open…";
+    in-out property <string> t-import-media: "Import media…";
+    in-out property <string> t-save: "Save";
+    in-out property <string> t-add-title: "Add title";
+    in-out property <string> t-add-subtitle: "Add subtitle";
+    in-out property <string> t-import-subtitles: "Import subtitles…";
+    in-out property <string> t-export-subtitles: "Export subtitles…";
+    in-out property <string> t-ai-captions: "Auto captions (AI)…";
+    in-out property <string> t-ai-captions-title: "Auto captions — local AI";
+    in-out property <string> t-ai-model: "Model";
+    in-out property <string> t-ai-language: "Speech language";
+    in-out property <string> t-ai-lang-auto: "Auto-detect";
+    in-out property <string> t-ai-lang-zh: "Chinese";
+    in-out property <string> t-ai-lang-en: "English";
+    in-out property <string> t-ai-scope: "Scope";
+    in-out property <string> t-ai-scope-timeline: "Whole timeline (mixed audio)";
+    in-out property <string> t-ai-scope-clip: "Selected clip";
+    in-out property <string> t-ai-cancel: "Cancel";
+    in-out property <string> t-ai-delete-model: "Delete model";
+    in-out property <string> t-ai-tts: "Voiceover (AI)…";
+    in-out property <string> t-ai-denoise: "Denoise clip (AI)…";
+    in-out property <string> t-ai-matte: "Remove background (AI)…";
+    in-out property <string> t-ai-upscale: "Upscale clip (AI)…";
+    in-out property <string> t-ai-stabilize: "Stabilize clip…";
+    in-out property <string> t-ai-tts-text: "Text";
+    in-out property <string> t-ai-tts-hint: "Text to speak";
+    in-out property <string> t-ai-voice: "Voice";
+    in-out property <string> t-ai-voice-en1: "English female 1";
+    in-out property <string> t-ai-voice-en2: "English female 2";
+    in-out property <string> t-ai-voice-en3: "English female 3";
+    in-out property <string> t-ai-voice-zhf: "Chinese female";
+    in-out property <string> t-ai-voice-zhm: "Chinese male";
+    in-out property <string> t-ai-speed: "Speed";
+    in-out property <string> t-ai-strength: "Strength";
+    in-out property <string> t-ai-quality: "Quality";
+    in-out property <string> t-ai-quality-fast: "Fast (256px)";
+    in-out property <string> t-ai-quality-balanced: "Balanced (384px)";
+    in-out property <string> t-ai-quality-best: "Quality (512px)";
+    in-out property <string> t-ai-upscale-scale: "Scale";
+    in-out property <string> t-ai-scale-2x: "2x (recommended)";
+    in-out property <string> t-ai-scale-4x: "4x (slow on CPU)";
+    in-out property <string> t-ai-upscale-hint: "";
+    in-out property <string> t-ai-smooth-strength: "Smoothing";
+    in-out property <string> t-ai-stabilize-mode: "Edges";
+    in-out property <string> t-ai-mode-crop: "Crop / zoom in";
+    in-out property <string> t-ai-mode-black: "Keep frame (black borders)";
+    in-out property <string> t-ai-stabilize-hint: "";
+    in-out property <string> t-canvas: "Canvas";
+    in-out property <string> t-export-mp4: "Export MP4…";
+    in-out property <string> t-cancel-export: "Cancel export";
+    in-out property <string> t-undo: "Undo";
+    in-out property <string> t-redo: "Redo";
+    in-out property <string> t-language: "Language";
+    in-out property <string> t-lang-system: "System";
+    in-out property <string> t-recover-autosave: "Recover autosave";
+    in-out property <string> t-dismiss: "Dismiss";
+    in-out property <string> t-play: "Play";
+    in-out property <string> t-pause: "Pause";
+    in-out property <string> t-split: "Split (S)";
+    in-out property <string> t-delete: "Delete";
+    in-out property <string> t-ripple-delete: "Ripple delete";
+    in-out property <string> t-clear-proxies: "Clear proxies";
+    in-out property <string> t-opacity: "Opacity";
+    in-out property <string> t-fit: "Fit";
+    in-out property <string> t-title-label: "Title:";
+    in-out property <string> t-subtitle-label: "Subtitle:";
+    in-out property <string> t-subtitle-placeholder: "Subtitle text";
+    in-out property <string> t-apply-subtitle: "Apply subtitle";
+    in-out property <string> t-title-placeholder: "Title text";
+    in-out property <string> t-size: "Size";
+    in-out property <string> t-color-white: "White";
+    in-out property <string> t-color-yellow: "Yellow";
+    in-out property <string> t-color-black: "Black";
+    in-out property <string> t-color-red: "Red";
+    in-out property <string> t-color-cyan: "Cyan";
+    in-out property <string> t-anchor-top: "Top";
+    in-out property <string> t-anchor-center: "Center";
+    in-out property <string> t-anchor-bottom: "Bottom";
+    in-out property <string> t-apply-title: "Apply title";
+    in-out property <string> t-keyframes: "Keyframes";
+    in-out property <string> t-prop-opacity: "Opacity";
+    in-out property <string> t-prop-scale: "Scale";
+    in-out property <string> t-prop-offset-x: "Offset X";
+    in-out property <string> t-prop-offset-y: "Offset Y";
+    in-out property <string> t-prop-volume: "Volume";
+    in-out property <string> t-prop-speed: "Speed";
+    in-out property <string> t-speed: "Speed";
+    in-out property <string> t-speed-note: "Constant speed keeps the source span (2x = half duration) and clears the speed curve; audio pitch is preserved.";
+    in-out property <string> t-add-keyframe: "◆ Add at playhead";
+    in-out property <string> t-delete-keyframe: "Delete ◆";
+    in-out property <string> t-scale: "Scale";
+    in-out property <string> t-volume: "Volume";
+    in-out property <string> t-transition: "Transition";
+    in-out property <string> t-transition-none: "None";
+    in-out property <string> t-transition-crossfade: "Crossfade";
+    in-out property <string> t-transition-dip: "Dip to black";
+    in-out property <string> t-effects: "Effects";
+    in-out property <string> t-add-brightness: "+ Brightness";
+    in-out property <string> t-add-contrast: "+ Contrast";
+    in-out property <string> t-add-saturation: "+ Saturation";
+    in-out property <string> t-add-blur: "+ Blur";
+    in-out property <string> t-canvas-settings: "Canvas settings";
+    in-out property <string> t-preset: "Preset";
+    in-out property <string> t-custom: "Custom";
+    in-out property <string> t-preset-vertical: "vertical";
+    in-out property <string> t-preset-square: "square";
+    in-out property <string> t-width: "Width";
+    in-out property <string> t-height: "Height";
+    in-out property <string> t-frame-rate: "Frame rate";
+    in-out property <string> t-fps-placeholder: "fps (custom allowed)";
+    in-out property <string> t-canvas-note: "Width/height must be even (H.264 yuv420p), 16–7680. Titles keep canvas-relative position and font size.";
+    in-out property <string> t-match-first-media: "Match first media";
+    in-out property <string> t-cancel: "Cancel";
+    in-out property <string> t-apply-canvas: "Apply canvas";
+    in-out property <string> t-export-settings: "Export settings";
+    in-out property <string> t-resolution: "Resolution";
+    in-out property <string> t-follow-canvas: "Follow canvas";
+    in-out property <string> t-res-720: "720p (short side 720)";
+    in-out property <string> t-res-1080: "1080p (short side 1080)";
+    in-out property <string> t-res-4k: "4K (short side 2160)";
+    in-out property <string> t-quality-crf: "Quality CRF";
+    in-out property <string> t-crf-note: "Lower CRF = higher quality, larger file. The slider is in H.264 scale; AV1 maps it +12.";
+    in-out property <string> t-codec: "Codec";
+    in-out property <string> t-subtitles: "Subtitles";
+    in-out property <string> t-subtitle-burn: "Burn into video";
+    in-out property <string> t-subtitle-embed: "Embed subtitle stream (mov_text)";
+    in-out property <string> t-subtitle-both: "Burn + embed";
+    in-out property <string> t-subtitle-none: "Do not include";
+    in-out property <string> t-encoder: "Encoder";
+    in-out property <string> t-software-encoder: "Software (libx264)";
+    in-out property <string> t-software-encoder-hevc: "Software (libx265)";
+    in-out property <string> t-software-encoder-av1: "Software (libsvtav1)";
+    in-out property <string> t-audio-bitrate: "Audio bitrate";
+    in-out property <string> t-close: "Close";
+    in-out property <string> t-export: "Export…";
+    in-out property <string> t-exporting: "Exporting…";
+    in-out property <string> t-media-library: "Media library";
+    in-out property <string> t-inspector: "Inspector";
+    in-out property <string> t-library-empty: "No media yet. Import a file to start.";
+    in-out property <string> t-library-hint: "Click an item to append it to the timeline.";
+    in-out property <string> t-inspector-empty: "Select a clip to edit its properties.";
+    in-out property <string> t-jump-start: "Go to start";
+    in-out property <string> t-jump-end: "Go to end";
+    in-out property <string> t-snap: "Snapping";
+    in-out property <string> t-zoom-in: "Zoom in";
+    in-out property <string> t-zoom-out: "Zoom out";
+
+    callback set-language(int);
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback import-media();
+    callback add-media-clip(int);
+    callback export-mp4();
+    callback cancel-export();
+    callback set-opacity(float);
+    // property-index: 0 opacity, 1 scale, 2 offset-x, 3 offset-y,
+    // 4 volume, 5 speed (curve keyframe at playhead)
+    callback set-property(int, float);
+    callback add-keyframe(int);
+    callback delete-keyframe(int);
+    // transition-index: 0 none, 1 crossfade, 2 dip-to-black; duration secs
+    callback set-transition(int, float);
+    // effect-kind-index: 0 brightness, 1 contrast, 2 saturation, 3 blur
+    callback add-effect(int);
+    callback set-effect-value(int, float);
+    callback toggle-effect(int, bool);
+    callback remove-effect(int);
+    callback open-canvas-settings();
+    callback apply-canvas-settings(string, string, string);
+    callback match-canvas-media();
+    callback open-export-settings();
+    // resolution, fps, crf, encoder, audio, codec, subtitle-mode
+    callback export-settings-changed(int, int, float, int, int, int, int);
+    callback set-speed(float);
+    callback undo();
+    callback redo();
+    callback play-pause();
+    callback split-clip();
+    callback delete-clip();
+    callback ripple-delete-clip();
+    callback add-title();
+    callback add-subtitle();
+    callback import-subtitles();
+    callback export-subtitles();
+    callback open-ai-captions();
+    // model-index, language-index, scope-index
+    callback ai-settings-changed(int, int, int);
+    callback ai-start();
+    callback ai-cancel();
+    callback ai-delete-model();
+    // tool-index: 0 TTS, 1 denoise, 2 matte
+    callback open-ai-tool(int);
+    callback ai-tool-start();
+    callback ai-tool-cancel();
+    callback ai-tool-delete-model();
+    callback toggle-proxy();
+    callback clear-proxies();
+    callback apply-title(string, int, int, int);
+    callback recover-autosave();
+    callback dismiss-recovery();
+    callback zoom-in();
+    callback zoom-out();
+    callback fit-zoom(length);
+    // Timeline pointer lifecycle (local coordinates + modifiers).
+    // down: press (select / scrub / begin potential clip drag);
+    // move: drag or hover (hover drives the trim-edge cursor);
+    // up: drop (commit move/trim) or click; cancel: Esc-like abort.
+    callback timeline-pointer-down(length, length, bool);
+    callback timeline-pointer-move(length, length, bool);
+    callback timeline-pointer-up(length, length, bool);
+    callback timeline-pointer-cancel();
+    // Mouse wheel over the timeline: delta-x/delta-y in px,
+    // shift = horizontal scroll, plain wheel = zoom at playhead.
+    callback timeline-scroll(length, length, bool, length);
+    // Timeline area resized (Rust needs the viewport width for
+    // scroll clamping, culling and the scrollbar thumb).
+    callback timeline-resized(length);
+    // Home/End: playhead to timeline start/end.
+    callback jump-to-start();
+    callback jump-to-end();
+    // Esc: cancel an in-progress clip drag.
+    callback cancel-drag();
+    callback toggle-snap();
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape
+                && (root.canvas-panel-visible || root.export-panel-visible
+                    || root.ai-panel-visible || root.ai-tool-panel-visible)) {
+                root.canvas-panel-visible = false;
+                root.export-panel-visible = false;
+                root.ai-panel-visible = false;
+                root.ai-tool-panel-visible = false;
+                return accept;
+            }
+            if (root.title-editing) {
+                return reject;
+            }
+            if (event.modifiers.shift
+                && (event.text == Key.Delete || event.text == Key.Backspace)) {
+                root.ripple-delete-clip();
+                return accept;
+            }
+            if (event.text == " ") {
+                root.play-pause();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "z") {
+                root.undo();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "y") {
+                root.redo();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "s") {
+                root.save-project();
+                return accept;
+            }
+            if (event.text == "s" || event.text == "S") {
+                root.split-clip();
+                return accept;
+            }
+            if (event.text == Key.Delete || event.text == Key.Backspace) {
+                root.delete-clip();
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.jump-to-start();
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.jump-to-end();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.cancel-drag();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            TitleBar {
+                project-label <=> root.project-label;
+                canvas-label <=> root.canvas-label;
+                exporting <=> root.exporting;
+                language-index <=> root.language-index;
+                t-new <=> root.t-new;
+                t-open <=> root.t-open;
+                t-save <=> root.t-save;
+                t-import-media <=> root.t-import-media;
+                t-language <=> root.t-language;
+                t-lang-system <=> root.t-lang-system;
+                t-canvas <=> root.t-canvas;
+                t-export-mp4 <=> root.t-export-mp4;
+                t-cancel-export <=> root.t-cancel-export;
+                new-project => { root.new-project(); }
+                open-project => { root.open-project(); }
+                save-project => { root.save-project(); }
+                import-media => { root.import-media(); }
+                set-language(a) => { root.set-language(a); }
+                open-canvas-settings => { root.open-canvas-settings(); }
+                open-export-settings => { root.open-export-settings(); }
+                cancel-export => { root.cancel-export(); }
+            }
+            if root.has-recovery: RecoveryBanner {
+                recovery-label <=> root.recovery-label;
+                t-recover-autosave <=> root.t-recover-autosave;
+                t-dismiss <=> root.t-dismiss;
+                recover-autosave => { root.recover-autosave(); }
+                dismiss-recovery => { root.dismiss-recovery(); }
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 6px;
+                padding-left: 6px;
+                padding-right: 6px;
+                LibraryPane {
+                    assets <=> root.assets;
+                    proxy-label <=> root.proxy-label;
+                    t-import-media <=> root.t-import-media;
+                    t-add-title <=> root.t-add-title;
+                    t-add-subtitle <=> root.t-add-subtitle;
+                    t-import-subtitles <=> root.t-import-subtitles;
+                    t-export-subtitles <=> root.t-export-subtitles;
+                    t-ai-captions <=> root.t-ai-captions;
+                    t-ai-tts <=> root.t-ai-tts;
+                    t-ai-denoise <=> root.t-ai-denoise;
+                    t-ai-matte <=> root.t-ai-matte;
+                    t-ai-upscale <=> root.t-ai-upscale;
+                    t-ai-stabilize <=> root.t-ai-stabilize;
+                    t-clear-proxies <=> root.t-clear-proxies;
+                    t-export <=> root.t-export;
+                    t-media-library <=> root.t-media-library;
+                    t-library-empty <=> root.t-library-empty;
+                    t-library-hint <=> root.t-library-hint;
+                    import-media => { root.import-media(); }
+                    add-media-clip(a) => { root.add-media-clip(a); }
+                    add-title => { root.add-title(); }
+                    add-subtitle => { root.add-subtitle(); }
+                    import-subtitles => { root.import-subtitles(); }
+                    export-subtitles => { root.export-subtitles(); }
+                    open-ai-captions => { root.open-ai-captions(); }
+                    open-ai-tool(a) => { root.open-ai-tool(a); }
+                    toggle-proxy => { root.toggle-proxy(); }
+                    clear-proxies => { root.clear-proxies(); }
+                }
+                PreviewPane {
+                    timecode <=> root.timecode;
+                    duration-label <=> root.duration-label;
+                    playing <=> root.playing;
+                    preview-image <=> root.preview-image;
+                    has-preview <=> root.has-preview;
+                    preview-label <=> root.preview-label;
+                    has-overlay <=> root.has-overlay;
+                    overlay-text <=> root.overlay-text;
+                    overlay-font-size <=> root.overlay-font-size;
+                    overlay-color <=> root.overlay-color;
+                    overlay-anchor <=> root.overlay-anchor;
+                    overlay-align <=> root.overlay-align;
+                    overlay-opacity <=> root.overlay-opacity;
+                    has-subtitle-overlay <=> root.has-subtitle-overlay;
+                    subtitle-overlay-text <=> root.subtitle-overlay-text;
+                    subtitle-overlay-font-size <=> root.subtitle-overlay-font-size;
+                    t-play <=> root.t-play;
+                    t-pause <=> root.t-pause;
+                    t-fit <=> root.t-fit;
+                    t-jump-start <=> root.t-jump-start;
+                    t-jump-end <=> root.t-jump-end;
+                    t-zoom-in <=> root.t-zoom-in;
+                    t-zoom-out <=> root.t-zoom-out;
+                    timeline-width: root.timeline-width;
+                    play-pause => { root.play-pause(); }
+                    zoom-in => { root.zoom-in(); }
+                    zoom-out => { root.zoom-out(); }
+                    fit-zoom(a) => { root.fit-zoom(a); }
+                    jump-to-start => { root.jump-to-start(); }
+                    jump-to-end => { root.jump-to-end(); }
+                }
+                InspectorPane {
+                    effects <=> root.effects;
+                    selected-label <=> root.selected-label;
+                    title-editor-visible <=> root.title-editor-visible;
+                    title-editor-is-subtitle <=> root.title-editor-is-subtitle;
+                    title-text <=> root.title-text;
+                    title-font-size <=> root.title-font-size;
+                    title-color-index <=> root.title-color-index;
+                    title-anchor-index <=> root.title-anchor-index;
+                    title-editing <=> root.title-editing;
+                    opacity-visible <=> root.opacity-visible;
+                    opacity-value <=> root.opacity-value;
+                    p1-visible <=> root.p1-visible;
+                    keyframe-property-index <=> root.keyframe-property-index;
+                    scale-value <=> root.scale-value;
+                    offset-x-value <=> root.offset-x-value;
+                    offset-y-value <=> root.offset-y-value;
+                    volume-value <=> root.volume-value;
+                    speed-visible <=> root.speed-visible;
+                    speed-value <=> root.speed-value;
+                    transition-index <=> root.transition-index;
+                    transition-duration <=> root.transition-duration;
+                    t-delete <=> root.t-delete;
+                    t-opacity <=> root.t-opacity;
+                    t-title-label <=> root.t-title-label;
+                    t-subtitle-label <=> root.t-subtitle-label;
+                    t-subtitle-placeholder <=> root.t-subtitle-placeholder;
+                    t-apply-subtitle <=> root.t-apply-subtitle;
+                    t-title-placeholder <=> root.t-title-placeholder;
+                    t-size <=> root.t-size;
+                    t-color-white <=> root.t-color-white;
+                    t-color-yellow <=> root.t-color-yellow;
+                    t-color-black <=> root.t-color-black;
+                    t-color-red <=> root.t-color-red;
+                    t-color-cyan <=> root.t-color-cyan;
+                    t-anchor-top <=> root.t-anchor-top;
+                    t-anchor-center <=> root.t-anchor-center;
+                    t-anchor-bottom <=> root.t-anchor-bottom;
+                    t-apply-title <=> root.t-apply-title;
+                    t-keyframes <=> root.t-keyframes;
+                    t-prop-opacity <=> root.t-prop-opacity;
+                    t-prop-scale <=> root.t-prop-scale;
+                    t-prop-offset-x <=> root.t-prop-offset-x;
+                    t-prop-offset-y <=> root.t-prop-offset-y;
+                    t-prop-volume <=> root.t-prop-volume;
+                    t-prop-speed <=> root.t-prop-speed;
+                    t-speed <=> root.t-speed;
+                    t-speed-note <=> root.t-speed-note;
+                    t-add-keyframe <=> root.t-add-keyframe;
+                    t-delete-keyframe <=> root.t-delete-keyframe;
+                    t-scale <=> root.t-scale;
+                    t-volume <=> root.t-volume;
+                    t-transition <=> root.t-transition;
+                    t-transition-none <=> root.t-transition-none;
+                    t-transition-crossfade <=> root.t-transition-crossfade;
+                    t-transition-dip <=> root.t-transition-dip;
+                    t-effects <=> root.t-effects;
+                    t-add-brightness <=> root.t-add-brightness;
+                    t-add-contrast <=> root.t-add-contrast;
+                    t-add-saturation <=> root.t-add-saturation;
+                    t-add-blur <=> root.t-add-blur;
+                    t-inspector <=> root.t-inspector;
+                    t-inspector-empty <=> root.t-inspector-empty;
+                    set-opacity(a) => { root.set-opacity(a); }
+                    set-property(a, b) => { root.set-property(a, b); }
+                    add-keyframe(a) => { root.add-keyframe(a); }
+                    delete-keyframe(a) => { root.delete-keyframe(a); }
+                    set-transition(a, b) => { root.set-transition(a, b); }
+                    add-effect(a) => { root.add-effect(a); }
+                    set-effect-value(a, b) => { root.set-effect-value(a, b); }
+                    toggle-effect(a, b) => { root.toggle-effect(a, b); }
+                    remove-effect(a) => { root.remove-effect(a); }
+                    set-speed(a) => { root.set-speed(a); }
+                    apply-title(a, b, c, d) => { root.apply-title(a, b, c, d); }
+                }
+            }
+            TimelineTray {
+                can-undo <=> root.can-undo;
+                can-redo <=> root.can-redo;
+                snap-enabled <=> root.snap-enabled;
+                timecode <=> root.timecode;
+                duration-label <=> root.duration-label;
+                t-undo <=> root.t-undo;
+                t-redo <=> root.t-redo;
+                t-split <=> root.t-split;
+                t-delete <=> root.t-delete;
+                t-ripple-delete <=> root.t-ripple-delete;
+                t-add-title <=> root.t-add-title;
+                t-add-subtitle <=> root.t-add-subtitle;
+                t-snap <=> root.t-snap;
+                t-zoom-in <=> root.t-zoom-in;
+                t-zoom-out <=> root.t-zoom-out;
+                t-fit <=> root.t-fit;
+                timeline-width: root.timeline-width;
+                undo => { root.undo(); }
+                redo => { root.redo(); }
+                split-clip => { root.split-clip(); }
+                delete-clip => { root.delete-clip(); }
+                ripple-delete-clip => { root.ripple-delete-clip(); }
+                add-title => { root.add-title(); }
+                add-subtitle => { root.add-subtitle(); }
+                toggle-snap => { root.toggle-snap(); }
+                zoom-in => { root.zoom-in(); }
+                zoom-out => { root.zoom-out(); }
+                fit-zoom(a) => { root.fit-zoom(a); }
+            }
+            TimelinePane {
+                clips <=> root.clips;
+                keyframe-markers <=> root.keyframe-markers;
+                tracks <=> root.tracks;
+                ticks <=> root.ticks;
+                playhead-x <=> root.playhead-x;
+                timeline-height <=> root.timeline-height;
+                has-scrollbar <=> root.has-scrollbar;
+                scrollbar-thumb-x <=> root.scrollbar-thumb-x;
+                scrollbar-thumb-width <=> root.scrollbar-thumb-width;
+                has-snap-line <=> root.has-snap-line;
+                snap-line-x <=> root.snap-line-x;
+                timeline-cursor <=> root.timeline-cursor;
+                timeline-pointer-down(a, b, c) => { root.timeline-pointer-down(a, b, c); }
+                timeline-pointer-move(a, b, c) => { root.timeline-pointer-move(a, b, c); }
+                timeline-pointer-up(a, b, c) => { root.timeline-pointer-up(a, b, c); }
+                timeline-pointer-cancel => { root.timeline-pointer-cancel(); }
+                timeline-scroll(a, b, c, d) => { root.timeline-scroll(a, b, c, d); }
+                timeline-resized(a) => { root.timeline-width = a; root.timeline-resized(a); }
+            }
+            StatusBar {
+                status <=> root.status;
+                project-label <=> root.project-label;
+                selected-label <=> root.selected-label;
+            }
+        }
+        if root.canvas-panel-visible: CanvasPanel {
+            title-editing <=> root.title-editing;
+            canvas-panel-visible <=> root.canvas-panel-visible;
+            canvas-preset-index <=> root.canvas-preset-index;
+            canvas-width-text <=> root.canvas-width-text;
+            canvas-height-text <=> root.canvas-height-text;
+            canvas-fps-text <=> root.canvas-fps-text;
+            canvas-fps-index <=> root.canvas-fps-index;
+            canvas-error <=> root.canvas-error;
+            t-canvas <=> root.t-canvas;
+            t-canvas-settings <=> root.t-canvas-settings;
+            t-preset <=> root.t-preset;
+            t-custom <=> root.t-custom;
+            t-preset-vertical <=> root.t-preset-vertical;
+            t-preset-square <=> root.t-preset-square;
+            t-width <=> root.t-width;
+            t-height <=> root.t-height;
+            t-frame-rate <=> root.t-frame-rate;
+            t-fps-placeholder <=> root.t-fps-placeholder;
+            t-canvas-note <=> root.t-canvas-note;
+            t-match-first-media <=> root.t-match-first-media;
+            t-cancel <=> root.t-cancel;
+            t-apply-canvas <=> root.t-apply-canvas;
+            apply-canvas-settings(a, b, c) => { root.apply-canvas-settings(a, b, c); }
+            match-canvas-media => { root.match-canvas-media(); }
+        }
+        if root.export-panel-visible: ExportPanel {
+            exporting <=> root.exporting;
+            export-panel-visible <=> root.export-panel-visible;
+            export-resolution-index <=> root.export-resolution-index;
+            export-fps-index <=> root.export-fps-index;
+            export-crf <=> root.export-crf;
+            export-encoder-index <=> root.export-encoder-index;
+            export-audio-index <=> root.export-audio-index;
+            export-codec-index <=> root.export-codec-index;
+            export-subtitle-index <=> root.export-subtitle-index;
+            export-encoder-enabled <=> root.export-encoder-enabled;
+            export-note <=> root.export-note;
+            export-estimate <=> root.export-estimate;
+            t-frame-rate <=> root.t-frame-rate;
+            t-export-settings <=> root.t-export-settings;
+            t-resolution <=> root.t-resolution;
+            t-follow-canvas <=> root.t-follow-canvas;
+            t-res-720 <=> root.t-res-720;
+            t-res-1080 <=> root.t-res-1080;
+            t-res-4k <=> root.t-res-4k;
+            t-quality-crf <=> root.t-quality-crf;
+            t-crf-note <=> root.t-crf-note;
+            t-codec <=> root.t-codec;
+            t-subtitles <=> root.t-subtitles;
+            t-subtitle-burn <=> root.t-subtitle-burn;
+            t-subtitle-embed <=> root.t-subtitle-embed;
+            t-subtitle-both <=> root.t-subtitle-both;
+            t-subtitle-none <=> root.t-subtitle-none;
+            t-encoder <=> root.t-encoder;
+            t-software-encoder <=> root.t-software-encoder;
+            t-software-encoder-hevc <=> root.t-software-encoder-hevc;
+            t-software-encoder-av1 <=> root.t-software-encoder-av1;
+            t-audio-bitrate <=> root.t-audio-bitrate;
+            t-close <=> root.t-close;
+            t-export <=> root.t-export;
+            t-exporting <=> root.t-exporting;
+            export-mp4 => { root.export-mp4(); }
+            export-settings-changed(a, b, c, d, e, f, g) => { root.export-settings-changed(a, b, c, d, e, f, g); }
+        }
+        if root.ai-panel-visible: AiCaptionsPanel {
+            ai-panel-visible <=> root.ai-panel-visible;
+            ai-model-index <=> root.ai-model-index;
+            ai-language-index <=> root.ai-language-index;
+            ai-scope-index <=> root.ai-scope-index;
+            ai-busy <=> root.ai-busy;
+            ai-model-ready <=> root.ai-model-ready;
+            ai-model-state <=> root.ai-model-state;
+            ai-progress <=> root.ai-progress;
+            ai-start-label <=> root.ai-start-label;
+            t-ai-captions <=> root.t-ai-captions;
+            t-ai-captions-title <=> root.t-ai-captions-title;
+            t-ai-model <=> root.t-ai-model;
+            t-ai-language <=> root.t-ai-language;
+            t-ai-lang-auto <=> root.t-ai-lang-auto;
+            t-ai-lang-zh <=> root.t-ai-lang-zh;
+            t-ai-lang-en <=> root.t-ai-lang-en;
+            t-ai-scope <=> root.t-ai-scope;
+            t-ai-scope-timeline <=> root.t-ai-scope-timeline;
+            t-ai-scope-clip <=> root.t-ai-scope-clip;
+            t-ai-cancel <=> root.t-ai-cancel;
+            t-ai-delete-model <=> root.t-ai-delete-model;
+            t-close <=> root.t-close;
+            ai-settings-changed(a, b, c) => { root.ai-settings-changed(a, b, c); }
+            ai-start => { root.ai-start(); }
+            ai-cancel => { root.ai-cancel(); }
+            ai-delete-model => { root.ai-delete-model(); }
+        }
+        if root.ai-tool-panel-visible: AiToolPanel {
+            ai-tool-panel-visible <=> root.ai-tool-panel-visible;
+            ai-tool-index <=> root.ai-tool-index;
+            ai-tool-title <=> root.ai-tool-title;
+            ai-tool-text <=> root.ai-tool-text;
+            ai-voice-index <=> root.ai-voice-index;
+            ai-speed <=> root.ai-speed;
+            ai-strength <=> root.ai-strength;
+            ai-quality-index <=> root.ai-quality-index;
+            ai-upscale-index <=> root.ai-upscale-index;
+            ai-stabilize-strength <=> root.ai-stabilize-strength;
+            ai-stabilize-mode-index <=> root.ai-stabilize-mode-index;
+            ai-tool-busy <=> root.ai-tool-busy;
+            ai-tool-model-ready <=> root.ai-tool-model-ready;
+            ai-tool-model-state <=> root.ai-tool-model-state;
+            ai-tool-progress <=> root.ai-tool-progress;
+            ai-tool-start-label <=> root.ai-tool-start-label;
+            t-ai-cancel <=> root.t-ai-cancel;
+            t-ai-delete-model <=> root.t-ai-delete-model;
+            t-ai-tts <=> root.t-ai-tts;
+            t-ai-upscale <=> root.t-ai-upscale;
+            t-ai-stabilize <=> root.t-ai-stabilize;
+            t-ai-tts-text <=> root.t-ai-tts-text;
+            t-ai-tts-hint <=> root.t-ai-tts-hint;
+            t-ai-voice <=> root.t-ai-voice;
+            t-ai-voice-en1 <=> root.t-ai-voice-en1;
+            t-ai-voice-en2 <=> root.t-ai-voice-en2;
+            t-ai-voice-en3 <=> root.t-ai-voice-en3;
+            t-ai-voice-zhf <=> root.t-ai-voice-zhf;
+            t-ai-voice-zhm <=> root.t-ai-voice-zhm;
+            t-ai-speed <=> root.t-ai-speed;
+            t-ai-strength <=> root.t-ai-strength;
+            t-ai-quality <=> root.t-ai-quality;
+            t-ai-quality-fast <=> root.t-ai-quality-fast;
+            t-ai-quality-balanced <=> root.t-ai-quality-balanced;
+            t-ai-quality-best <=> root.t-ai-quality-best;
+            t-ai-upscale-scale <=> root.t-ai-upscale-scale;
+            t-ai-scale-2x <=> root.t-ai-scale-2x;
+            t-ai-scale-4x <=> root.t-ai-scale-4x;
+            t-ai-upscale-hint <=> root.t-ai-upscale-hint;
+            t-ai-smooth-strength <=> root.t-ai-smooth-strength;
+            t-ai-stabilize-mode <=> root.t-ai-stabilize-mode;
+            t-ai-mode-crop <=> root.t-ai-mode-crop;
+            t-ai-mode-black <=> root.t-ai-mode-black;
+            t-ai-stabilize-hint <=> root.t-ai-stabilize-hint;
+            t-close <=> root.t-close;
+            ai-tool-start => { root.ai-tool-start(); }
+            ai-tool-cancel => { root.ai-tool-cancel(); }
+            ai-tool-delete-model => { root.ai-tool-delete-model(); }
+        }
+    }
+}

@@ -1,0 +1,742 @@
+//! Linked-libav multi-track playback engine (feature `libav`).
+//!
+//! Up to [`MAX_LANES`] clips decode concurrently, one decode
+//! worker thread per lane (reusing `decode_thread`, bounded
+//! channels, generation-guarded seeks). Each tick the player
+//! assigns segments overlapping the playhead (+ audio lookahead)
+//! to lanes — topmost tracks first when more than MAX_LANES are
+//! active; excess lower layers are dropped for that span and
+//! `over_lane_limit` is set so the GUI can say so — composites
+//! the due frames bottom-to-top at preview-canvas resolution
+//! (≤960 wide, CPU alpha-over, contain-fit letterbox), and mixes
+//! every unmuted lane's audio into one bus with a soft limiter.
+//!
+//! Sync: audio-master clock when a device exists (position from
+//! samples actually played), wall-clock fallback otherwise
+//! (headless/no sound card), exactly as the single-track player.
+//! Gaps composite black and mix silence. Titles stay on the
+//! Slint overlay in preview (export burns them into the
+//! composite; font rendering may differ slightly).
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use strandcut_media::compose::{
+    apply_effects, composite, mix_into_with_gain, preview_canvas_dimensions, soft_clip_in_place,
+    Layer,
+};
+use strandcut_media::decode::RgbaFrame;
+
+use crate::decode_thread::{DecodeEvent, DecodeThread, QueuedAudio, SegmentRequest};
+use crate::frame_queue::{FrameQueue, FRAME_QUEUE_CAPACITY};
+use crate::playback::{AudioClock, PlaybackClock};
+use crate::session::PlaybackSegment;
+
+/// Concurrent decode lanes (active clips). Beyond this, lower
+/// layers are dropped (topmost tracks win).
+pub const MAX_LANES: usize = 4;
+/// Audio buffered ahead of the playhead, seconds.
+const AUDIO_BUFFER_SECS: f64 = 0.5;
+/// Mix block size, seconds.
+const MIX_BLOCK_SECS: f64 = 0.1;
+
+struct AudioOutput {
+    _stream: cpal::Stream,
+    ring: Arc<Mutex<VecDeque<f32>>>,
+    played_frames: Arc<AtomicU64>,
+    sample_rate: u32,
+    channels: u16,
+}
+
+impl AudioOutput {
+    fn open() -> Result<Self, String> {
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "no audio output device".to_string())?;
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("audio output config: {e}"))?;
+        if supported.sample_format() != cpal::SampleFormat::F32 {
+            return Err(format!(
+                "audio device sample format {:?} not supported yet (need f32)",
+                supported.sample_format()
+            ));
+        }
+        let config: cpal::StreamConfig = supported.into();
+        let channels = config.channels;
+        let sample_rate = config.sample_rate.0;
+        let ring: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let played_frames = Arc::new(AtomicU64::new(0));
+        let callback_ring = ring.clone();
+        let callback_played = played_frames.clone();
+        let stream = device
+            .build_output_stream(
+                &config,
+                move |output: &mut [f32], _info| {
+                    let mut ring = callback_ring.lock().unwrap();
+                    let mut frames = 0u64;
+                    for frame in output.chunks_exact_mut(channels as usize) {
+                        for sample in frame.iter_mut() {
+                            *sample = ring.pop_front().unwrap_or(0.0);
+                        }
+                        frames += 1;
+                    }
+                    callback_played.fetch_add(frames, Ordering::Relaxed);
+                },
+                |error| eprintln!("strandcut audio output error: {error}"),
+                None,
+            )
+            .map_err(|e| format!("open audio output: {e}"))?;
+        stream
+            .play()
+            .map_err(|e| format!("start audio output: {e}"))?;
+        Ok(AudioOutput {
+            _stream: stream,
+            ring,
+            played_frames,
+            sample_rate,
+            channels,
+        })
+    }
+
+    fn push(&self, samples: &[f32]) {
+        self.ring.lock().unwrap().extend(samples.iter().copied());
+    }
+
+    fn buffered_secs(&self) -> f64 {
+        let len = self.ring.lock().unwrap().len();
+        len as f64 / (self.sample_rate as f64 * self.channels as f64)
+    }
+
+    fn clear(&self) {
+        self.ring.lock().unwrap().clear();
+    }
+
+    fn played_frames(&self) -> u64 {
+        self.played_frames.load(Ordering::Relaxed)
+    }
+}
+
+/// One decode lane: a worker thread plus its queues/state for
+/// the segment currently assigned to it.
+struct Lane {
+    thread: DecodeThread,
+    segment: Option<usize>,
+    generation: u64,
+    frame_queue: FrameQueue<RgbaFrame>,
+    last_frame: Option<RgbaFrame>,
+    /// Effect-applied copy of `last_frame`, keyed by its pts so
+    /// a static frame under a blur is not re-blurred every tick.
+    effected_cache: Option<(f64, RgbaFrame)>,
+    audio_pending: VecDeque<QueuedAudio>,
+    has_audio: Option<bool>,
+    ended: bool,
+}
+
+impl Lane {
+    fn new() -> Self {
+        Lane {
+            thread: DecodeThread::spawn(),
+            segment: None,
+            generation: 0,
+            frame_queue: FrameQueue::new(FRAME_QUEUE_CAPACITY),
+            last_frame: None,
+            effected_cache: None,
+            audio_pending: VecDeque::new(),
+            has_audio: None,
+            ended: false,
+        }
+    }
+
+    fn reset(&mut self, generation: u64) {
+        self.generation = generation;
+        self.segment = None;
+        self.frame_queue.clear();
+        self.last_frame = None;
+        self.effected_cache = None;
+        self.audio_pending.clear();
+        self.has_audio = None;
+        self.ended = false;
+        self.thread.pause();
+        self.thread.drain();
+    }
+}
+
+/// Multi-track playback over a fixed segment snapshot.
+pub struct Player {
+    segments: Vec<PlaybackSegment>,
+    duration_secs: f64,
+    canvas_w: u32,
+    canvas_h: u32,
+    lanes: Vec<Lane>,
+    generation: u64,
+    audio: Option<AudioOutput>,
+    pub audio_error: Option<String>,
+    /// True when more than MAX_LANES clips were active and lower
+    /// layers were dropped (GUI status hint).
+    pub over_lane_limit: bool,
+    wall_clock: PlaybackClock,
+    audio_clock: Option<AudioClock>,
+    playing: bool,
+    position_secs: f64,
+    audio_queued_until: f64,
+}
+
+impl Player {
+    /// `canvas_w/h` are the timeline canvas; compositing happens
+    /// at preview size (width capped at 960).
+    pub fn new(
+        segments: Vec<PlaybackSegment>,
+        duration_secs: f64,
+        canvas_w: u32,
+        canvas_h: u32,
+    ) -> Self {
+        let (audio, audio_error) = match AudioOutput::open() {
+            Ok(output) => (Some(output), None),
+            Err(message) => (None, Some(message)),
+        };
+        let (canvas_w, canvas_h) = preview_canvas_dimensions(canvas_w, canvas_h);
+        Player {
+            segments,
+            duration_secs,
+            canvas_w,
+            canvas_h,
+            lanes: (0..MAX_LANES).map(|_| Lane::new()).collect(),
+            generation: 0,
+            audio,
+            audio_error,
+            over_lane_limit: false,
+            wall_clock: PlaybackClock::new(),
+            audio_clock: None,
+            playing: false,
+            position_secs: 0.0,
+            audio_queued_until: 0.0,
+        }
+    }
+
+    pub fn has_audio_output(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn position_secs(&self) -> f64 {
+        self.position_secs
+    }
+
+    pub fn dropped_late_frames(&self) -> u64 {
+        self.lanes.iter().map(|l| l.frame_queue.dropped_late).sum()
+    }
+
+    fn reset_lanes(&mut self) {
+        self.generation += 1;
+        let generation = self.generation;
+        for lane in &mut self.lanes {
+            lane.reset(generation);
+        }
+        self.over_lane_limit = false;
+    }
+
+    pub fn play_from(&mut self, timeline_secs: f64, now: Instant) -> Result<(), String> {
+        self.position_secs = timeline_secs.clamp(0.0, self.duration_secs);
+        self.reset_lanes();
+        if let Some(audio) = &self.audio {
+            audio.clear();
+            let mut clock = AudioClock::new(audio.sample_rate);
+            clock.anchor(self.position_secs, audio.played_frames());
+            self.audio_clock = Some(clock);
+        }
+        self.wall_clock.start(self.position_secs, now);
+        self.audio_queued_until = self.position_secs;
+        self.playing = true;
+        Ok(())
+    }
+
+    pub fn pause(&mut self, now: Instant) {
+        self.position_secs = self.current_position(now);
+        self.wall_clock.pause(now);
+        self.playing = false;
+        if let Some(audio) = &self.audio {
+            audio.clear();
+        }
+        self.reset_lanes();
+    }
+
+    pub fn seek(&mut self, timeline_secs: f64, now: Instant) {
+        let was_playing = self.playing;
+        self.position_secs = timeline_secs.clamp(0.0, self.duration_secs);
+        self.reset_lanes();
+        if let Some(audio) = &self.audio {
+            audio.clear();
+            if let Some(clock) = &mut self.audio_clock {
+                clock.anchor(self.position_secs, audio.played_frames());
+            }
+        }
+        self.wall_clock.seek(self.position_secs, now);
+        self.audio_queued_until = self.position_secs;
+        self.playing = was_playing;
+    }
+
+    fn current_position(&self, now: Instant) -> f64 {
+        if !self.playing {
+            return self.position_secs;
+        }
+        if let (Some(audio), Some(clock)) = (&self.audio, &self.audio_clock) {
+            clock.position(audio.played_frames())
+        } else {
+            self.wall_clock.position(now)
+        }
+    }
+
+    /// Advance playback; returns (position, composited frame if
+    /// any lane produced a due frame or the active set changed,
+    /// ended). Never blocks on decoding.
+    pub fn tick(&mut self, now: Instant) -> Result<(f64, Option<RgbaFrame>, bool), String> {
+        if !self.playing {
+            return Ok((self.position_secs, None, false));
+        }
+        let position = self.current_position(now);
+        if position >= self.duration_secs {
+            self.position_secs = self.duration_secs;
+            self.playing = false;
+            if let Some(audio) = &self.audio {
+                audio.clear();
+            }
+            self.reset_lanes();
+            return Ok((self.position_secs, None, true));
+        }
+        self.position_secs = position;
+        self.assign_lanes(position);
+        self.drain_lanes()?;
+        self.fill_audio(position);
+
+        // Composite if any lane has a newly-due frame.
+        let mut dirty = false;
+        for lane in &mut self.lanes {
+            if let Some(queued) = lane.frame_queue.take_due(position, lane.generation) {
+                lane.last_frame = Some(queued.frame);
+                dirty = true;
+            }
+        }
+        // Also composite when a segment ended/started since the
+        // last frame (active set is position-derived; a cheap
+        // proxy: composite every tick while playing — preview
+        // canvas is ≤960 wide and ticks are 50ms).
+        let frame = if dirty || self.any_active(position) {
+            Some(self.composite_at(position))
+        } else {
+            None
+        };
+        Ok((position, frame, false))
+    }
+
+    fn any_active(&self, position: f64) -> bool {
+        self.segments
+            .iter()
+            .any(|s| position >= s.start_secs && position < s.render_end_secs())
+    }
+
+    fn composite_at(&mut self, position: f64) -> RgbaFrame {
+        // Bottom-to-top: highest track_index first; on the same
+        // track the outgoing transition ghost (earlier start)
+        // renders below the incoming clip.
+        let mut active: Vec<usize> = Vec::new();
+        for (lane_index, lane) in self.lanes.iter().enumerate() {
+            let Some(index) = lane.segment else { continue };
+            let segment = &self.segments[index];
+            if position < segment.start_secs || position >= segment.render_end_secs() {
+                continue;
+            }
+            if lane.last_frame.is_some() {
+                active.push(lane_index);
+            }
+        }
+        active.sort_by_key(|&lane_index| {
+            let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
+            (
+                std::cmp::Reverse(segment.track_index),
+                segment.start_secs.to_bits(),
+            )
+        });
+        // Apply effect chains (cached per frame pts) and build
+        // layers with evaluated keyframe properties and
+        // transition weights. Owned frames live in `owned` so
+        // layers can borrow them.
+        let mut owned: Vec<RgbaFrame> = Vec::new();
+        let mut layer_specs: Vec<(usize, strandcut_core::EvaluatedProps, f64)> = Vec::new();
+        for &lane_index in &active {
+            let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
+            let evaluated = segment.clip.evaluated_at(position);
+            let weight = segment.transition_weight_at(position);
+            layer_specs.push((lane_index, evaluated, weight));
+        }
+        for &(lane_index, _, _) in &layer_specs {
+            let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
+            let lane = &mut self.lanes[lane_index];
+            let frame = lane.last_frame.as_ref().unwrap();
+            if segment.clip.p1.effects.iter().any(|e| e.is_active()) {
+                let stale = lane
+                    .effected_cache
+                    .as_ref()
+                    .map(|(pts, _)| *pts != frame.pts_secs)
+                    .unwrap_or(true);
+                if stale {
+                    let effected = apply_effects(frame, &segment.clip.p1.effects).into_owned();
+                    lane.effected_cache = Some((frame.pts_secs, effected));
+                }
+                owned.push(lane.effected_cache.as_ref().unwrap().1.clone());
+            } else {
+                owned.push(frame.clone());
+            }
+        }
+        let layers: Vec<Layer<'_>> = layer_specs
+            .iter()
+            .zip(&owned)
+            .map(|((_, evaluated, weight), frame)| Layer {
+                frame,
+                opacity: evaluated.opacity * weight,
+                scale: evaluated.scale,
+                offset_x: evaluated.offset_x,
+                offset_y: evaluated.offset_y,
+            })
+            .collect();
+        composite(self.canvas_w, self.canvas_h, &layers)
+    }
+
+    /// Assign segments overlapping [position, position+lookahead]
+    /// to lanes, topmost tracks first; release lanes whose
+    /// segment ended.
+    fn assign_lanes(&mut self, position: f64) {
+        let lookahead_end = position + AUDIO_BUFFER_SECS + MIX_BLOCK_SECS;
+        // Release finished lanes.
+        for lane in &mut self.lanes {
+            if let Some(index) = lane.segment {
+                if self.segments[index].render_end_secs() <= position {
+                    self.generation += 1;
+                    lane.reset(self.generation);
+                }
+            }
+        }
+        // Candidates not yet assigned, topmost first.
+        let assigned: Vec<usize> = self.lanes.iter().filter_map(|l| l.segment).collect();
+        let mut candidates: Vec<usize> = self
+            .segments
+            .iter()
+            .enumerate()
+            .filter(|(index, s)| {
+                !assigned.contains(index)
+                    && s.render_end_secs() > position
+                    && s.start_secs < lookahead_end
+            })
+            .map(|(index, _)| index)
+            .collect();
+        candidates.sort_by_key(|&i| (self.segments[i].track_index, i));
+        self.over_lane_limit = false;
+        for index in candidates {
+            let Some(lane) = self.lanes.iter_mut().find(|l| l.segment.is_none()) else {
+                // More active clips than lanes: lower layers
+                // (later in topmost-first order) are dropped.
+                if self.segments[index].start_secs <= position
+                    && position < self.segments[index].render_end_secs()
+                {
+                    self.over_lane_limit = true;
+                }
+                continue;
+            };
+            self.generation += 1;
+            let generation = self.generation;
+            lane.reset(generation);
+            lane.segment = Some(index);
+            let (audio_rate, audio_channels) = match &self.audio {
+                Some(audio) => (audio.sample_rate, audio.channels),
+                None => (48_000, 2),
+            };
+            lane.thread.play_segment(SegmentRequest {
+                generation,
+                segment_index: index,
+                segment: self.segments[index].clone(),
+                audio_rate,
+                audio_channels,
+            });
+        }
+    }
+
+    fn drain_lanes(&mut self) -> Result<(), String> {
+        for lane in &mut self.lanes {
+            while let Some(event) = lane.thread.try_recv_event() {
+                match event {
+                    DecodeEvent::Opened {
+                        generation,
+                        segment_index,
+                        has_audio,
+                        ..
+                    } => {
+                        if generation == lane.generation && lane.segment == Some(segment_index) {
+                            lane.has_audio = Some(has_audio);
+                        }
+                    }
+                    DecodeEvent::Ended {
+                        generation,
+                        segment_index,
+                    } => {
+                        if generation == lane.generation && lane.segment == Some(segment_index) {
+                            lane.ended = true;
+                        }
+                    }
+                    DecodeEvent::Error {
+                        generation,
+                        message,
+                    } => {
+                        if generation == lane.generation {
+                            return Err(message);
+                        }
+                    }
+                    DecodeEvent::StillFrame { .. } => {}
+                }
+            }
+            while !lane.frame_queue.is_full() {
+                let Some(frame) = lane.thread.try_recv_video() else {
+                    break;
+                };
+                if frame.generation == lane.generation {
+                    lane.frame_queue.push(frame);
+                }
+            }
+            while lane.audio_pending.len() < 32 {
+                let Some(audio) = lane.thread.try_recv_audio() else {
+                    break;
+                };
+                if audio.generation == lane.generation {
+                    lane.audio_pending.push_back(audio);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mix audio blocks up to AUDIO_BUFFER_SECS ahead. A block is
+    /// held back while an assigned unmuted lane that should
+    /// contribute has not delivered yet (brief ring underrun
+    /// beats desync); blocks already behind the playhead are
+    /// mixed with whatever is available (silence for missing).
+    fn fill_audio(&mut self, position: f64) {
+        let Some(audio) = &self.audio else {
+            return;
+        };
+        let (rate, channels) = (audio.sample_rate, audio.channels);
+        while audio.buffered_secs() < AUDIO_BUFFER_SECS {
+            let block_start = self.audio_queued_until.max(position);
+            if block_start >= self.duration_secs {
+                break;
+            }
+            let block_end = (block_start + MIX_BLOCK_SECS).min(self.duration_secs);
+            // Wait for lanes that owe audio for this block?
+            let waiting = self.lanes.iter().any(|lane| {
+                let Some(index) = lane.segment else {
+                    return false;
+                };
+                let segment = &self.segments[index];
+                !segment.muted
+                    && lane.has_audio != Some(false)
+                    && !lane.ended
+                    && segment.start_secs < block_end
+                    && segment.render_end_secs() > block_start
+                    && lane
+                        .audio_pending
+                        .back()
+                        .map(|a| a.timeline_start_secs + a.chunk.duration_secs() < block_end)
+                        .unwrap_or(true)
+            });
+            if waiting && block_start > position + 0.02 {
+                break;
+            }
+            let frames = ((block_end - block_start) * rate as f64).round() as usize;
+            if frames == 0 {
+                break;
+            }
+            let mut bus = vec![0.0f32; frames * channels as usize];
+            for lane in &mut self.lanes {
+                let Some(index) = lane.segment else { continue };
+                let segment = &self.segments[index];
+                if segment.muted {
+                    // Still drain pending so it cannot pile up.
+                    while lane
+                        .audio_pending
+                        .front()
+                        .map(|a| a.timeline_start_secs + a.chunk.duration_secs() <= block_end)
+                        .unwrap_or(false)
+                    {
+                        lane.audio_pending.pop_front();
+                    }
+                    continue;
+                }
+                mix_lane_audio(
+                    lane,
+                    segment,
+                    block_start,
+                    block_end,
+                    rate,
+                    channels,
+                    &mut bus,
+                );
+            }
+            soft_clip_in_place(&mut bus);
+            audio.push(&bus);
+            self.audio_queued_until = block_end;
+        }
+    }
+}
+
+/// Copy one lane's pending audio overlapping [start, end) into
+/// the mix bus, consuming chunks that end within the block.
+fn mix_lane_audio(
+    lane: &mut Lane,
+    segment: &PlaybackSegment,
+    start: f64,
+    end: f64,
+    rate: u32,
+    channels: u16,
+    bus: &mut [f32],
+) {
+    let channels = channels as usize;
+    while let Some(queued) = lane.audio_pending.front() {
+        let chunk_start = queued.timeline_start_secs;
+        let chunk_end = chunk_start + queued.chunk.duration_secs();
+        if chunk_end <= start {
+            lane.audio_pending.pop_front();
+            continue;
+        }
+        if chunk_start >= end {
+            break;
+        }
+        let copy_start = chunk_start.max(start).max(segment.start_secs);
+        let copy_end = chunk_end.min(end).min(segment.render_end_secs());
+        if copy_end > copy_start {
+            let src_offset = ((copy_start - chunk_start) * rate as f64) as usize;
+            let dst_offset = ((copy_start - start) * rate as f64) as usize;
+            let frames = ((copy_end - copy_start) * rate as f64) as usize;
+            let samples = &queued.chunk.samples;
+            let src = &samples
+                [src_offset * channels..((src_offset + frames) * channels).min(samples.len())];
+            // Keyframed volume x transition weight, per sample
+            // frame (dst frame 0 = timeline `start`).
+            mix_into_with_gain(bus, src, dst_offset * channels, channels, |frame| {
+                let t = start + frame as f64 / rate as f64;
+                segment.clip.evaluated_at(t).volume * segment.transition_audio_weight_at(t)
+            });
+        }
+        if chunk_end <= end {
+            lane.audio_pending.pop_front();
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::time::Duration;
+
+    fn make_color_media(tag: &str, color: &str, freq: u32) -> Option<PathBuf> {
+        if Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .map(|o| !o.status.success())
+            .unwrap_or(true)
+        {
+            return None;
+        }
+        let path = std::env::temp_dir().join(format!(
+            "strandcut-player-{tag}-{}-{}.mp4",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={color}:size=320x240:rate=30:duration=2"),
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("sine=frequency={freq}:duration=2"),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        status.success().then_some(path)
+    }
+
+    fn segment(clip_id: u64, path: PathBuf, track_index: usize, opacity: f64) -> PlaybackSegment {
+        let mut clip =
+            strandcut_core::Clip::basic(clip_id, strandcut_core::ClipKind::Video, 0.0, 2.0);
+        clip.media_id = Some(clip_id);
+        clip.opacity = opacity;
+        PlaybackSegment::from_clip(clip, path, track_index, false)
+    }
+
+    /// Two-track playback: blue below, half-opacity red above;
+    /// composited frames must be purple-ish at canvas size, and
+    /// playback runs to the end (wall clock without a device).
+    #[test]
+    fn player_composites_two_tracks_to_end() {
+        let (Some(blue), Some(red)) = (
+            make_color_media("blue", "blue", 440),
+            make_color_media("red", "red", 880),
+        ) else {
+            return;
+        };
+        let segments = vec![
+            segment(1, red, 0, 0.5),  // top track
+            segment(2, blue, 1, 1.0), // bottom track
+        ];
+        let mut player = Player::new(segments, 2.0, 320, 240);
+        player.play_from(0.0, Instant::now()).unwrap();
+        let mut frames = 0usize;
+        let mut purple = 0usize;
+        let mut ended = false;
+        for _ in 0..300 {
+            let (_position, frame, done) = player.tick(Instant::now()).unwrap();
+            if let Some(frame) = frame {
+                assert_eq!((frame.width, frame.height), (320, 240));
+                frames += 1;
+                let [r, g, b, _] = frame.pixel(160, 120);
+                if r > 80 && b > 80 && g < 80 {
+                    purple += 1;
+                }
+            }
+            if done {
+                ended = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended, "playback did not end");
+        assert!(frames >= 10, "only {frames} frames");
+        assert!(purple >= 5, "only {purple} composited purple frames");
+        eprintln!("dropped late frames: {}", player.dropped_late_frames());
+    }
+}

@@ -1,0 +1,301 @@
+// Export settings overlay panel.
+import { Theme } from "../theme.slint";
+import { Button, ComboBox, Slider } from "std-widgets.slint";
+
+export component ExportPanel inherits Rectangle {
+    in-out property <bool> exporting;
+    in-out property <bool> export-panel-visible;
+    in-out property <int> export-resolution-index;
+    in-out property <int> export-fps-index;
+    in-out property <float> export-crf;
+    in-out property <int> export-encoder-index;
+    in-out property <int> export-audio-index;
+    in-out property <int> export-codec-index;
+    in-out property <int> export-subtitle-index;
+    in-out property <bool> export-encoder-enabled;
+    in-out property <string> export-note;
+    in-out property <string> export-estimate;
+    in-out property <string> t-frame-rate;
+    in-out property <string> t-export-settings;
+    in-out property <string> t-resolution;
+    in-out property <string> t-follow-canvas;
+    in-out property <string> t-res-720;
+    in-out property <string> t-res-1080;
+    in-out property <string> t-res-4k;
+    in-out property <string> t-quality-crf;
+    in-out property <string> t-crf-note;
+    in-out property <string> t-codec;
+    in-out property <string> t-subtitles;
+    in-out property <string> t-subtitle-burn;
+    in-out property <string> t-subtitle-embed;
+    in-out property <string> t-subtitle-both;
+    in-out property <string> t-subtitle-none;
+    in-out property <string> t-encoder;
+    in-out property <string> t-software-encoder;
+    in-out property <string> t-software-encoder-hevc;
+    in-out property <string> t-software-encoder-av1;
+    in-out property <string> t-audio-bitrate;
+    in-out property <string> t-close;
+    in-out property <string> t-export;
+    in-out property <string> t-exporting;
+    callback export-mp4();
+    callback export-settings-changed(int, int, float, int, int, int, int);
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.export-panel-visible = false; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 520px;
+        height: 540px;
+        background: Theme.bg-panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: root.t-export-settings;
+                color: Theme.text-primary;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-resolution;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: [
+                        root.t-follow-canvas,
+                        root.t-res-720,
+                        root.t-res-1080,
+                        root.t-res-4k,
+                    ];
+                    current-index <=> root.export-resolution-index;
+                    selected => {
+                        root.export-settings-changed(
+                            self.current-index,
+                            root.export-fps-index,
+                            root.export-crf,
+                            root.export-encoder-index,
+                            root.export-audio-index,
+                            root.export-codec-index,
+                            root.export-subtitle-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-codec;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: ["H.264", "HEVC (H.265)", "AV1"];
+                    current-index <=> root.export-codec-index;
+                    selected => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            root.export-fps-index,
+                            root.export-crf,
+                            root.export-encoder-index,
+                            root.export-audio-index,
+                            self.current-index,
+                            root.export-subtitle-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-frame-rate;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: [
+                        root.t-follow-canvas, "24 fps", "25 fps",
+                        "30 fps", "50 fps", "60 fps",
+                    ];
+                    current-index <=> root.export-fps-index;
+                    selected => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            self.current-index,
+                            root.export-crf,
+                            root.export-encoder-index,
+                            root.export-audio-index,
+                            root.export-codec-index,
+                            root.export-subtitle-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-quality-crf;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    minimum: 12;
+                    maximum: 32;
+                    step: 1;
+                    value <=> root.export-crf;
+                    changed value => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            root.export-fps-index,
+                            self.value,
+                            root.export-encoder-index,
+                            root.export-audio-index,
+                            root.export-codec-index,
+                            root.export-subtitle-index);
+                    }
+                }
+                Text {
+                    text: round(root.export-crf);
+                    color: Theme.text-primary;
+                    width: 28px;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.t-crf-note;
+                color: Theme.text-dim;
+                font-size: 12px;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-encoder;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: root.export-encoder-enabled;
+                    model: [
+                        root.export-codec-index == 1
+                            ? root.t-software-encoder-hevc
+                            : root.export-codec-index == 2
+                                ? root.t-software-encoder-av1
+                                : root.t-software-encoder,
+                        "NVENC (NVIDIA)",
+                        "QuickSync (Intel)",
+                        "AMF (AMD)",
+                    ];
+                    current-index <=> root.export-encoder-index;
+                    selected => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            root.export-fps-index,
+                            root.export-crf,
+                            self.current-index,
+                            root.export-audio-index,
+                            root.export-codec-index,
+                            root.export-subtitle-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-audio-bitrate;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: [
+                        "96 kbps", "128 kbps", "160 kbps",
+                        "192 kbps", "320 kbps",
+                    ];
+                    current-index <=> root.export-audio-index;
+                    selected => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            root.export-fps-index,
+                            root.export-crf,
+                            root.export-encoder-index,
+                            self.current-index,
+                            root.export-codec-index,
+                            root.export-subtitle-index);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t-subtitles;
+                    color: Theme.text-secondary;
+                    width: 110px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: [
+                        root.t-subtitle-burn,
+                        root.t-subtitle-embed,
+                        root.t-subtitle-both,
+                        root.t-subtitle-none,
+                    ];
+                    current-index <=> root.export-subtitle-index;
+                    selected => {
+                        root.export-settings-changed(
+                            root.export-resolution-index,
+                            root.export-fps-index,
+                            root.export-crf,
+                            root.export-encoder-index,
+                            root.export-audio-index,
+                            root.export-codec-index,
+                            self.current-index);
+                    }
+                }
+            }
+            if root.export-note != "": Text {
+                text: root.export-note;
+                color: Theme.accent-warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.export-estimate;
+                color: Theme.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: root.t-close;
+                    clicked => { root.export-panel-visible = false; }
+                }
+                Button {
+                    text: root.exporting ? root.t-exporting : root.t-export;
+                    enabled: !root.exporting;
+                    clicked => { root.export-mp4(); }
+                }
+            }
+        }
+    }
+}

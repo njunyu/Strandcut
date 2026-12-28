@@ -1,0 +1,22 @@
+[package]
+name = "strandcut-ai"
+description = "Strandcut local AI: model catalog/download management, whisper.cpp auto-captions, Kokoro TTS and DPDFNet denoise via sherpa-onnx, MODNet background removal via ONNX Runtime. Models are user-downloaded, never bundled."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+strandcut-core.workspace = true
+# HTTPS model downloads with progress/cancel. MIT OR Apache-2.0
+# (rustls TLS stack; see NOTICE).
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+# ONNX inference for MODNet matting. MIT OR Apache-2.0 (see
+# NOTICE). load-dynamic only: no runtime binaries are
+# downloaded or bundled at build time; the ONNX Runtime
+# shared library is discovered at runtime (sherpa-onnx
+# archive lib/ or beside the executable). Tensors are
+# built from (shape, Vec<f32>); ndarray is not a direct
+# dependency (ort rc.10's `std` feature still pulls it in
+# transitively — upstream feature-definition quirk).
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }

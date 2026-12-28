@@ -1,0 +1,27 @@
+//! Strandcut GUI shell logic (Slint window lives in `main.rs` +
+//! `ui/app.slint`).
+//!
+//! Everything testable without a display is here: timeline geometry,
+//! preview-frame extraction/caching, and the session that wires GUI
+//! actions to the core command layer. The binary is a thin view.
+
+pub mod autosave;
+pub mod drag;
+pub mod frame_queue;
+pub mod geometry;
+pub mod i18n;
+pub mod playback;
+pub mod preview;
+pub mod session;
+pub mod settings;
+
+/// Decode worker thread owning the libav decoder (bounded frame/
+/// audio channels, generation-guarded seeks).
+#[cfg(feature = "libav")]
+pub mod decode_thread;
+
+/// Linked-libav playback engine (real preview frames + audio out).
+/// Only built with the `libav` feature; the default build previews
+/// via ffmpeg subprocess extraction and has no audio.
+#[cfg(feature = "libav")]
+pub mod player;

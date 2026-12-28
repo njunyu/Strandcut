@@ -1,0 +1,68 @@
+// Design tokens: the single source for color, spacing, font
+// size, radius and icon size in the UI. No .slint file outside
+// this one may hardcode a color (enforced by
+// scripts/check-ui-tokens.sh). Geometry that must match Rust
+// (track row 44px, ruler 22px, gutter 96px) lives in
+// geometry.rs and is mirrored where used, not tokenized here.
+export global Theme {
+    // Surfaces
+    out property <color> bg-window: #191919;
+    out property <color> bg-pane: #1e1e1e;
+    out property <color> bg-panel: #242424;
+    out property <color> bg-row: #262626;
+    out property <color> bg-button: #2a2a2a;
+    out property <color> bg-hover: #333333;
+    out property <color> bg-hover-strong: #383838;
+    out property <color> bg-pressed: #202020;
+    out property <color> preview-bg: #0d0d0d;
+    out property <color> scrollbar-bg: #141414;
+    out property <color> banner-bg: #4a3a12;
+    out property <color> scrim: #000000aa;
+    out property <color> badge-bg: #00000099;
+    out property <color> tooltip-bg: #101010;
+    // Accent / primary
+    out property <color> primary: #3a6ea5;
+    out property <color> primary-hover: #4a80b8;
+    out property <color> primary-pressed: #2f5c8a;
+    out property <color> accent-warn: #ffd97a;
+    out property <color> accent-light: #9ec7ee;
+    out property <color> error: #ff8888;
+    out property <color> playhead: #e33b3b;
+    // Borders
+    out property <color> border: #444444;
+    out property <color> border-strong: #555555;
+    out property <color> clip-border: #1a1a1a;
+    // Text ramp
+    out property <color> text-primary: white;
+    out property <color> text-secondary: #cccccc;
+    out property <color> text-status: #bbbbbb;
+    out property <color> text-track: #aaaaaa;
+    out property <color> text-dim: #999999;
+    out property <color> text-muted: #969696;
+    out property <color> text-faint: #8a8a8a;
+    // Timeline clips
+    out property <color> clip-media: #2f4f6f;
+    out property <color> clip-title: #55356e;
+    out property <color> clip-title-selected: #7a4a9e;
+    out property <color> clip-subtitle: #1f5749;
+    out property <color> clip-subtitle-selected: #2e7d6b;
+    out property <color> transition-band: #ffd97a55;
+    // Spacing / radius / type / icons
+    out property <length> space-xs: 4px;
+    out property <length> space-s: 6px;
+    out property <length> space-m: 8px;
+    out property <length> space-l: 16px;
+    out property <length> radius-s: 4px;
+    out property <length> radius-m: 6px;
+    out property <length> radius-l: 8px;
+    out property <length> font-caption: 11px;
+    out property <length> font-small: 12px;
+    out property <length> font-body: 13px;
+    out property <length> font-title: 15px;
+    out property <length> font-heading: 17px;
+    out property <length> icon-s: 14px;
+    out property <length> icon-m: 16px;
+    out property <length> icon-l: 18px;
+    out property <length> tool-button-size: 32px;
+    out property <length> button-height: 30px;
+}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Strandcut project-file MIME type draft.
+  Install to: share/mime/packages/strandcut.xml
+  then run:   update-mime-database share/mime
+  (per-user: ~/.local/share/mime/packages/ + update-mime-database ~/.local/share/mime)
+
+  The project file is JSON (*.strandcut.json), so the custom type is a
+  subclass of application/json: generic JSON tools still recognise it,
+  while file managers can offer Strandcut specifically for project files
+  instead of for every .json file.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-strandcut-project">
+    <comment>Strandcut project</comment>
+    <comment xml:lang="zh_CN">Strandcut 工程文件</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="strandcut"/>
+    <!-- weight > 50 so *.strandcut.json wins over the generic *.json glob -->
+    <glob pattern="*.strandcut.json" weight="60"/>
+    <!-- pre-rename (Scrubline) project files still open in Strandcut -->
+    <glob pattern="*.scrubline.json" weight="60"/>
+    <!-- TODO: if the project JSON has a stable top-level marker field,
+         add a <magic> rule matching it, so renamed project files are
+         still recognised. Not added here to avoid inventing a format
+         detail that was not verified. -->
+  </mime-type>
+</mime-info>

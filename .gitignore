@@ -1,0 +1,19 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
+# Local test media / exports
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+!docs/**/*.mp4
+# AI model weights: user-downloaded, never committed
+*.bin
+*.part
+/models/
+*.onnx
+
+# Linux release package output (scripts/package-linux.sh)
+/dist/

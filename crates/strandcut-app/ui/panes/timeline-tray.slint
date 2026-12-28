@@ -1,0 +1,114 @@
+// Editing toolbar (timeline tool tray): pure-icon undo/redo,
+// edit actions, then view controls at the far end (snapping
+// toggle, zoom, fit) — Concat's tray grouping. Tooltips are
+// bilingual name + shortcut; no text labels.
+import { Theme } from "../theme.slint";
+import { Separator, ToolButton } from "../components/widgets.slint";
+
+export component TimelineTray inherits HorizontalLayout {
+    in-out property <bool> can-undo;
+    in-out property <bool> can-redo;
+    in-out property <bool> snap-enabled: true;
+    in-out property <length> timeline-width;
+    in-out property <string> timecode;
+    in-out property <string> duration-label;
+    in-out property <string> t-undo;
+    in-out property <string> t-redo;
+    in-out property <string> t-split;
+    in-out property <string> t-delete;
+    in-out property <string> t-ripple-delete;
+    in-out property <string> t-add-title;
+    in-out property <string> t-add-subtitle;
+    in-out property <string> t-snap;
+    in-out property <string> t-zoom-in;
+    in-out property <string> t-zoom-out;
+    in-out property <string> t-fit;
+    callback undo();
+    callback redo();
+    callback split-clip();
+    callback delete-clip();
+    callback ripple-delete-clip();
+    callback add-title();
+    callback add-subtitle();
+    callback toggle-snap();
+    callback zoom-in();
+    callback zoom-out();
+    callback fit-zoom(length);
+
+    padding-left: Theme.space-s;
+    padding-right: Theme.space-s;
+    padding-top: Theme.space-xs;
+    spacing: Theme.space-s;
+    ToolButton {
+        icon: @image-url("../icons/undo-2.svg");
+        tooltip: root.t-undo + " (Ctrl+Z)";
+        enabled: root.can-undo;
+        clicked => { root.undo(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/redo-2.svg");
+        tooltip: root.t-redo + " (Ctrl+Y)";
+        enabled: root.can-redo;
+        clicked => { root.redo(); }
+    }
+    Separator { }
+    ToolButton {
+        icon: @image-url("../icons/scissors.svg");
+        tooltip: root.t-split + " (S)";
+        clicked => { root.split-clip(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/trash.svg");
+        tooltip: root.t-delete + " (Delete)";
+        clicked => { root.delete-clip(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/delete.svg");
+        tooltip: root.t-ripple-delete + " (Shift+Delete)";
+        clicked => { root.ripple-delete-clip(); }
+    }
+    Separator { }
+    ToolButton {
+        icon: @image-url("../icons/type.svg");
+        tooltip: root.t-add-title;
+        clicked => { root.add-title(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/captions.svg");
+        tooltip: root.t-add-subtitle;
+        clicked => { root.add-subtitle(); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    Text {
+        text: root.timecode + " / " + root.duration-label;
+        color: Theme.text-dim;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
+    }
+    Separator { }
+    ToolButton {
+        icon: @image-url("../icons/magnet.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-snap;
+        checked: root.snap-enabled;
+        clicked => { root.toggle-snap(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/zoom-out.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-zoom-out;
+        clicked => { root.zoom-out(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/zoom-in.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-zoom-in;
+        clicked => { root.zoom-in(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/maximize-2.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-fit;
+        clicked => { root.fit-zoom(root.timeline-width); }
+    }
+}

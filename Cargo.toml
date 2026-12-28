@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/strandcut-core",
+    "crates/strandcut-media",
+    "crates/strandcut-export",
+    "crates/strandcut-cli",
+    "crates/strandcut-app",
+    "crates/strandcut-ai",
+    "crates/strandcut-mcp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+strandcut-core = { path = "crates/strandcut-core" }
+strandcut-media = { path = "crates/strandcut-media" }
+strandcut-export = { path = "crates/strandcut-export" }
+strandcut-ai = { path = "crates/strandcut-ai" }
+strandcut-mcp = { path = "crates/strandcut-mcp" }
+
+# Release profile for the shipped Windows binary: fat LTO + stripped,
+# mirroring the approach described in the spec (section 6.2).
+[profile.release]
+lto = "fat"
+strip = true

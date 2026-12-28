@@ -1,0 +1,229 @@
+// Media library pane: import, asset bin, add title/subtitle,
+// AI entries, proxy controls at the foot. The body below the
+// header scrolls as one column (mirroring the inspector), so
+// the entry buttons never inflate the window's minimum height
+// and squeeze the status bar off an 800px-high window; when
+// space allows, a stretch spacer keeps the entries anchored
+// to the foot as before.
+import { Theme } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+import { IconButton, Panel } from "../components/widgets.slint";
+import { AssetView } from "../types.slint";
+
+export component LibraryPane inherits Panel {
+    in-out property <[AssetView]> assets;
+    in-out property <string> proxy-label;
+    in-out property <string> t-import-media;
+    in-out property <string> t-add-title;
+    in-out property <string> t-add-subtitle;
+    in-out property <string> t-import-subtitles;
+    in-out property <string> t-export-subtitles;
+    in-out property <string> t-ai-captions;
+    in-out property <string> t-ai-tts;
+    in-out property <string> t-ai-denoise;
+    in-out property <string> t-ai-matte;
+    in-out property <string> t-ai-upscale;
+    in-out property <string> t-ai-stabilize;
+    in-out property <string> t-clear-proxies;
+    in-out property <string> t-export;
+    in-out property <string> t-media-library;
+    in-out property <string> t-library-empty;
+    in-out property <string> t-library-hint;
+    callback import-media();
+    callback add-media-clip(int);
+    callback add-title();
+    callback add-subtitle();
+    callback import-subtitles();
+    callback export-subtitles();
+    callback open-ai-captions();
+    callback open-ai-tool(int);
+    callback toggle-proxy();
+    callback clear-proxies();
+    width: 228px;
+    background: Theme.bg-pane;
+    border-radius: 6px;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../icons/clapperboard.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.text-secondary;
+                }
+            }
+            Text {
+                text: root.t-media-library;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            // Wide labels (proxy row) must not trigger a
+            // horizontal scrollbar that narrows the column.
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.width;
+            VerticalLayout {
+                width: parent.width;
+                height: max(scroll.content-height, self.preferred-height);
+                spacing: 6px;
+                IconButton {
+                    icon: @image-url("../icons/import.svg");
+                    label: root.t-import-media;
+                    btn-width: 212px;
+                    clicked => { root.import-media(); }
+                }
+                if root.assets.length == 0: Text {
+                    text: root.t-library-empty;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    for asset[index] in root.assets: Rectangle {
+                        height: 38px;
+                        border-radius: 5px;
+                        background: asset-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                        accessible-role: button;
+                        accessible-label: asset.name;
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 7px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: asset.kind == 1
+                                        ? @image-url("../icons/audio-lines.svg")
+                                        : asset.kind == 2
+                                            ? @image-url("../icons/image.svg")
+                                            : @image-url("../icons/video.svg");
+                                    width: 18px;
+                                    height: 18px;
+                                    colorize: Theme.accent-light;
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 1px;
+                                Text {
+                                    text: asset.name;
+                                    color: Theme.text-primary;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: asset.detail;
+                                    color: Theme.text-dim;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("../icons/plus.svg");
+                                    width: 14px;
+                                    height: 14px;
+                                    colorize: Theme.text-muted;
+                                }
+                            }
+                        }
+                        asset-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.add-media-clip(index); }
+                        }
+                    }
+                }
+                if root.assets.length > 0: Text {
+                    text: root.t-library-hint;
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                // Stretch spacer: entries anchor to the foot when
+                // the pane is tall, scroll when it is not.
+                Rectangle { vertical-stretch: 1; }
+                IconButton {
+                    icon: @image-url("../icons/type.svg");
+                    label: root.t-add-title;
+                    btn-width: 212px;
+                    clicked => { root.add-title(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/captions.svg");
+                    label: root.t-add-subtitle;
+                    btn-width: 212px;
+                    clicked => { root.add-subtitle(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/import.svg");
+                    label: root.t-import-subtitles;
+                    btn-width: 212px;
+                    clicked => { root.import-subtitles(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/captions.svg");
+                    label: root.t-export-subtitles;
+                    btn-width: 212px;
+                    clicked => { root.export-subtitles(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/sparkles.svg");
+                    label: root.t-ai-captions;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-captions(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/mic.svg");
+                    label: root.t-ai-tts;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-tool(0); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/audio-lines.svg");
+                    label: root.t-ai-denoise;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-tool(1); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/scan-face.svg");
+                    label: root.t-ai-matte;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-tool(2); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/scaling.svg");
+                    label: root.t-ai-upscale;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-tool(3); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/activity.svg");
+                    label: root.t-ai-stabilize;
+                    btn-width: 212px;
+                    clicked => { root.open-ai-tool(4); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    IconButton {
+                        icon: @image-url("../icons/zap.svg");
+                        label: root.proxy-label;
+                        clicked => { root.toggle-proxy(); }
+                    }
+                    IconButton {
+                        icon: @image-url("../icons/eraser.svg");
+                        label: root.t-clear-proxies;
+                        clicked => { root.clear-proxies(); }
+                    }
+                }
+            }
+        }
+    }
+}

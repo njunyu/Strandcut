@@ -1,0 +1,25 @@
+# Dependabot 配置（待建仓后生效：无远程仓库时不产生任何更新 PR）
+# 策略：cargo 与 github-actions 周更；安全更新由 GitHub 另行触发。
+# 合并更新 PR 前仍须过双构建 CI 与 cargo-deny（许可/漏洞门禁）。
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "rust"
+    commit-message:
+      prefix: "chore(deps)"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "chore(ci)"

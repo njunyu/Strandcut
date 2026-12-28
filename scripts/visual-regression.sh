@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Visual regression: render the GUI under Xvfb in a fixed scene
+# (empty project, 1280x800) in zh + en, screenshot via ffmpeg
+# x11grab, and compare against docs/visual-baseline/{zh,en}.png.
+#
+#   scripts/visual-regression.sh            # compare (CI/local gate)
+#   scripts/visual-regression.sh --update   # regenerate baselines
+#
+# Tolerance: a pixel counts as different when any channel differs by
+# >16; the shot fails when >0.5% of pixels differ. Font rendering
+# differences across machines can exceed this — baselines are
+# generated on the reference Linux environment; treat failures on
+# other machines as "inspect the diff", not automatic regressions.
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$(dirname "$0")/.."
+
+APP="${STRANDCUT_APP_BIN:-target/debug/strandcut-app}"
+if [ ! -x "$APP" ]; then
+  cargo build -q -p strandcut-app
+fi
+mkdir -p docs/visual-baseline /tmp/strandcut-visual
+# Fixed empty-project scene.
+printf '{"format_version":1,"name":"visual-regression","media":[],"timelines":[{"id":1,"name":"Timeline 1","width":1920,"height":1080,"fps":30.0,"tracks":[{"id":2,"name":"Track 1","visible":true,"muted":false,"clips":[]}]}],"active_timeline_id":1,"next_id":3}' \
+  > /tmp/strandcut-visual/scene.strandcut.json
+
+shoot() {
+  local lang="$1" lc="$2" out="$3"
+  Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+  local xvfb_pid=$!
+  sleep 1
+  DISPLAY=:99 LC_ALL="$lc" LANG="$lc" XDG_CONFIG_HOME=/tmp/strandcut-visual/config \
+    "$APP" /tmp/strandcut-visual/scene.strandcut.json >/dev/null 2>&1 &
+  local app_pid=$!
+  sleep 4
+  ffmpeg -y -v error -f x11grab -video_size 1280x800 -i :99 -frames:v 1 "$out"
+  kill "$app_pid" "$xvfb_pid" 2>/dev/null || true
+  wait "$app_pid" 2>/dev/null || true
+  wait "$xvfb_pid" 2>/dev/null || true
+}
+
+fail=0
+UPDATE=0
+[ "${1:-}" = "--update" ] && UPDATE=1
+for spec in "zh zh_CN.UTF-8" "en en_US.UTF-8"; do
+  set -- $spec
+  lang="$1"; lc="$2"
+  shot="/tmp/strandcut-visual/$lang.png"
+  shoot "$lang" "$lc" "$shot"
+  if [ "$UPDATE" = "1" ]; then
+    cp "$shot" "docs/visual-baseline/$lang.png"
+    echo "baseline updated: docs/visual-baseline/$lang.png"
+    continue
+  fi
+  if [ ! -f "docs/visual-baseline/$lang.png" ]; then
+    echo "missing baseline docs/visual-baseline/$lang.png (run with --update)" >&2
+    fail=1
+    continue
+  fi
+  python3 - "$shot" "docs/visual-baseline/$lang.png" "$lang" <<'PY' || fail=1
+import sys
+from PIL import Image
+
+shot = Image.open(sys.argv[1]).convert("RGB")
+base = Image.open(sys.argv[2]).convert("RGB")
+lang = sys.argv[3]
+if shot.size != base.size:
+    print(f"{lang}: size {shot.size} != baseline {base.size}")
+    sys.exit(1)
+sp, bp = shot.load(), base.load()
+diff = 0
+for y in range(shot.height):
+    for x in range(shot.width):
+        a, b = sp[x, y], bp[x, y]
+        if max(abs(a[0]-b[0]), abs(a[1]-b[1]), abs(a[2]-b[2])) > 16:
+            diff += 1
+ratio = diff / (shot.width * shot.height)
+print(f"{lang}: differing pixels {diff} ({ratio:.4%}), tolerance 0.5%")
+sys.exit(1 if ratio > 0.005 else 0)
+PY
+done
+exit "$fail"

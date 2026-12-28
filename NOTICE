@@ -1,0 +1,160 @@
+Strandcut
+Copyright (C) 2026 The Strandcut contributors
+
+Strandcut is free software licensed under the GNU Affero General
+Public License, version 3 or later (AGPL-3.0-or-later). See the
+LICENSE file for the full license text.
+
+Attribution and provenance
+--------------------------
+
+Strandcut is developed with reference to the public source code and
+documentation of Concat (https://github.com/jub0t/Concat), an
+open-source video editor by Jareer Abdullah, licensed under
+AGPL-3.0-or-later. The reference version consulted for the initial
+specification was Concat 0.2.15 (main branch).
+
+Where Strandcut reuses Concat code or structure, the original
+copyright and license notices are retained, and the combined work is
+distributed under AGPL-3.0-or-later with corresponding source made
+available, as that license requires. If a network-service version of
+Strandcut is offered in the future, its users must likewise be
+offered the corresponding source.
+
+Strandcut uses its own name and logo. "Concat" and the Concat logo
+are trademarks of their owner and are not licensed for use as
+Strandcut's branding; they are mentioned here only to state the
+project's provenance truthfully. Strandcut is not affiliated with or
+endorsed by the Concat project.
+
+Third-party components
+----------------------
+
+- FFmpeg (https://ffmpeg.org) is invoked as an external program
+  (ffmpeg/ffprobe subprocesses for probing, preview extraction,
+  proxy generation and export) in the default build, and linked as
+  libraries (libavformat, libavcodec, libavutil, libswscale,
+  libswresample) when built with the `libav` Cargo feature. FFmpeg
+  is licensed under the LGPL and/or GPL depending on build
+  configuration: the Windows BtbN win64-gpl-shared build
+  (https://github.com/BtbN/FFmpeg-Builds) is a GPL build, so
+  distributing Strandcut with those DLLs requires complying with
+  the GPL for the FFmpeg components, including making the
+  corresponding FFmpeg source available and preserving its
+  copyright/license notices; Strandcut itself is AGPL-3.0-or-later
+  as stated above. The exact FFmpeg build configuration and its
+  notices must be re-checked before each release. The Linux
+  tarball (docs/packaging-linux.md) bundles the Ubuntu 24.04
+  FFmpeg 6.1 shared libraries (libavcodec60, libavformat60,
+  libavutil58, libswscale7, libswresample4) and their transitive
+  codec libraries (including GPL libx264/libx265); that FFmpeg
+  build is GPL, and the corresponding source is available from
+  the Ubuntu source package for ffmpeg 6.1.1
+  (https://packages.ubuntu.com/source/noble/ffmpeg) and from
+  https://ffmpeg.org/releases/.
+- ffmpeg-the-third and ffmpeg-sys-the-third (the Rust bindings used
+  by the `libav` feature) are WTFPL licensed.
+- cpal (cross-platform audio output, `libav` feature) is
+  Apache-2.0 licensed.
+- Slint (https://slint.dev), the GUI toolkit used by strandcut-app,
+  is tri-licensed under GPL-3.0-only, the Slint Royalty-free License
+  2.0, or a commercial license. Strandcut elects the GPL-3.0-only
+  option for its use and distribution of Slint; the combined work is
+  distributed under AGPL-3.0-or-later as stated above. The
+  royalty-free and commercial options are not relied upon.
+- rfd (native file dialogs) is MIT licensed.
+- Lucide icons (https://lucide.dev): the SVG files vendored under
+  crates/strandcut-app/ui/icons/ are from the Lucide project,
+  ISC licensed (Copyright (c) 2026 Lucide Icons and Contributors),
+  with some icons derived from the Feather project under the MIT
+  license (Copyright (c) 2013-present Cole Bemis). The full license
+  text travels with the icons in
+  crates/strandcut-app/ui/icons/LICENSE. Only the icons actually
+  used by the UI are vendored; they are tinted at render time and
+  are not Concat's icon assets.
+- whisper.cpp (https://github.com/ggml-org/whisper.cpp), the local
+  speech-recognition engine invoked as the external `whisper-cli`
+  subprocess for auto-captions, is MIT licensed (Copyright (c)
+  2023-2026 The ggml authors). It is not linked into Strandcut;
+  release bundles ship the binary beside the executable with
+  its license notice (LICENSE-whisper.cpp in the Linux
+  tarball).
+- OpenAI Whisper model weights (https://github.com/openai/whisper)
+  are MIT licensed (Copyright (c) 2022 OpenAI). Strandcut does
+  not bundle or redistribute the weights: quantized ggml
+  conversions hosted by the whisper.cpp project on Hugging Face
+  (ggerganov/whisper.cpp) are downloaded by the user, after
+  explicit confirmation, into the per-user data directory and
+  verified against pinned SHA-256 hashes. See docs/ai.md.
+- ureq (HTTPS model downloads) is MIT OR Apache-2.0; its rustls
+  TLS stack is Apache-2.0 / MIT / ISC licensed. The bundled
+  webpki-roots CA certificate data is CDLA-Permissive-2.0
+  (verified by cargo-deny, 2026-12-28; see deny.toml).
+- ort (https://github.com/pykeio/ort), the Rust ONNX Runtime
+  bindings used for MODNet background removal and
+  Real-ESRGAN upscaling, is MIT OR
+  Apache-2.0 licensed. It is built with load-dynamic only:
+  no ONNX Runtime binaries are downloaded at build time or
+  bundled by the crate.
+- ONNX Runtime (https://github.com/microsoft/onnxruntime),
+  the inference engine loaded dynamically at runtime for
+  background removal and upscaling, is MIT licensed (Copyright (c)
+  Microsoft Corporation). Release bundles ship the shared
+  library (from the sherpa-onnx archive) with this notice.
+- sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx), the
+  speech engine invoked as external subprocesses
+  (`sherpa-onnx-offline-tts` for Kokoro voiceover,
+  `sherpa-onnx-offline-denoiser` for DPDFNet denoise), is
+  Apache-2.0 licensed. It is not linked into Strandcut;
+  release bundles ship the binaries (and their ONNX Runtime
+  library) beside the executable with license notices.
+- Kokoro-82M v1.1-zh model weights (hexgrad,
+  https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) are
+  Apache-2.0 licensed, as is the sherpa-onnx int8 ONNX
+  packaging (csukuangfj/kokoro-int8-multi-lang-v1_1) the user
+  downloads after explicit confirmation (SHA-256 verified,
+  never bundled). Voice embeddings are part of that package.
+- DPDFNet model weights (Ceva-IP,
+  https://huggingface.co/Ceva-IP/DPDFNet) are Apache-2.0
+  licensed; the ONNX export is downloaded by the user from
+  the sherpa-onnx release host after explicit confirmation
+  (SHA-256 verified, never bundled).
+- MODNet model weights (Zhanghan Ke et al.,
+  https://github.com/ZHKKKe/MODNet; code, models and demos
+  Apache-2.0) in the ONNX export by Xenova
+  (https://huggingface.co/Xenova/modnet, Apache-2.0) are
+  downloaded by the user after explicit confirmation
+  (SHA-256 verified, never bundled).
+- Real-ESRGAN model weights (Xintao Wang et al.,
+  https://github.com/xinntao/Real-ESRGAN; code and weights
+  BSD-3-Clause, Copyright (c) 2021 Xintao Wang) in the
+  realesr-general-x4v3 ONNX export re-hosted by Heliosoph
+  (https://huggingface.co/Heliosoph/realesrgan-onnx,
+  BSD-3-Clause) are downloaded by the user after explicit
+  confirmation (SHA-256 verified, never bundled). The
+  upstream project publishes PyTorch checkpoints only;
+  the ONNX file is a third-party format conversion of
+  those weights and carries the same license.
+- Video stabilization invokes FFmpeg's vidstabdetect /
+  vidstabtransform filters, which wrap libvidstab
+  (https://github.com/georgmartius/vid.stab; GPL-2.0-or-
+  later in the 1.1.x releases current FFmpeg builds ship,
+  upstream master since relicensed LGPL-2.1-or-later). Strandcut does not link libvidstab; it drives
+  the external ffmpeg binary, whose GPL build (e.g. BtbN
+  win64-gpl, --enable-gpl --enable-libvidstab) is
+  distributed under the GPL with its own notices, as
+  already required for the libx264/libx265 encoders
+  below. GPL-2.0-or-later is compatible with this
+  project's AGPL-3.0-or-later distribution.
+- Other Rust crate dependencies (serde, serde_json, and their
+  transitive dependencies) are MIT / Apache-2.0 or similarly
+  permissive licensed; see Cargo.lock. Re-check the full dependency
+  license set before each release.
+
+The software video encoders reached through FFmpeg carry their own
+licenses: libx264 and libx265 are GPL-2.0-or-later; libsvtav1
+(SVT-AV1) is BSD-3-Clause-Clear with the Alliance for Open Media
+patent license. No H.264, HEVC, AAC or other media-format patent
+rights are granted by the above licenses (HEVC/H.264 patent-pool
+exposure in particular); codec patent exposure is assessed
+separately before any public or commercial release.

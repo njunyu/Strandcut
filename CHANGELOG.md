@@ -1,0 +1,100 @@
+# 变更日志（Changelog）
+
+本文件记录 Strandcut 的重要变更，格式遵循
+[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [docs/release.md](docs/release.md) 的语义化版本策略。
+
+> **发布状态（如实说明）**：截至 2026-12-28，`0.1.0` **尚未
+> 发布**——无远程仓库、无发布产物、无 git tag。下文 `0.1.0`
+> 条目是按 git 历史回填的里程碑汇总（开发始于 2026-12-27），
+> 待首次发布时补上发布日期；在此之前所有变更都视为
+> Unreleased 的一部分。
+
+## [Unreleased]
+
+### 变更（Changed）
+
+- 项目改名为 **Strandcut**（曾用名 Scrubline，2026-12-28 定名）：
+  crate/二进制/项目扩展名（`.strandcut.json`）/环境变量
+  （`STRANDCUT_*`）/用户目录全套更名。兼容：旧
+  `.scrubline.json` 项目可打开、保存转新名；旧 `SCRUBLINE_*`
+  环境变量回退生效；仅旧用户目录存在时继续使用它（已下载
+  模型与偏好不失效）。
+
+### 新增（Added）
+
+- 工程规范文档与配置：贡献指南、安全策略、行为准则、发布与
+  隐私文档、ADR 决策记录、Issue/PR 模板、Dependabot 与
+  cargo-deny 配置（远程仓库相关项待建仓生效）。
+- Linux 发布包：`scripts/package-linux.sh` 产出
+  `strandcut-<version>-linux-x86_64.tar.gz`（libav 构建、
+  FFmpeg 库闭包与 AI 引擎随包、模型不打包、桌面集成文件、
+  SHA-256 校验和与 SBOM），干净环境跑通记录见
+  docs/packaging-linux.md；AppImage 后置（打包机无 FUSE）。
+
+## [0.1.0] - 未发布（Unreleased，里程碑回填）
+
+首个开发里程碑汇总，按提交顺序归纳（2026-12-27 起）：
+
+### 新增（Added）
+
+- **P0 骨架**：Rust workspace（core/media/export/cli 起步），
+  文档模型、类型化编辑命令与撤销/重做、媒体探测、ffmpeg
+  子进程拼接导出、CLI（`new`/`info`/`probe`/`export`）。
+  项目文件为 JSON（`.strandcut.json`，原子保存）。
+- **GUI 壳层**：Slint 应用（工具栏、预览、时间线
+  scrub/选中/分割/删除、播放、导出接线）。
+- **P0 编辑面**：波纹删除（同轨补齐、一步撤销）、标题
+  （预览叠加 + drawtext 烧录，CJK 字体自动发现）、
+  自动保存与崩溃恢复横幅。
+- **libav 真预览与音频**（`--features libav` 门控，默认关）：
+  进程内 libav 解码、帧精确取帧、cpal 音频输出、音频主时钟；
+  默认构建保留 ffmpeg 子进程过渡方案（双构建）。
+- **时间线横向滚动与拖动编辑**：拖动移动/跨轨、边缘裁剪、
+  吸附（播放头/片段首尾/0 点）、碰撞钳制、Esc 取消。
+- **解码线程 + 有界帧队列 + 代理**：解码移出 UI tick，
+  长边 >1920 素材后台生成代理、LRU 缓存、导出永远用原素材。
+- **多轨合成/混音 + libav 逐帧导出**：contain 适配、
+  alpha-over 合成、48kHz 混音软限幅、逐帧渲染编码 MP4
+  （进度/取消、硬件编码器探测框架、绝不静默替换）。
+- **画布与导出设置面板**：画布预设/自定义（偶数校验）、
+  导出分辨率档/CRF/编码器/音频码率，设置持久化进项目文件。
+- **P1 关键帧/转场/特效**：六条属性轨（归一化分数坐标、
+  线性+缓动插值）、交叉淡化/淡入淡出转场（重叠式占时）、
+  亮度/对比度/饱和度/模糊特效链；默认构建遇 P1 效果明确报错。
+- **中英文界面切换**：跟随系统默认、手动切换即时生效并持久化，
+  文案表双语同行 + 完整性单测。
+- **UI 布局结构对齐 Concat 工作区**：素材库/预览/属性三栏 +
+  时间线工具条，保留 Strandcut 品牌，图标换开源 Lucide。
+- **字幕轨、变速、HEVC/AV1 导出**：SRT/WebVTT 导入导出
+  （容错解析、样式剥离、重叠跳过计数）、烧录/内嵌 mov_text/
+  两者/不包含；恒定变速 0.25x–4x + 速度曲线、保调时间伸缩；
+  H.264/HEVC（`hvc1`）/AV1 编码格式选择。
+- **P2 本地 AI 自动字幕**：whisper.cpp 子进程、模型档位
+  tiny/base/small/large-v3-turbo，用户确认后官方源下载 +
+  SHA-256 校验、不打包；整时间线混音或选中片段识别，
+  字幕一步撤销。CLI `captions` / `models` 同管线。
+- **P2 本地 AI 配音/降噪/抠图**：Kokoro-82M v1.1-zh TTS
+  （sherpa-onnx，中英音色）、DPDFNet 降噪、MODNet 人像抠图
+  （ONNX Runtime 动态加载，alpha PNG/WebM），产物落轨/换源
+  一步撤销、原文件保留。
+- **P2 本地 AI 超分/视频稳定**：Real-ESRGAN general-x4v3
+  2x/4x 超分（分块羽化拼接）、FFmpeg vidstab 两遍稳定
+  （需 GPL 构建，缺失明确报错）。
+- **MCP 接口**：`strandcut mcp`（stdio JSON-RPC 2.0，
+  双时代协议 2026-07-28 + 旧版握手，自写薄协议层），
+  31 个工具覆盖项目/素材/时间线/导出/撤销/本地 AI；
+  单项目会话、串行处理、覆盖保护、绝不自动下载模型。
+- **UI 组件化与纯图标工具栏**：theme token / components /
+  panes 拆分，颜色字面量只许在 theme.slint
+  （`scripts/check-ui-tokens.sh` 守门），纯图标按钮双语
+  tooltip 兼无障碍标签。
+
+### 说明（Notes）
+
+- 目标平台 Windows x86_64 桌面；Windows 构建、CI 实跑、
+  真机与声卡行为、引擎二进制随包打包均**未验证**。
+- AI 模型权重不进仓库、不随包分发；中文自动字幕识别
+  未实测（中文 TTS 可懂度已用 whisper 回识别验证）。
+- 许可 AGPL-3.0-or-later；Slint 选 GPL-3.0-only 一档；
+  详见 [NOTICE](NOTICE)。

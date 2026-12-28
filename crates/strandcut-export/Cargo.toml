@@ -1,0 +1,23 @@
+[package]
+name = "strandcut-export"
+description = "Strandcut timeline export. P0 transitional implementation builds an ffmpeg subprocess command; later replaced by frame-by-frame rendering over linked libav* (see README)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Frame-by-frame multi-track export over linked libav* (see
+# strandcut-media). Default OFF: the subprocess concat exporter
+# in lib.rs is the default-build path.
+libav = ["dep:strandcut-media", "strandcut-media/libav", "dep:ffmpeg-the-third"]
+
+[dependencies]
+strandcut-core.workspace = true
+strandcut-media = { workspace = true, optional = true }
+# Same binding/minimal component set as strandcut-media (WTFPL).
+ffmpeg-the-third = { version = "6", optional = true, default-features = false, features = [
+    "format",
+    "software-scaling",
+    "software-resampling",
+] }

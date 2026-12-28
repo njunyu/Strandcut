@@ -1,0 +1,34 @@
+[package]
+name = "strandcut-media"
+description = "Strandcut media layer: probing and decoding. Default build shells out to ffprobe/ffmpeg (P0 transitional); the `libav` feature links libav* in-process via ffmpeg-the-third (spec sections 5, 6.2)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Linked libav* media layer: in-process probe + video/audio decoding
+# for real preview and audio playback. Requires FFmpeg development
+# libraries at build time (Linux: libav*-dev packages; Windows: BtbN
+# win64-gpl-shared unpacked and FFMPEG_DIR pointing at it, DLLs shipped
+# next to the executable). Default OFF so the skeleton builds anywhere
+# with only the ffmpeg/ffprobe binaries at runtime.
+libav = ["dep:ffmpeg-the-third"]
+
+[[example]]
+name = "decode_bench"
+required-features = ["libav"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+strandcut-core.workspace = true
+# Safe FFmpeg bindings, actively maintained fork of ffmpeg-next;
+# supports FFmpeg 5.1-9.0 (spec names this binding). Minimal component
+# set: no avdevice/avfilter/postproc. WTFPL licensed (see NOTICE);
+# the FFmpeg libraries themselves carry their own (L)GPL terms.
+ffmpeg-the-third = { version = "6", optional = true, default-features = false, features = [
+    "format",
+    "software-scaling",
+    "software-resampling",
+] }

@@ -1,0 +1,951 @@
+//! Document model: Project -> Timeline(s) -> Track(s) -> Clip(s),
+//! plus the project's media library. Mirrors the shape described in
+//! spec section 3 (multi-timeline project, untyped lanes with
+//! visible/muted switches, typed clips), reduced to the P0 subset.
+
+use serde::{Deserialize, Serialize};
+
+use crate::p1::ClipP1;
+use crate::{CoreError, Result};
+
+pub type MediaId = u64;
+pub type TimelineId = u64;
+pub type TrackId = u64;
+pub type ClipId = u64;
+
+/// Current on-disk project format version. Bump on breaking changes and
+/// migrate in `project_io::migrate_project`. Policy: docs/project-format.md.
+/// Version 0 means "pre-versioning" (field absent) and is migrated on load.
+pub const PROJECT_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Video,
+    Audio,
+    Image,
+}
+
+/// One imported source file. `path` is stored as given (relative paths
+/// stay relative) so projects remain portable across machines/drives;
+/// a missing source file must not prevent opening the project
+/// (spec 4.1), so probe metadata is all optional.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaItem {
+    pub id: MediaId,
+    pub path: String,
+    pub kind: MediaKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipKind {
+    Video,
+    Audio,
+    Image,
+    /// Title/text clip (P0 includes basic titles; styling grows in P1).
+    Text,
+    /// Subtitle cue clip on the dedicated Subtitles track:
+    /// bottom-centred readable style, imported/exported as
+    /// SRT/WebVTT, burned in or embedded (mov_text) on export.
+    Subtitle,
+}
+
+/// Horizontal alignment of a title within the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// Vertical anchor band of a title within the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleAnchor {
+    Top,
+    Center,
+    #[default]
+    Bottom,
+}
+
+/// Minimal, extensible title styling (P0). `font_size_px` is in
+/// timeline-resolution pixels; `color` is `#RRGGBB`. Font family,
+/// stroke/shadow and per-word styling arrive in P1 (spec 4.3), so
+/// every field carries a serde default for forward/backward
+/// compatibility of project files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    #[serde(default = "default_font_size_px")]
+    pub font_size_px: f64,
+    #[serde(default = "default_text_color")]
+    pub color: String,
+    #[serde(default)]
+    pub align: TextAlign,
+    #[serde(default)]
+    pub anchor: TitleAnchor,
+    /// Text outline width in canvas px (drawtext borderw).
+    /// Default 2 (the pre-subtitle hard-coded value, so old
+    /// projects render identically); subtitles use a heavier
+    /// outline for readability over bright frames.
+    #[serde(
+        default = "default_outline_px",
+        skip_serializing_if = "is_default_outline"
+    )]
+    pub outline_px: f64,
+    /// Semi-transparent dark box behind the text (drawtext
+    /// box=1). Subtitle default; titles default off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub box_background: bool,
+}
+
+fn default_outline_px() -> f64 {
+    2.0
+}
+
+fn is_default_outline(outline_px: &f64) -> bool {
+    *outline_px == 2.0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn default_font_size_px() -> f64 {
+    48.0
+}
+
+fn default_text_color() -> String {
+    "#FFFFFF".to_string()
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle {
+            font_size_px: default_font_size_px(),
+            color: default_text_color(),
+            align: TextAlign::default(),
+            anchor: TitleAnchor::default(),
+            outline_px: default_outline_px(),
+            box_background: false,
+        }
+    }
+}
+
+impl TextStyle {
+    /// Subtitle cue style: bottom-centred, smaller than a
+    /// title, heavy outline + dark box for readability.
+    pub fn subtitle_default() -> Self {
+        TextStyle {
+            font_size_px: 40.0,
+            color: "#FFFFFF".to_string(),
+            align: TextAlign::Center,
+            anchor: TitleAnchor::Bottom,
+            outline_px: 3.0,
+            box_background: true,
+        }
+    }
+}
+
+impl TextStyle {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !self.font_size_px.is_finite() || self.font_size_px < 6.0 || self.font_size_px > 512.0 {
+            return Err(CoreError::Invalid(format!(
+                "title font size {}px out of range 6..=512",
+                self.font_size_px
+            )));
+        }
+        if !self.outline_px.is_finite() || !(0.0..=16.0).contains(&self.outline_px) {
+            return Err(CoreError::Invalid(format!(
+                "text outline {}px out of range 0..=16",
+                self.outline_px
+            )));
+        }
+        let hex = self.color.strip_prefix('#').unwrap_or("");
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(CoreError::Invalid(format!(
+                "title color {:?} is not #RRGGBB",
+                self.color
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// A clip placed on a track. Times are seconds on the timeline;
+/// `source_in_secs` is the offset into the source media where playback
+/// starts, so trimming the head advances it instead of losing sync.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: ClipId,
+    pub kind: ClipKind,
+    /// Source media; `None` for generated clips such as titles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<MediaId>,
+    pub name: String,
+    pub start_secs: f64,
+    pub duration_secs: f64,
+    #[serde(default)]
+    pub source_in_secs: f64,
+    /// Title text for `ClipKind::Text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Title styling for `ClipKind::Text`; `None` means defaults.
+    /// Absent in project files written before titles landed, hence
+    /// the serde default (backward compatibility).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_style: Option<TextStyle>,
+    /// Layer opacity for compositing, 0.0 (invisible) ..= 1.0
+    /// (opaque). Absent in older project files, hence the serde
+    /// default; skipped on save when fully opaque so old files
+    /// round-trip unchanged.
+    #[serde(default = "default_opacity", skip_serializing_if = "is_opaque")]
+    pub opacity: f64,
+    /// P1 state: static volume, keyframes, effect chain,
+    /// transition-in. Flattened so fields sit at clip level in
+    /// JSON; all default/skip, so pre-P1 files load unchanged.
+    #[serde(default, flatten)]
+    pub p1: ClipP1,
+}
+
+fn default_opacity() -> f64 {
+    1.0
+}
+
+fn is_opaque(opacity: &f64) -> bool {
+    *opacity == 1.0
+}
+
+impl Clip {
+    /// A plain clip with default P1 state (tests, importers).
+    pub fn basic(id: ClipId, kind: ClipKind, start_secs: f64, duration_secs: f64) -> Self {
+        Clip {
+            id,
+            kind,
+            media_id: None,
+            name: String::new(),
+            start_secs,
+            duration_secs,
+            source_in_secs: 0.0,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: ClipP1::default(),
+        }
+    }
+
+    pub fn end_secs(&self) -> f64 {
+        self.start_secs + self.duration_secs
+    }
+
+    pub fn overlaps(&self, other: &Clip) -> bool {
+        self.start_secs < other.end_secs() && other.start_secs < self.end_secs()
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !self.start_secs.is_finite() || self.start_secs < 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "clip {} start must be finite and >= 0",
+                self.id
+            )));
+        }
+        if !self.duration_secs.is_finite() || self.duration_secs <= 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "clip {} duration must be finite and > 0",
+                self.id
+            )));
+        }
+        if !self.source_in_secs.is_finite() || self.source_in_secs < 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "clip {} source_in must be finite and >= 0",
+                self.id
+            )));
+        }
+        if !self.opacity.is_finite() || !(0.0..=1.0).contains(&self.opacity) {
+            return Err(CoreError::Invalid(format!(
+                "clip {} opacity {} out of range 0..=1",
+                self.id, self.opacity
+            )));
+        }
+        if let Some(style) = &self.text_style {
+            style.validate()?;
+        }
+        self.p1.validate(self.duration_secs)?;
+        Ok(())
+    }
+
+    /// Animatable properties evaluated at timeline time `t`
+    /// (keyframe curves over static values; see `p1` module).
+    pub fn evaluated_at(&self, t: f64) -> crate::p1::EvaluatedProps {
+        crate::p1::EvaluatedProps::evaluate(
+            &self.p1,
+            self.opacity,
+            self.start_secs,
+            self.duration_secs,
+            t,
+        )
+    }
+
+    /// Source-media time shown at timeline time `t`, honoring
+    /// clip speed (static + curve). Past the clip end (a
+    /// transition ghost handle) extrapolates at the end speed;
+    /// before the start at the start speed. Images/titles/
+    /// subtitles have no source; callers special-case them.
+    pub fn source_time_at(&self, t: f64) -> f64 {
+        let fraction = if self.duration_secs > 0.0 {
+            (t - self.start_secs) / self.duration_secs
+        } else {
+            0.0
+        };
+        if (0.0..=1.0).contains(&fraction) {
+            self.source_in_secs
+                + self
+                    .p1
+                    .source_offset_at_fraction(self.duration_secs, fraction)
+        } else if fraction > 1.0 {
+            self.source_in_secs
+                + self.p1.source_span_secs(self.duration_secs)
+                + (t - self.end_secs()) * self.p1.speed_at_fraction(1.0)
+        } else {
+            self.source_in_secs + (t - self.start_secs) * self.p1.speed_at_fraction(0.0)
+        }
+    }
+
+    /// Source seconds this clip consumes (speed integral).
+    pub fn source_span_secs(&self) -> f64 {
+        self.p1.source_span_secs(self.duration_secs)
+    }
+
+    /// Inverse of [`Clip::source_time_at`]: timeline time at
+    /// which source time `source_time` is shown.
+    pub fn timeline_time_at_source(&self, source_time: f64) -> f64 {
+        let fraction = self
+            .p1
+            .fraction_at_source_offset(self.duration_secs, source_time - self.source_in_secs);
+        self.start_secs + fraction * self.duration_secs
+    }
+
+    /// Effective title style (defaults when unset).
+    pub fn title_style(&self) -> TextStyle {
+        self.text_style.clone().unwrap_or_default()
+    }
+}
+
+/// An untyped editing lane: video, image, title and audio clips may be
+/// stacked on any track (spec section 3). Clips on one track must not
+/// overlap; layering is expressed by using more tracks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: TrackId,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Track {
+    pub fn new(id: TrackId, name: impl Into<String>) -> Self {
+        Track {
+            id,
+            name: name.into(),
+            visible: true,
+            muted: false,
+            clips: Vec::new(),
+        }
+    }
+
+    /// Clips sorted by timeline position (storage order is insertion
+    /// order; rendering/export always consume them sorted).
+    pub fn clips_sorted(&self) -> Vec<&Clip> {
+        let mut clips: Vec<&Clip> = self.clips.iter().collect();
+        clips.sort_by(|a, b| a.start_secs.total_cmp(&b.start_secs));
+        clips
+    }
+
+    pub fn check_no_overlap(&self, candidate: &Clip) -> Result<()> {
+        candidate.validate()?;
+        for other in &self.clips {
+            if other.id != candidate.id && candidate.overlaps(other) {
+                return Err(CoreError::Overlap {
+                    track_id: self.id,
+                    clip_id: candidate.id,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Timeline {
+    pub id: TimelineId,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+impl Timeline {
+    pub fn new(id: TimelineId, name: impl Into<String>, width: u32, height: u32, fps: f64) -> Self {
+        Timeline {
+            id,
+            name: name.into(),
+            width,
+            height,
+            fps,
+            tracks: Vec::new(),
+        }
+    }
+
+    /// End of the last clip across all tracks (0 for an empty timeline).
+    pub fn duration_secs(&self) -> f64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .map(|c| c.end_secs())
+            .fold(0.0, f64::max)
+    }
+
+    pub fn track(&self, track_id: TrackId) -> Result<&Track> {
+        self.tracks
+            .iter()
+            .find(|t| t.id == track_id)
+            .ok_or(CoreError::TrackNotFound(track_id))
+    }
+
+    pub fn track_mut(&mut self, track_id: TrackId) -> Result<&mut Track> {
+        self.tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or(CoreError::TrackNotFound(track_id))
+    }
+
+    /// Locate a clip anywhere on this timeline: (track_id, clip).
+    pub fn find_clip(&self, clip_id: ClipId) -> Result<(TrackId, &Clip)> {
+        for track in &self.tracks {
+            if let Some(clip) = track.clips.iter().find(|c| c.id == clip_id) {
+                return Ok((track.id, clip));
+            }
+        }
+        Err(CoreError::ClipNotFound(clip_id))
+    }
+}
+
+/// Canvas bounds shared by the GUI panel, the command layer and
+/// the exporters. Width/height must be EVEN: H.264 yuv420p cannot
+/// represent odd dimensions, so odd values are rejected at edit
+/// time instead of failing (or silently resizing) at export.
+pub const CANVAS_MIN_DIM: u32 = 16;
+pub const CANVAS_MAX_DIM: u32 = 7680;
+pub const CANVAS_MIN_FPS: f64 = 1.0;
+pub const CANVAS_MAX_FPS: f64 = 240.0;
+
+/// Validate a timeline canvas (width, height, fps).
+pub fn validate_canvas(width: u32, height: u32, fps: f64) -> Result<()> {
+    for (label, dim) in [("width", width), ("height", height)] {
+        if !(CANVAS_MIN_DIM..=CANVAS_MAX_DIM).contains(&dim) {
+            return Err(CoreError::Invalid(format!(
+                "canvas {label} {dim} out of range {CANVAS_MIN_DIM}..={CANVAS_MAX_DIM}"
+            )));
+        }
+        if dim % 2 != 0 {
+            return Err(CoreError::Invalid(format!(
+                "canvas {label} {dim} is odd; H.264 yuv420p needs even dimensions"
+            )));
+        }
+    }
+    if !fps.is_finite() || !(CANVAS_MIN_FPS..=CANVAS_MAX_FPS).contains(&fps) {
+        return Err(CoreError::Invalid(format!(
+            "canvas fps {fps} out of range {CANVAS_MIN_FPS}..={CANVAS_MAX_FPS}"
+        )));
+    }
+    Ok(())
+}
+
+/// Largest even dimension not exceeding `dim`, clamped to the
+/// canvas range. Used when matching the canvas to source media
+/// (which may be odd-sized, e.g. 1919x1079 screen captures).
+pub fn even_floor_dim(dim: u32) -> u32 {
+    (dim & !1).clamp(CANVAS_MIN_DIM, CANVAS_MAX_DIM)
+}
+
+/// Video codec for export. Software encoders: libx264 /
+/// libx265 / libsvtav1 (probed by name at export; a build
+/// without the encoder fails explicitly, never substitutes).
+/// CRF is stored once in x264 scale (12..=32) and mapped per
+/// codec (see `ExportPreferences::mapped_crf`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportCodec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl ExportCodec {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ExportCodec::H264 => "H.264",
+            ExportCodec::Hevc => "HEVC",
+            ExportCodec::Av1 => "AV1",
+        }
+    }
+
+    /// Rough relative file size vs H.264 at the same stored
+    /// CRF, for the export panel's labeled-rough estimate.
+    pub fn size_factor(&self) -> f64 {
+        match self {
+            ExportCodec::H264 => 1.0,
+            ExportCodec::Hevc => 0.55,
+            ExportCodec::Av1 => 0.45,
+        }
+    }
+}
+
+/// How subtitle-track cues are handled on video export.
+/// Default burn-in, so adding subtitles never silently drops
+/// them from the exported file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleExportMode {
+    None,
+    #[default]
+    Burn,
+    Embed,
+    Both,
+}
+
+impl SubtitleExportMode {
+    pub fn burns(&self) -> bool {
+        matches!(self, SubtitleExportMode::Burn | SubtitleExportMode::Both)
+    }
+    pub fn embeds(&self) -> bool {
+        matches!(self, SubtitleExportMode::Embed | SubtitleExportMode::Both)
+    }
+}
+
+/// Encoder choice for export. Hardware variants map to FFmpeg
+/// encoder names per codec; they are only honored by the
+/// libav exporter (the default-build subprocess exporter
+/// rejects them explicitly instead of silently substituting
+/// software).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportEncoder {
+    #[default]
+    Software,
+    Nvenc,
+    QuickSync,
+    Amf,
+}
+
+impl ExportEncoder {
+    /// FFmpeg encoder name for H.264 (historical default).
+    pub fn ffmpeg_name(&self) -> &'static str {
+        self.ffmpeg_name_for(ExportCodec::H264)
+    }
+
+    /// FFmpeg encoder name for a codec. AV1 software is
+    /// libsvtav1 (much faster than libaom at similar quality);
+    /// hardware AV1 names exist on recent GPUs/drivers and are
+    /// probed at export like the others.
+    pub fn ffmpeg_name_for(&self, codec: ExportCodec) -> &'static str {
+        match (self, codec) {
+            (ExportEncoder::Software, ExportCodec::H264) => "libx264",
+            (ExportEncoder::Software, ExportCodec::Hevc) => "libx265",
+            (ExportEncoder::Software, ExportCodec::Av1) => "libsvtav1",
+            (ExportEncoder::Nvenc, ExportCodec::H264) => "h264_nvenc",
+            (ExportEncoder::Nvenc, ExportCodec::Hevc) => "hevc_nvenc",
+            (ExportEncoder::Nvenc, ExportCodec::Av1) => "av1_nvenc",
+            (ExportEncoder::QuickSync, ExportCodec::H264) => "h264_qsv",
+            (ExportEncoder::QuickSync, ExportCodec::Hevc) => "hevc_qsv",
+            (ExportEncoder::QuickSync, ExportCodec::Av1) => "av1_qsv",
+            (ExportEncoder::Amf, ExportCodec::H264) => "h264_amf",
+            (ExportEncoder::Amf, ExportCodec::Hevc) => "hevc_amf",
+            (ExportEncoder::Amf, ExportCodec::Av1) => "av1_amf",
+        }
+    }
+}
+
+/// Export resolution tier. Tiers name the SHORT side target
+/// (720p = short side 720), so a portrait 1080x1920 canvas at the
+/// 720 tier exports 720x1280 and a square canvas exports square.
+/// Tiers never upscale beyond the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportResolution {
+    #[default]
+    Canvas,
+    P720,
+    P1080,
+    P2160,
+}
+
+impl ExportResolution {
+    /// Short-side pixel target, `None` for "follow the canvas".
+    pub fn short_side(&self) -> Option<u32> {
+        match self {
+            ExportResolution::Canvas => None,
+            ExportResolution::P720 => Some(720),
+            ExportResolution::P1080 => Some(1080),
+            ExportResolution::P2160 => Some(2160),
+        }
+    }
+}
+
+pub const EXPORT_CRF_MIN: u8 = 12;
+pub const EXPORT_CRF_MAX: u8 = 32;
+pub const EXPORT_AUDIO_KBPS_MIN: u32 = 32;
+pub const EXPORT_AUDIO_KBPS_MAX: u32 = 512;
+
+/// User-facing export settings, persisted in the project file so
+/// reopening a project restores the last-used export setup
+/// (per-project rather than app-global: a vertical short and a
+/// 4K master in the same library want different defaults).
+/// Absent in older project files, hence the serde default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportPreferences {
+    #[serde(default)]
+    pub resolution: ExportResolution,
+    /// `None` = follow the canvas frame rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    /// libx264 CRF (lower = better quality, larger file).
+    #[serde(default = "default_export_crf")]
+    pub crf: u8,
+    #[serde(default)]
+    pub encoder: ExportEncoder,
+    #[serde(default = "default_export_audio_kbps")]
+    pub audio_bitrate_kbps: u32,
+    /// Video codec (absent in older project files = H.264).
+    #[serde(default, skip_serializing_if = "is_h264")]
+    pub codec: ExportCodec,
+    /// Subtitle handling on export (absent = burn-in).
+    #[serde(default, skip_serializing_if = "is_burn")]
+    pub subtitles: SubtitleExportMode,
+}
+
+fn is_h264(codec: &ExportCodec) -> bool {
+    *codec == ExportCodec::H264
+}
+
+fn is_burn(mode: &SubtitleExportMode) -> bool {
+    *mode == SubtitleExportMode::Burn
+}
+
+fn default_export_crf() -> u8 {
+    18
+}
+
+fn default_export_audio_kbps() -> u32 {
+    160
+}
+
+impl Default for ExportPreferences {
+    fn default() -> Self {
+        ExportPreferences {
+            resolution: ExportResolution::Canvas,
+            fps: None,
+            crf: default_export_crf(),
+            encoder: ExportEncoder::Software,
+            audio_bitrate_kbps: default_export_audio_kbps(),
+            codec: ExportCodec::H264,
+            subtitles: SubtitleExportMode::Burn,
+        }
+    }
+}
+
+impl ExportPreferences {
+    pub fn validate(&self) -> Result<()> {
+        if !(EXPORT_CRF_MIN..=EXPORT_CRF_MAX).contains(&self.crf) {
+            return Err(CoreError::Invalid(format!(
+                "export CRF {} out of range {EXPORT_CRF_MIN}..={EXPORT_CRF_MAX}",
+                self.crf
+            )));
+        }
+        if !(EXPORT_AUDIO_KBPS_MIN..=EXPORT_AUDIO_KBPS_MAX).contains(&self.audio_bitrate_kbps) {
+            return Err(CoreError::Invalid(format!(
+                "export audio bitrate {}kbps out of range \
+                 {EXPORT_AUDIO_KBPS_MIN}..={EXPORT_AUDIO_KBPS_MAX}",
+                self.audio_bitrate_kbps
+            )));
+        }
+        if let Some(fps) = self.fps {
+            if !fps.is_finite() || !(CANVAS_MIN_FPS..=CANVAS_MAX_FPS).contains(&fps) {
+                return Err(CoreError::Invalid(format!(
+                    "export fps {fps} out of range {CANVAS_MIN_FPS}..={CANVAS_MAX_FPS}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Output dimensions for a canvas: tier scaling keeps the
+    /// canvas aspect, rounds to even, never upscales.
+    pub fn resolved_dimensions(&self, canvas_w: u32, canvas_h: u32) -> (u32, u32) {
+        let Some(short) = self.resolution.short_side() else {
+            return (canvas_w, canvas_h);
+        };
+        let canvas_short = canvas_w.min(canvas_h);
+        if canvas_short <= short {
+            return (canvas_w, canvas_h);
+        }
+        let scale = short as f64 / canvas_short as f64;
+        let even = |dim: u32| -> u32 {
+            let scaled = (dim as f64 * scale).round() as u32;
+            (scaled & !1).max(CANVAS_MIN_DIM)
+        };
+        (even(canvas_w), even(canvas_h))
+    }
+
+    /// Stored CRF (x264 scale 12..=32) mapped to the selected
+    /// codec's encoder CRF: x265 uses the same scale; SVT-AV1
+    /// CRF runs higher for equivalent quality (0..=63), mapped
+    /// +12 (so the default 18 becomes 30, a sane AV1 quality).
+    pub fn mapped_crf(&self) -> u8 {
+        match self.codec {
+            ExportCodec::H264 | ExportCodec::Hevc => self.crf,
+            ExportCodec::Av1 => self.crf + 12,
+        }
+    }
+
+    /// Output frame rate for a canvas frame rate.
+    pub fn resolved_fps(&self, canvas_fps: f64) -> f64 {
+        self.fps.unwrap_or(canvas_fps)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    /// Absent in pre-versioning files; defaults to 0 and is migrated
+    /// to [`PROJECT_FORMAT_VERSION`] on load.
+    #[serde(default)]
+    pub format_version: u32,
+    pub name: String,
+    #[serde(default)]
+    pub media: Vec<MediaItem>,
+    #[serde(default)]
+    pub timelines: Vec<Timeline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_timeline_id: Option<TimelineId>,
+    /// Monotonic id source shared by all entity kinds; persisted so ids
+    /// stay unique across save/load.
+    #[serde(default)]
+    pub next_id: u64,
+    /// Last-used export settings. Absent in project files written
+    /// before the export-settings panel; skipped on save when
+    /// default so untouched projects round-trip unchanged.
+    #[serde(default, skip_serializing_if = "ExportPreferences::is_default")]
+    pub export_settings: ExportPreferences,
+}
+
+impl ExportPreferences {
+    fn is_default(&self) -> bool {
+        *self == ExportPreferences::default()
+    }
+}
+
+impl Project {
+    /// A new project with one 1920x1080 @ 30fps timeline holding a
+    /// single empty track — the smallest useful starting point.
+    pub fn new(name: impl Into<String>) -> Self {
+        let mut project = Project {
+            format_version: PROJECT_FORMAT_VERSION,
+            name: name.into(),
+            media: Vec::new(),
+            timelines: Vec::new(),
+            active_timeline_id: None,
+            next_id: 1,
+            export_settings: ExportPreferences::default(),
+        };
+        let timeline_id = project.alloc_id();
+        let track_id = project.alloc_id();
+        let mut timeline = Timeline::new(timeline_id, "Timeline 1", 1920, 1080, 30.0);
+        timeline.tracks.push(Track::new(track_id, "Track 1"));
+        project.timelines.push(timeline);
+        project.active_timeline_id = Some(timeline_id);
+        project
+    }
+
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn timeline(&self, timeline_id: TimelineId) -> Result<&Timeline> {
+        self.timelines
+            .iter()
+            .find(|t| t.id == timeline_id)
+            .ok_or(CoreError::TimelineNotFound(timeline_id))
+    }
+
+    pub fn timeline_mut(&mut self, timeline_id: TimelineId) -> Result<&mut Timeline> {
+        self.timelines
+            .iter_mut()
+            .find(|t| t.id == timeline_id)
+            .ok_or(CoreError::TimelineNotFound(timeline_id))
+    }
+
+    pub fn active_timeline(&self) -> Result<&Timeline> {
+        let id = self
+            .active_timeline_id
+            .ok_or_else(|| CoreError::Invalid("project has no active timeline".into()))?;
+        self.timeline(id)
+    }
+
+    pub fn media_item(&self, media_id: MediaId) -> Result<&MediaItem> {
+        self.media
+            .iter()
+            .find(|m| m.id == media_id)
+            .ok_or(CoreError::MediaNotFound(media_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_validation_rejects_odd_and_out_of_range() {
+        assert!(validate_canvas(1920, 1080, 30.0).is_ok());
+        assert!(validate_canvas(1080, 1920, 29.97).is_ok());
+        // Odd dims: yuv420p cannot represent them.
+        assert!(validate_canvas(1919, 1080, 30.0).is_err());
+        assert!(validate_canvas(1920, 1079, 30.0).is_err());
+        assert!(validate_canvas(14, 1080, 30.0).is_err());
+        assert!(validate_canvas(7682, 1080, 30.0).is_err());
+        assert!(validate_canvas(1920, 1080, 0.0).is_err());
+        assert!(validate_canvas(1920, 1080, 241.0).is_err());
+        assert!(validate_canvas(1920, 1080, f64::NAN).is_err());
+    }
+
+    #[test]
+    fn even_floor_dim_for_media_matching() {
+        assert_eq!(even_floor_dim(1919), 1918);
+        assert_eq!(even_floor_dim(1920), 1920);
+        assert_eq!(even_floor_dim(1079), 1078);
+        assert_eq!(even_floor_dim(8), CANVAS_MIN_DIM);
+        assert_eq!(even_floor_dim(8000), CANVAS_MAX_DIM);
+    }
+
+    #[test]
+    fn export_resolution_tiers_keep_aspect_and_never_upscale() {
+        let prefs = |resolution| ExportPreferences {
+            resolution,
+            ..Default::default()
+        };
+        // Landscape.
+        assert_eq!(
+            prefs(ExportResolution::Canvas).resolved_dimensions(1920, 1080),
+            (1920, 1080)
+        );
+        assert_eq!(
+            prefs(ExportResolution::P720).resolved_dimensions(1920, 1080),
+            (1280, 720)
+        );
+        assert_eq!(
+            prefs(ExportResolution::P2160).resolved_dimensions(3840, 2160),
+            (3840, 2160)
+        );
+        // Portrait canvas at the 720 tier: short side 720.
+        assert_eq!(
+            prefs(ExportResolution::P720).resolved_dimensions(1080, 1920),
+            (720, 1280)
+        );
+        assert_eq!(
+            prefs(ExportResolution::P1080).resolved_dimensions(1080, 1920),
+            (1080, 1920)
+        );
+        // Square.
+        assert_eq!(
+            prefs(ExportResolution::P720).resolved_dimensions(1080, 1080),
+            (720, 720)
+        );
+        // Never upscale a small canvas to a bigger tier.
+        assert_eq!(
+            prefs(ExportResolution::P1080).resolved_dimensions(1280, 720),
+            (1280, 720)
+        );
+        // Odd scaled results round to even (1366x768 -> 720 tier:
+        // 1366*720/768 = 1280.6 -> 1280).
+        assert_eq!(
+            prefs(ExportResolution::P720).resolved_dimensions(1366, 768),
+            (1280, 720)
+        );
+    }
+
+    #[test]
+    fn export_preferences_validation_and_fps_resolution() {
+        assert!(ExportPreferences::default().validate().is_ok());
+        let mut prefs = ExportPreferences::default();
+        assert_eq!(prefs.resolved_fps(30.0), 30.0);
+        prefs.fps = Some(24.0);
+        assert_eq!(prefs.resolved_fps(30.0), 24.0);
+        prefs.crf = 11;
+        assert!(prefs.validate().is_err());
+        prefs.crf = 33;
+        assert!(prefs.validate().is_err());
+        prefs.crf = 18;
+        prefs.audio_bitrate_kbps = 16;
+        assert!(prefs.validate().is_err());
+        prefs.audio_bitrate_kbps = 160;
+        prefs.fps = Some(0.0);
+        assert!(prefs.validate().is_err());
+    }
+
+    #[test]
+    fn old_project_json_without_export_settings_loads_with_defaults() {
+        // Project file as written before the export-settings panel.
+        let json = r#"{
+            "format_version": 1,
+            "name": "old",
+            "media": [],
+            "timelines": [{
+                "id": 1, "name": "Timeline 1",
+                "width": 1920, "height": 1080, "fps": 30.0,
+                "tracks": []
+            }],
+            "active_timeline_id": 1,
+            "next_id": 2
+        }"#;
+        let project: Project = serde_json::from_str(json).unwrap();
+        assert_eq!(project.export_settings, ExportPreferences::default());
+        // Default settings are skipped on save (round-trip stable).
+        let saved = serde_json::to_string(&project).unwrap();
+        assert!(!saved.contains("export_settings"), "{saved}");
+
+        // Non-default settings persist and reload.
+        let mut project = project;
+        project.export_settings = ExportPreferences {
+            resolution: ExportResolution::P720,
+            fps: Some(24.0),
+            crf: 24,
+            encoder: ExportEncoder::Nvenc,
+            audio_bitrate_kbps: 96,
+            codec: ExportCodec::Hevc,
+            subtitles: SubtitleExportMode::Both,
+        };
+        let saved = serde_json::to_string(&project).unwrap();
+        let back: Project = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.export_settings, project.export_settings);
+    }
+}

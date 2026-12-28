@@ -1,0 +1,104 @@
+# cargo-deny 配置：许可白名单 / 已知漏洞 / 重复版本 / 来源约束。
+#
+# 口径：Strandcut 以 AGPL-3.0-or-later 分发（见 LICENSE、NOTICE）。
+# 白名单只收与 AGPL-3.0-or-later 组合分发兼容的许可；每条注释
+# 来源（NOTICE 登记项或传递依赖的常见许可族）。新增许可种类
+# 必须同步登记 NOTICE 并在 PR 中说明来源（见 CONTRIBUTING）。
+# 本文件由协调者实跑 `cargo deny check` 验证；若实跑发现传递
+# 依赖带白名单外许可，先核实该依赖的实际许可与兼容性，再决定
+# 扩白名单（附来源注释）还是换依赖，不许无说明放行。
+#
+# 注意：FFmpeg / whisper-cli / sherpa-onnx / ONNX Runtime 等
+# 非 crate 组件不在 cargo-deny 射程内，其许可与分发义务见 NOTICE。
+
+[graph]
+# 覆盖 libav feature 的依赖（ffmpeg-the-third、cpal 等），
+# 否则默认构建查不到它们。
+all-features = true
+# 目标平台 Windows 优先，Linux 为开发/CI 平台；两者的
+# 平台专属传递依赖都要查。
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+
+[output]
+feature-depth = 1
+
+[advisories]
+# RustSec 数据库（默认源）。已知漏洞默认报错；
+# ignore 仅用于已评估且无修复版的个案，逐条写明理由与到期复查。
+db-urls = ["https://github.com/RustSec/advisory-db"]
+ignore = [
+    # RUSTSEC-2026-0724 (zbus <6 D-Bus unknown-header DoS): zbus is a
+    # Linux-only transitive dep via Slint/accesskit (a11y client, not
+    # a bus service); impact is losing the a11y connection. No fixed
+    # 5.x exists and accesskit_unix 0.24 pins zbus ^5. Revisit when
+    # Slint/accesskit move to zbus 6. Reviewed 2026-12-28.
+    { id = "RUSTSEC-2026-0724", reason = "Linux a11y client only; no fixed 5.x; revisit on zbus 6 via accesskit" },
+]
+# yanked 版本视为问题（锁定版本被撤回时显式暴露）。
+yanked = "deny"
+
+[licenses]
+# 无许可声明的 crate 默认即拒绝（cargo-deny 0.22 起 unlicensed 键已移除）。
+# 许可表达式中的 OR 分支：任一分支在白名单内即可
+# （如 MIT OR Apache-2.0）；AND 分支须全部在白名单内。
+allow = [
+    # 本项目自身与 Slint 选举档（NOTICE）：
+    "AGPL-3.0-or-later", # Strandcut 自身（workspace.package.license）
+    "GPL-3.0-only",      # Slint 三选一中本项目选举的一档（NOTICE）
+    "GPL-3.0-or-later",  # 与 AGPL-3.0 组合兼容的 copyleft 依赖
+    "GPL-2.0-or-later",  # 同上（如经 FFmpeg 侧引入的 GPL-2.0+ 组件口径）
+    "LGPL-2.1-or-later", # 同上（FFmpeg LGPL 构建口径，见 NOTICE）
+    "LGPL-3.0-or-later", # 同上
+    # NOTICE 登记的直接依赖许可：
+    "MIT",          # rfd、serde/serde_json 族、ort/ureq 的 MIT 分支等
+    "Apache-2.0",   # cpal、ureq/ort 的 Apache 分支、sherpa-onnx 口径等
+    "WTFPL",        # ffmpeg-the-third / ffmpeg-sys-the-third 绑定（NOTICE）
+    "ISC",          # Lucide 图标（非 crate，登记对照）与 rustls 栈部分 crate
+    "BSD-3-Clause", # Real-ESRGAN 权重（非 crate，登记对照）与部分传递依赖
+    # 传递依赖常见宽松许可族（与 AGPL 组合兼容）：
+    "BSD-2-Clause",
+    "Zlib",
+    "0BSD",
+    "MIT-0",
+    "Unlicense",
+    "CC0-1.0",
+    "BSL-1.0",                    # Boost Software License（部分传递依赖）
+    "Unicode-DFS-2016",           # ICU/unicode 族传递依赖
+    "Unicode-3.0",                # ICU/unicode 族新版许可标识
+    "Apache-2.0 WITH LLVM-exception", # 部分 LLVM 生态传递依赖
+    "CDLA-Permissive-2.0",        # webpki-roots CA 证书数据（ureq 传递依赖，宽松许可，2026-12-28 实跑核实）
+    "MPL-2.0",                    # 文件级 copyleft，与 AGPL 组合时保留其文件义务
+]
+# 个案例外（crate 级）：当前无。新增时逐条写明 crate、许可、
+# 核实来源与日期，例如：
+# exceptions = [{ allow = ["..."], name = "...", version = "*" }]
+exceptions = []
+# 私有/路径 crate（workspace 成员）不查注册表许可，
+# 其 license 字段已由 workspace.package 统一声明。
+[licenses.private]
+ignore = true
+
+[bans]
+# 重复版本（同一 crate 多个大版本并存）警告不拦截：
+# 传递依赖常不可避免，但要可见、逐步收敛。
+multiple-versions = "warn"
+# 通配符版本依赖警告（路径依赖除外）。
+wildcards = "warn"
+# 禁止名单：当前无。发现与 AGPL 不兼容或已弃用的 crate 时
+# 在此登记并注明替代方案。
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# 只许 crates.io 官方注册表；未知注册表/git 来源拒绝。
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# git 依赖占位：当前无 git 依赖。确需引入时逐条登记
+# 仓库 URL、钉死的 rev 与许可核实结果，并同步 NOTICE，
+# 例如：allow-git = ["https://github.com/<owner>/<repo>"]
+allow-git = []

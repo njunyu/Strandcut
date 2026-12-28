@@ -1,0 +1,55 @@
+# Bug 报告模板（待建仓后生效）
+name: Bug 报告（Bug report）
+description: 报告可复现的缺陷。安全漏洞请勿用此模板，见 SECURITY.md。
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告。请尽量用可公开的合成素材复现，不要附带私人素材。
+        安全漏洞不要开公开 Issue，按 SECURITY.md 报告。
+  - type: input
+    id: version
+    attributes:
+      label: 版本（Version）
+      description: 应用版本与构建类型（默认构建 / libav 构建）；开发构建请给 commit。
+      placeholder: "例如 0.1.0（libav 构建）/ commit abc1234"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台（Platform）
+      options:
+        - Windows x86_64
+        - Linux
+        - macOS
+        - 其他（请在下方说明）
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤（Steps to reproduce）
+      description: 从打开应用开始的最小步骤；涉及素材时说明格式/分辨率/时长，或附合成样本生成方式。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为（Expected behavior）
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为（Actual behavior）
+      description: 含状态栏/终端的完整错误信息原文（不要只贴截图里的半句）。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息（Additional context）
+      description: FFmpeg 版本（ffmpeg -version 首行）、是否使用代理/AI 功能、项目文件结构等。诊断信息不含素材内容，见 docs/privacy.md。

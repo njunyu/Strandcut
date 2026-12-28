@@ -1,0 +1,39 @@
+[package]
+name = "strandcut-app"
+description = "Strandcut desktop GUI shell (Slint): toolbar, single-track preview, timeline. Windows-first; builds on Linux for development."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Binary name: `strandcut-app` for now so it does not collide with the
+# CLI's `strandcut` binary in the same target directory during P0.
+# The shipped Windows product will rename the GUI executable to
+# `strandcut.exe` once the installer exists (spec section 6).
+[[bin]]
+name = "strandcut-app"
+path = "src/main.rs"
+
+[features]
+# Linked libav preview + audio playback (see strandcut-media).
+# Adds cpal for cross-platform audio output (WASAPI on Windows,
+# ALSA on Linux — needs libasound2-dev to build there).
+libav = ["strandcut-media/libav", "strandcut-export/libav", "dep:cpal"]
+
+[dependencies]
+strandcut-core.workspace = true
+strandcut-media.workspace = true
+strandcut-export.workspace = true
+strandcut-ai.workspace = true
+# Slint is tri-licensed (GPL-3.0-only / royalty-free / commercial).
+# Strandcut elects the GPL-3.0-only option; see NOTICE.
+slint = "1.19"
+# Native file dialogs: Win32 common dialogs on Windows (the P0 target),
+# xdg-desktop-portal on Linux. MIT licensed.
+rfd = "0.18"
+# Audio output for libav playback. Apache-2.0 (see NOTICE).
+cpal = { version = "0.16", optional = true }
+
+[build-dependencies]
+slint-build = "1.19"
+

@@ -1,0 +1,14 @@
+# CODEOWNERS（占位，待建仓 + 真实账号后生效）
+#
+# 现状：项目尚无远程仓库、维护者 GitHub 账号未定，本文件
+# 仅为占位，不产生任何审查指派。建仓后把下方占位符替换为
+# 真实账号（@用户名 或 @组织/团队），并按需细化路径归属；
+# 分支保护（要求 CODEOWNERS 审查等）同属待建仓定案。
+#
+# 建议的归属粒度（替换账号后启用）：
+# *                       @OWNER
+# /crates/strandcut-core/ @OWNER
+# /crates/strandcut-mcp/  @OWNER
+# /docs/                  @OWNER
+# /NOTICE                 @OWNER
+# /deny.toml              @OWNER

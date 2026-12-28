@@ -1,0 +1,154 @@
+// Preview monitor + transport tray (timecode leading,
+// play controls centre, duration + zoom trailing).
+import { Theme } from "../theme.slint";
+import { IconButton } from "../components/widgets.slint";
+
+export component PreviewPane inherits VerticalLayout {
+    in-out property <string> timecode;
+    in-out property <string> duration-label;
+    in-out property <bool> playing;
+    in-out property <image> preview-image;
+    in-out property <bool> has-preview;
+    in-out property <string> preview-label;
+    in-out property <bool> has-overlay;
+    in-out property <string> overlay-text;
+    in-out property <length> overlay-font-size;
+    in-out property <color> overlay-color;
+    in-out property <int> overlay-anchor;
+    in-out property <int> overlay-align;
+    in-out property <float> overlay-opacity;
+    in-out property <bool> has-subtitle-overlay;
+    in-out property <string> subtitle-overlay-text;
+    in-out property <length> subtitle-overlay-font-size;
+    in-out property <string> t-play;
+    in-out property <string> t-pause;
+    in-out property <string> t-fit;
+    in-out property <string> t-jump-start;
+    in-out property <string> t-jump-end;
+    in property <length> timeline-width;
+    in-out property <string> t-zoom-in;
+    in-out property <string> t-zoom-out;
+    callback play-pause();
+    callback zoom-in();
+    callback zoom-out();
+    callback fit-zoom(length);
+    callback jump-to-start();
+    callback jump-to-end();
+    horizontal-stretch: 1;
+    spacing: 4px;
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.preview-bg;
+        border-radius: 6px;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.preview-image;
+            image-fit: contain;
+            visible: root.has-preview;
+        }
+        Text {
+            text: root.preview-label;
+            color: Theme.text-muted;
+            font-size: 16px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            visible: !root.has-preview;
+        }
+        // Title overlay (anchor: 0 top / 1 center / 2 bottom)
+        if root.has-overlay: Text {
+            x: 24px;
+            width: parent.width - 48px;
+            y: root.overlay-anchor == 0
+                ? 28px
+                : root.overlay-anchor == 1
+                    ? (parent.height - self.height) / 2
+                    : parent.height - self.height - 48px;
+            text: root.overlay-text;
+            color: root.overlay-color;
+            font-size: root.overlay-font-size;
+            font-weight: 700;
+            horizontal-alignment: root.overlay-align == 0
+                ? left
+                : root.overlay-align == 2 ? right : center;
+            wrap: word-wrap;
+            opacity: root.overlay-opacity;
+        }
+        // Subtitle overlay (bottom-centre, dark box;
+        // same placement/style family as burn-in)
+        if root.has-subtitle-overlay: Rectangle {
+            x: 48px;
+            width: parent.width - 96px;
+            y: parent.height - self.height - 18px;
+            height: subtitle-text.height + 12px;
+            background: Theme.badge-bg;
+            border-radius: 4px;
+            subtitle-text := Text {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                text: root.subtitle-overlay-text;
+                color: Theme.text-primary;
+                font-size: root.subtitle-overlay-font-size;
+                font-weight: 700;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    // Transport: timecode leading, play controls
+    // centre, duration + zoom trailing.
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: root.timecode;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        IconButton {
+            icon: @image-url("../icons/skip-back.svg");
+            label: "";
+            accessible-label: root.t-jump-start;
+            clicked => { root.jump-to-start(); }
+        }
+        IconButton {
+            icon: root.playing
+                ? @image-url("../icons/pause.svg")
+                : @image-url("../icons/play.svg");
+            tooltip: (root.playing ? root.t-pause : root.t-play) + " (Space)";
+            primary: true;
+            clicked => { root.play-pause(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/skip-forward.svg");
+            label: "";
+            accessible-label: root.t-jump-end;
+            clicked => { root.jump-to-end(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.duration-label;
+            color: Theme.text-dim;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        IconButton {
+            icon: @image-url("../icons/zoom-out.svg");
+            label: "";
+            clicked => { root.zoom-out(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/zoom-in.svg");
+            label: "";
+            clicked => { root.zoom-in(); }
+        }
+        IconButton {
+            icon: @image-url("../icons/maximize-2.svg");
+            tooltip: root.t-fit;
+            clicked => { root.fit-zoom(root.timeline-width); }
+        }
+    }
+}

@@ -1,0 +1,471 @@
+// Inspector pane: selected-clip properties (title/subtitle
+// editor, opacity, speed, keyframes, transition, effects).
+import { Theme } from "../theme.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+import { IconButton, SliderRow, Panel } from "../components/widgets.slint";
+import { EffectView } from "../types.slint";
+
+export component InspectorPane inherits Panel {
+    in-out property <[EffectView]> effects;
+    in-out property <string> selected-label;
+    in-out property <bool> title-editor-visible;
+    in-out property <bool> title-editor-is-subtitle;
+    in-out property <string> title-text;
+    in-out property <int> title-font-size;
+    in-out property <int> title-color-index;
+    in-out property <int> title-anchor-index;
+    in-out property <bool> title-editing;
+    in-out property <bool> opacity-visible;
+    in-out property <float> opacity-value;
+    in-out property <bool> p1-visible;
+    in-out property <int> keyframe-property-index;
+    in-out property <float> scale-value;
+    in-out property <float> offset-x-value;
+    in-out property <float> offset-y-value;
+    in-out property <float> volume-value;
+    in-out property <bool> speed-visible;
+    in-out property <float> speed-value;
+    in-out property <int> transition-index;
+    in-out property <float> transition-duration;
+    in-out property <string> t-delete;
+    in-out property <string> t-opacity;
+    in-out property <string> t-title-label;
+    in-out property <string> t-subtitle-label;
+    in-out property <string> t-subtitle-placeholder;
+    in-out property <string> t-apply-subtitle;
+    in-out property <string> t-title-placeholder;
+    in-out property <string> t-size;
+    in-out property <string> t-color-white;
+    in-out property <string> t-color-yellow;
+    in-out property <string> t-color-black;
+    in-out property <string> t-color-red;
+    in-out property <string> t-color-cyan;
+    in-out property <string> t-anchor-top;
+    in-out property <string> t-anchor-center;
+    in-out property <string> t-anchor-bottom;
+    in-out property <string> t-apply-title;
+    in-out property <string> t-keyframes;
+    in-out property <string> t-prop-opacity;
+    in-out property <string> t-prop-scale;
+    in-out property <string> t-prop-offset-x;
+    in-out property <string> t-prop-offset-y;
+    in-out property <string> t-prop-volume;
+    in-out property <string> t-prop-speed;
+    in-out property <string> t-speed;
+    in-out property <string> t-speed-note;
+    in-out property <string> t-add-keyframe;
+    in-out property <string> t-delete-keyframe;
+    in-out property <string> t-scale;
+    in-out property <string> t-volume;
+    in-out property <string> t-transition;
+    in-out property <string> t-transition-none;
+    in-out property <string> t-transition-crossfade;
+    in-out property <string> t-transition-dip;
+    in-out property <string> t-effects;
+    in-out property <string> t-add-brightness;
+    in-out property <string> t-add-contrast;
+    in-out property <string> t-add-saturation;
+    in-out property <string> t-add-blur;
+    in-out property <string> t-inspector;
+    in-out property <string> t-inspector-empty;
+    callback set-opacity(float);
+    callback set-property(int, float);
+    callback add-keyframe(int);
+    callback delete-keyframe(int);
+    callback set-transition(int, float);
+    callback add-effect(int);
+    callback set-effect-value(int, float);
+    callback toggle-effect(int, bool);
+    callback remove-effect(int);
+    callback set-speed(float);
+    callback apply-title(string, int, int, int);
+    width: 284px;
+    background: Theme.bg-pane;
+    border-radius: 6px;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../icons/settings.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.text-secondary;
+                }
+            }
+            Text {
+                text: root.t-inspector;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.selected-label;
+            color: Theme.text-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if !root.p1-visible && !root.title-editor-visible: Text {
+            text: root.t-inspector-empty;
+            color: Theme.text-faint;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                width: parent.width;
+                spacing: 8px;
+                alignment: start;
+
+                // Title editor (selected title clip)
+                if root.title-editor-visible: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.title-editor-is-subtitle
+                            ? root.t-subtitle-label : root.t-title-label;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                    }
+                    title-input := LineEdit {
+                        text <=> root.title-text;
+                        placeholder-text: root.title-editor-is-subtitle
+                            ? root.t-subtitle-placeholder
+                            : root.t-title-placeholder;
+                        changed has-focus => {
+                            root.title-editing = self.has-focus;
+                        }
+                        accepted => {
+                            root.apply-title(
+                                root.title-text,
+                                root.title-font-size,
+                                root.title-color-index,
+                                root.title-anchor-index);
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.t-size;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        SpinBox {
+                            minimum: 12;
+                            maximum: 200;
+                            value <=> root.title-font-size;
+                        }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: [root.t-color-white, root.t-color-yellow, root.t-color-black, root.t-color-red, root.t-color-cyan];
+                            current-index <=> root.title-color-index;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: [root.t-anchor-top, root.t-anchor-center, root.t-anchor-bottom];
+                            current-index <=> root.title-anchor-index;
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/check.svg");
+                            label: root.title-editor-is-subtitle
+                                ? root.t-apply-subtitle : root.t-apply-title;
+                            clicked => {
+                                root.apply-title(
+                                    root.title-text,
+                                    root.title-font-size,
+                                    root.title-color-index,
+                                    root.title-anchor-index);
+                            }
+                        }
+                    }
+                }
+
+                // Opacity (compositing)
+                                if root.opacity-visible: SliderRow {
+                                    label: root.t-opacity;
+                                    value-label: round(root.opacity-value * 100) + "%";
+                                    minimum: 0;
+                                    maximum: 1;
+                                    value: root.opacity-value;
+                                    changed(v) => { root.set-opacity(v); }
+                                }
+
+                // Constant speed (span-preserving;
+                // curve editing via Speed keyframes)
+                if root.speed-visible: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/gauge.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-secondary;
+                            }
+                        }
+                        Text {
+                            text: root.t-speed;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.speed-value.to-fixed(2) + "x";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Slider {
+                        minimum: 0.25;
+                        maximum: 4;
+                        step: 0.05;
+                        value: root.speed-value;
+                        changed value => { root.set-speed(self.value); }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "0.5x";
+                            horizontal-stretch: 1;
+                            clicked => { root.set-speed(0.5); }
+                        }
+                        Button {
+                            text: "1x";
+                            horizontal-stretch: 1;
+                            clicked => { root.set-speed(1.0); }
+                        }
+                        Button {
+                            text: "2x";
+                            horizontal-stretch: 1;
+                            clicked => { root.set-speed(2.0); }
+                        }
+                    }
+                    Text {
+                        text: root.t-speed-note;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // P1: keyframes / transform / volume
+                if root.p1-visible: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/diamond.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.accent-warn;
+                            }
+                        }
+                        Text {
+                            text: root.t-keyframes;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ComboBox {
+                        model: [root.t-prop-opacity, root.t-prop-scale, root.t-prop-offset-x, root.t-prop-offset-y, root.t-prop-volume, root.t-prop-speed];
+                        current-index <=> root.keyframe-property-index;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            label: root.t-add-keyframe;
+                            clicked => { root.add-keyframe(root.keyframe-property-index); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/trash.svg");
+                            label: root.t-delete-keyframe;
+                            clicked => { root.delete-keyframe(root.keyframe-property-index); }
+                        }
+                    }
+                    SliderRow {
+                                        label: root.t-scale;
+                                        minimum: 0.1;
+                                        maximum: 3;
+                                        value: root.scale-value;
+                                        changed(v) => { root.set-property(1, v); }
+                                    }
+                    SliderRow {
+                                        label: root.t-prop-offset-x;
+                                        minimum: -0.5;
+                                        maximum: 0.5;
+                                        value: root.offset-x-value;
+                                        changed(v) => { root.set-property(2, v); }
+                                    }
+                    SliderRow {
+                                        label: root.t-prop-offset-y;
+                                        minimum: -0.5;
+                                        maximum: 0.5;
+                                        value: root.offset-y-value;
+                                        changed(v) => { root.set-property(3, v); }
+                                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/volume-2.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-secondary;
+                            }
+                        }
+                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: 12px; }
+                    }
+                    Slider {
+                        minimum: 0;
+                        maximum: 2;
+                        value: root.volume-value;
+                        changed value => { root.set-property(4, self.value); }
+                    }
+                }
+
+                // Transition into the selected clip
+                if root.p1-visible: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/blend.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-secondary;
+                            }
+                        }
+                        Text {
+                            text: root.t-transition;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ComboBox {
+                        model: [root.t-transition-none, root.t-transition-crossfade, root.t-transition-dip];
+                        current-index: root.transition-index;
+                        selected => {
+                            root.set-transition(self.current-index, root.transition-duration);
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 0.1;
+                            maximum: 3;
+                            value: root.transition-duration;
+                            changed value => {
+                                root.transition-duration = self.value;
+                                if (root.transition-index > 0) {
+                                    root.set-transition(root.transition-index, self.value);
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.transition-duration.to-fixed(1) + "s";
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Effects chain
+                if root.p1-visible: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/sparkles.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-secondary;
+                            }
+                        }
+                        Text {
+                            text: root.t-effects;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            label: root.t-add-brightness;
+                            clicked => { root.add-effect(0); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            label: root.t-add-contrast;
+                            clicked => { root.add-effect(1); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            label: root.t-add-saturation;
+                            clicked => { root.add-effect(2); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            label: root.t-add-blur;
+                            clicked => { root.add-effect(3); }
+                        }
+                    }
+                    for effect[index] in root.effects: VerticalLayout {
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            CheckBox {
+                                text: effect.label;
+                                checked: effect.enabled;
+                                horizontal-stretch: 1;
+                                toggled => { root.toggle-effect(index, self.checked); }
+                            }
+                            IconButton {
+                                icon: @image-url("../icons/x.svg");
+                                label: "";
+                                clicked => { root.remove-effect(index); }
+                            }
+                        }
+                        Slider {
+                            minimum: effect.minimum;
+                            maximum: effect.maximum;
+                            value: effect.value;
+                            changed value => { root.set-effect-value(index, self.value); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

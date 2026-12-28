@@ -1,0 +1,143 @@
+// Title bar: pure-icon file actions left, project name +
+// save state centre-left (the only text), language / canvas /
+// export pure icons at the right edge (export distinguished
+// by the primary-button color). Grouping follows Concat's
+// title strip; icons are Lucide, tooltips bilingual + shortcut.
+import { Theme } from "../theme.slint";
+import { Separator, ToolButton } from "../components/widgets.slint";
+
+export component TitleBar inherits HorizontalLayout {
+    in-out property <string> project-label;
+    in-out property <string> canvas-label;
+    in-out property <bool> exporting;
+    in-out property <int> language-index;
+    in-out property <string> t-new;
+    in-out property <string> t-open;
+    in-out property <string> t-save;
+    in-out property <string> t-import-media;
+    in-out property <string> t-language;
+    in-out property <string> t-lang-system;
+    in-out property <string> t-canvas;
+    in-out property <string> t-export-mp4;
+    in-out property <string> t-cancel-export;
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback import-media();
+    callback set-language(int);
+    callback open-canvas-settings();
+    callback open-export-settings();
+    callback cancel-export();
+
+    padding: Theme.space-s;
+    spacing: Theme.space-s;
+    Text {
+        text: "Strandcut";
+        color: Theme.text-primary;
+        font-size: Theme.font-title;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Separator { }
+    ToolButton {
+        icon: @image-url("../icons/file-plus.svg");
+        tooltip: root.t-new;
+        clicked => { root.new-project(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/folder-open.svg");
+        tooltip: root.t-open;
+        clicked => { root.open-project(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/save.svg");
+        tooltip: root.t-save + " (Ctrl+S)";
+        clicked => { root.save-project(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/import.svg");
+        tooltip: root.t-import-media;
+        clicked => { root.import-media(); }
+    }
+    Separator { }
+    Text {
+        text: root.project-label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    ToolButton {
+        icon: @image-url("../icons/languages.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-language;
+        clicked => { lang-menu.show(); }
+        lang-menu := PopupWindow {
+            x: 0px;
+            y: root.height + 6px;
+            width: 160px;
+            height: 108px;
+            Rectangle {
+                background: Theme.bg-panel;
+                border-radius: Theme.radius-m;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: Theme.space-xs;
+                    spacing: 2px;
+                    for item[index] in [root.t-lang-system, "中文", "English"]: Rectangle {
+                        height: 30px;
+                        border-radius: Theme.radius-s;
+                        background: item-touch.has-hover
+                            ? Theme.bg-hover-strong : transparent;
+                        accessible-role: button;
+                        accessible-label: item;
+                        HorizontalLayout {
+                            padding-left: Theme.space-m;
+                            spacing: Theme.space-s;
+                            Text {
+                                text: root.language-index == index ? "✓" : "";
+                                color: Theme.accent-light;
+                                width: 14px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: item;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                        }
+                        item-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.language-index = index;
+                                root.set-language(index);
+                                lang-menu.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ToolButton {
+        icon: @image-url("../icons/frame.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-canvas + " " + root.canvas-label + "…";
+        clicked => { root.open-canvas-settings(); }
+    }
+    if root.exporting: ToolButton {
+        icon: @image-url("../icons/x.svg");
+        tooltip: root.t-cancel-export;
+        clicked => { root.cancel-export(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/download.svg");
+        tooltip-align-right: true;
+        tooltip: root.t-export-mp4;
+        primary: true;
+        clicked => { root.open-export-settings(); }
+    }
+}

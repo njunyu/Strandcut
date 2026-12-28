@@ -1,0 +1,16 @@
+[package]
+name = "strandcut-core"
+description = "Strandcut document model: project, timeline, tracks, clips, edit commands with undo/redo. No FFmpeg, no UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Already a runtime dependency; exposed to integration tests
+# (property/fuzz harnesses) without adding any new package.
+serde_json.workspace = true

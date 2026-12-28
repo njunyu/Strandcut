@@ -1,0 +1,204 @@
+// Timeline: track rows/headers, ruler, clip blocks,
+// keyframe markers, playhead, snap guide, scrollbar,
+// pointer surface. Geometry from Rust (geometry.rs).
+import { Theme } from "../theme.slint";
+import { ClipView, MarkerView, TrackView, TickView } from "../types.slint";
+
+export component TimelinePane inherits Rectangle {
+    in-out property <[ClipView]> clips;
+    in-out property <[MarkerView]> keyframe-markers;
+    in-out property <[TrackView]> tracks;
+    in-out property <[TickView]> ticks;
+    in-out property <length> playhead-x;
+    in-out property <length> timeline-height;
+    in-out property <bool> has-scrollbar;
+    in-out property <length> scrollbar-thumb-x;
+    in-out property <length> scrollbar-thumb-width;
+    in-out property <bool> has-snap-line;
+    in-out property <length> snap-line-x;
+    in-out property <int> timeline-cursor;
+    callback timeline-pointer-down(length, length, bool);
+    callback timeline-pointer-move(length, length, bool);
+    callback timeline-pointer-up(length, length, bool);
+    callback timeline-pointer-cancel();
+    callback timeline-scroll(length, length, bool, length);
+    callback timeline-resized(length);
+    height: root.timeline-height;
+    background: Theme.bg-pane;
+    clip: true;
+    changed width => {
+        root.timeline-resized(self.width);
+    }
+
+    // Track rows + headers
+    for track in root.tracks: Rectangle {
+        x: 96px;
+        y: track.y;
+        width: parent.width - 96px;
+        height: 44px;
+        background: Theme.bg-row;
+    }
+    for track in root.tracks: Text {
+        x: 8px;
+        y: track.y + 14px;
+        width: 84px;
+        text: track.label;
+        color: Theme.text-track;
+        font-size: 12px;
+        overflow: elide;
+    }
+
+    // Ruler ticks
+    for tick in root.ticks: Rectangle {
+        x: tick.x;
+        y: 14px;
+        width: 1px;
+        height: 8px;
+        background: Theme.border-strong;
+    }
+    for tick in root.ticks: Text {
+        x: tick.x + 3px;
+        y: 2px;
+        text: tick.label;
+        color: Theme.text-muted;
+        font-size: 11px;
+    }
+
+    // Clip blocks
+    for clip in root.clips: Rectangle {
+        x: clip.x;
+        y: clip.y;
+        width: clip.width;
+        height: 44px;
+        background: clip.is-subtitle
+            ? (clip.selected ? Theme.clip-subtitle-selected : Theme.clip-subtitle)
+            : clip.is-title
+                ? (clip.selected ? Theme.clip-title-selected : Theme.clip-title)
+                : (clip.selected ? Theme.primary : Theme.clip-media);
+        opacity: clip.dragging ? 0.75 : 1.0;
+        border-width: clip.dragging || clip.selected ? 2px : 1px;
+        border-color: clip.dragging
+            ? Theme.accent-warn
+            : clip.selected ? Theme.accent-light : Theme.clip-border;
+        border-radius: 4px;
+        Text {
+            x: 6px;
+            width: parent.width - 12px;
+            height: 100%;
+            text: clip.label;
+            color: Theme.text-primary;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if clip.transition-width > 0px: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: clip.transition-width;
+            height: 100%;
+            background: Theme.transition-band;
+            border-radius: 4px;
+        }
+        if clip.proxy-badge != "": Rectangle {
+            x: parent.width - self.width - 4px;
+            y: 3px;
+            width: badge-text.width + 10px;
+            height: 16px;
+            background: Theme.badge-bg;
+            border-radius: 3px;
+            badge-text := Text {
+                x: 5px;
+                text: clip.proxy-badge;
+                color: Theme.accent-warn;
+                font-size: 10px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Keyframe markers (diamonds at clip bottom)
+    for marker in root.keyframe-markers: Text {
+        x: marker.x - 5px;
+        y: marker.y;
+        text: "◆";
+        color: Theme.accent-warn;
+        font-size: 10px;
+    }
+
+    // Playhead
+    Rectangle {
+        x: root.playhead-x - 1px;
+        y: 0px;
+        width: 2px;
+        height: parent.height;
+        background: Theme.playhead;
+    }
+    Rectangle {
+        x: root.playhead-x - 6px;
+        y: 0px;
+        width: 12px;
+        height: 12px;
+        background: Theme.playhead;
+        border-radius: 2px;
+    }
+
+    // Snap guide line (while dragging)
+    if root.has-snap-line: Rectangle {
+        x: root.snap-line-x - 1px;
+        y: 0px;
+        width: 2px;
+        height: parent.height;
+        background: Theme.accent-warn;
+    }
+
+    // Horizontal scrollbar (thumb geometry from Rust)
+    if root.has-scrollbar: Rectangle {
+        x: 96px;
+        y: parent.height - 12px;
+        width: parent.width - 96px;
+        height: 12px;
+        background: Theme.scrollbar-bg;
+    }
+    if root.has-scrollbar: Rectangle {
+        x: root.scrollbar-thumb-x;
+        y: parent.height - 10px;
+        width: root.scrollbar-thumb-width;
+        height: 8px;
+        background: Theme.border-strong;
+        border-radius: 4px;
+    }
+
+    // Scrub / select / drag surface (on top, transparent).
+    // The bottom 12px is the scrollbar strip when shown;
+    // Rust decides from y whether a press grabs the
+    // thumb or the timeline.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: root.timeline-cursor == 1
+            ? ew-resize
+            : root.timeline-cursor == 2 ? grabbing : default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.timeline-pointer-down(
+                    self.mouse-x, self.mouse-y, event.modifiers.alt);
+            } else if (event.kind == PointerEventKind.up) {
+                root.timeline-pointer-up(
+                    self.mouse-x, self.mouse-y, event.modifiers.alt);
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.timeline-pointer-cancel();
+            } else if (event.kind == PointerEventKind.move) {
+                // Fires for hover and drag alike; Rust
+                // tells them apart via its drag state.
+                root.timeline-pointer-move(
+                    self.mouse-x, self.mouse-y, event.modifiers.alt);
+            }
+        }
+        scroll-event(event) => {
+            root.timeline-scroll(
+                event.delta-x, event.delta-y,
+                event.modifiers.shift, root.width);
+            return accept;
+        }
+    }
+}
