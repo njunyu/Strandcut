@@ -12,6 +12,7 @@ pub type MediaId = u64;
 pub type TimelineId = u64;
 pub type TrackId = u64;
 pub type ClipId = u64;
+pub type MarkerId = u64;
 
 /// Current on-disk project format version. Bump on breaking changes and
 /// migrate in `project_io::migrate_project`. Policy: docs/project-format.md.
@@ -391,6 +392,81 @@ impl Track {
     }
 }
 
+/// Default marker color (`#RRGGBB`), the first palette entry.
+pub const MARKER_DEFAULT_COLOR: &str = "#FFCC00";
+/// Marker name length cap (characters); longer names are
+/// rejected at edit time instead of silently truncated.
+pub const MARKER_NAME_MAX_CHARS: usize = 120;
+
+/// A sequence-level marker (FilmCraft study #3): a named,
+/// colored point or span on the timeline ruler, independent of
+/// any clip. `duration_secs == 0` is a point marker; a positive
+/// duration renders as a span. Markers do not affect export.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    pub id: MarkerId,
+    pub time_secs: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub duration_secs: f64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_marker_color")]
+    pub color: String,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+fn default_marker_color() -> String {
+    MARKER_DEFAULT_COLOR.to_string()
+}
+
+impl Marker {
+    pub fn new(id: MarkerId, time_secs: f64) -> Self {
+        Marker {
+            id,
+            time_secs,
+            duration_secs: 0.0,
+            name: String::new(),
+            color: default_marker_color(),
+        }
+    }
+
+    pub fn end_secs(&self) -> f64 {
+        self.time_secs + self.duration_secs
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !self.time_secs.is_finite() || self.time_secs < 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "marker {} time must be finite and >= 0",
+                self.id
+            )));
+        }
+        if !self.duration_secs.is_finite() || self.duration_secs < 0.0 {
+            return Err(CoreError::Invalid(format!(
+                "marker {} duration must be finite and >= 0",
+                self.id
+            )));
+        }
+        if self.name.chars().count() > MARKER_NAME_MAX_CHARS {
+            return Err(CoreError::Invalid(format!(
+                "marker {} name exceeds {MARKER_NAME_MAX_CHARS} characters",
+                self.id
+            )));
+        }
+        let hex = self.color.strip_prefix('#').unwrap_or("");
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(CoreError::Invalid(format!(
+                "marker {} color {:?} is not #RRGGBB",
+                self.id, self.color
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timeline {
     pub id: TimelineId,
@@ -400,6 +476,12 @@ pub struct Timeline {
     pub fps: f64,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// Sequence markers, storage order is insertion order;
+    /// consumers sort by time. Absent in older project files,
+    /// hence the serde default; skipped on save when empty so
+    /// untouched projects round-trip unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
 }
 
 impl Timeline {
@@ -411,7 +493,44 @@ impl Timeline {
             height,
             fps,
             tracks: Vec::new(),
+            markers: Vec::new(),
         }
+    }
+
+    /// Markers sorted by time (then id, so equal-time markers
+    /// have a stable order for prev/next navigation).
+    pub fn markers_sorted(&self) -> Vec<&Marker> {
+        let mut markers: Vec<&Marker> = self.markers.iter().collect();
+        markers.sort_by(|a, b| {
+            a.time_secs
+                .total_cmp(&b.time_secs)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        markers
+    }
+
+    pub fn marker(&self, marker_id: MarkerId) -> Result<&Marker> {
+        self.markers
+            .iter()
+            .find(|m| m.id == marker_id)
+            .ok_or(CoreError::MarkerNotFound(marker_id))
+    }
+
+    /// Next marker strictly after `time_secs` (with a small
+    /// epsilon so sitting exactly on a marker jumps to the
+    /// following one), or `None` past the last marker.
+    pub fn next_marker_after(&self, time_secs: f64) -> Option<&Marker> {
+        self.markers_sorted()
+            .into_iter()
+            .find(|m| m.time_secs > time_secs + 1e-9)
+    }
+
+    /// Previous marker strictly before `time_secs`.
+    pub fn prev_marker_before(&self, time_secs: f64) -> Option<&Marker> {
+        self.markers_sorted()
+            .into_iter()
+            .rev()
+            .find(|m| m.time_secs < time_secs - 1e-9)
     }
 
     /// End of the last clip across all tracks (0 for an empty timeline).
@@ -947,5 +1066,50 @@ mod tests {
         let saved = serde_json::to_string(&project).unwrap();
         let back: Project = serde_json::from_str(&saved).unwrap();
         assert_eq!(back.export_settings, project.export_settings);
+    }
+    #[test]
+    fn old_project_json_without_markers_loads_and_round_trips() {
+        let json = r#"{
+            "format_version": 1,
+            "name": "old",
+            "media": [],
+            "timelines": [{
+                "id": 1, "name": "Timeline 1",
+                "width": 1920, "height": 1080, "fps": 30.0,
+                "tracks": []
+            }],
+            "active_timeline_id": 1,
+            "next_id": 2
+        }"#;
+        let project: Project = serde_json::from_str(json).unwrap();
+        assert!(project.timelines[0].markers.is_empty());
+        let saved = serde_json::to_string(&project).unwrap();
+        assert!(!saved.contains("markers"), "{saved}");
+
+        // Markers persist; a point marker omits duration, a
+        // bare marker (id+time only) loads with defaults.
+        let mut project = project;
+        project.timelines[0].markers.push(Marker {
+            id: 7,
+            time_secs: 1.25,
+            duration_secs: 2.0,
+            name: "章节".into(),
+            color: "#33CCFF".into(),
+        });
+        let saved = serde_json::to_string(&project).unwrap();
+        let back: Project = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.timelines[0].markers, project.timelines[0].markers);
+        let bare: Marker = serde_json::from_str(r#"{"id": 9, "time_secs": 3.0}"#).unwrap();
+        assert_eq!(bare.duration_secs, 0.0);
+        assert_eq!(bare.color, MARKER_DEFAULT_COLOR);
+        assert!(bare.name.is_empty());
+        // Validation: name cap and color shape.
+        let mut marker = Marker::new(1, 0.0);
+        marker.name = "x".repeat(MARKER_NAME_MAX_CHARS + 1);
+        assert!(marker.validate().is_err());
+        marker.name = "x".repeat(MARKER_NAME_MAX_CHARS);
+        assert!(marker.validate().is_ok());
+        marker.duration_secs = -0.5;
+        assert!(marker.validate().is_err());
     }
 }

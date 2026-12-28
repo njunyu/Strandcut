@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use strandcut_core::{
     load_project, parse_subtitles, save_project_atomic, serialize_subtitles, Clip, ClipId,
-    ClipKind, Command, Editor, ExportPreferences, MediaId, MediaItem, MediaKind, Project,
-    SubtitleCue, SubtitleFormat, TextStyle, TimelineId, Track, TrackId,
+    ClipKind, Command, Editor, ExportPreferences, Marker, MarkerId, MediaId, MediaItem, MediaKind,
+    Project, SubtitleCue, SubtitleFormat, TextStyle, TimelineId, Track, TrackId,
 };
 
 pub const TITLE_TRACK_NAME: &str = "Titles";
@@ -206,6 +206,7 @@ impl McpState {
                 },
                 "duration_secs": timeline.duration_secs(),
                 "track_count": timeline.tracks.len(),
+                "marker_count": timeline.markers.len(),
                 "clip_count": timeline.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
             },
             "export_settings": export_preferences_json(&project.export_settings),
@@ -296,6 +297,7 @@ impl McpState {
             "duration_secs": timeline.duration_secs(),
             "dirty": self.dirty,
             "tracks": tracks,
+            "markers": timeline.markers_sorted().iter().map(|m| marker_json(m)).collect::<Vec<_>>(),
         }))
     }
 
@@ -936,6 +938,98 @@ impl McpState {
         Ok(json!({ "canvas": { "width": width, "height": height, "fps": fps } }))
     }
 
+    // ---- markers (study #3) ----------------------------------
+
+    pub fn marker_list_json(&self) -> ToolResult {
+        let timeline = self
+            .project()?
+            .active_timeline()
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "markers": timeline.markers_sorted().iter().map(|m| marker_json(m)).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub fn marker_add(
+        &mut self,
+        time_secs: f64,
+        duration_secs: f64,
+        name: String,
+        color: String,
+    ) -> ToolResult {
+        let timeline_id = self.timeline_id()?;
+        let marker = Marker {
+            id: self.editor_mut()?.project.alloc_id(),
+            time_secs,
+            duration_secs,
+            name,
+            color,
+        };
+        let marker_id = marker.id;
+        self.execute(Command::AddMarker {
+            timeline_id,
+            marker,
+        })?;
+        Ok(json!({ "marker": self.marker_json_by_id(marker_id)?, "dirty": self.dirty }))
+    }
+
+    /// Partial update: `None` fields keep current values.
+    pub fn marker_update(
+        &mut self,
+        marker_id: MarkerId,
+        time_secs: Option<f64>,
+        duration_secs: Option<f64>,
+        name: Option<String>,
+        color: Option<String>,
+    ) -> ToolResult {
+        let timeline_id = self.timeline_id()?;
+        let old = self.find_marker(marker_id)?;
+        let mut new = old.clone();
+        if let Some(v) = time_secs {
+            new.time_secs = v;
+        }
+        if let Some(v) = duration_secs {
+            new.duration_secs = v;
+        }
+        if let Some(v) = name {
+            new.name = v;
+        }
+        if let Some(v) = color {
+            new.color = v;
+        }
+        if new != old {
+            self.execute(Command::UpdateMarker {
+                timeline_id,
+                old,
+                new,
+            })?;
+        }
+        Ok(json!({ "marker": self.marker_json_by_id(marker_id)?, "dirty": self.dirty }))
+    }
+
+    pub fn marker_delete(&mut self, marker_id: MarkerId) -> ToolResult {
+        let timeline_id = self.timeline_id()?;
+        let marker = self.find_marker(marker_id)?;
+        self.execute(Command::RemoveMarker {
+            timeline_id,
+            marker,
+        })?;
+        Ok(json!({ "deleted_marker_id": marker_id, "dirty": self.dirty }))
+    }
+
+    fn find_marker(&self, marker_id: MarkerId) -> Result<Marker, String> {
+        self.project()?
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .marker(marker_id)
+            .cloned()
+            .map_err(|e| format!("{e}; call marker_list to list current marker ids"))
+    }
+
+    fn marker_json_by_id(&self, marker_id: MarkerId) -> ToolResult {
+        Ok(marker_json(&self.find_marker(marker_id)?))
+    }
+
     pub fn undo(&mut self) -> ToolResult {
         let did = self.editor_mut()?.undo().map_err(|e| e.to_string())?;
         if did {
@@ -1126,6 +1220,17 @@ fn media_item_json(media: &MediaItem) -> Value {
         "duration_secs": media.duration_secs,
         "width": media.width,
         "height": media.height,
+    })
+}
+
+pub fn marker_json(marker: &Marker) -> Value {
+    json!({
+        "marker_id": marker.id,
+        "time_secs": marker.time_secs,
+        "duration_secs": marker.duration_secs,
+        "end_secs": marker.end_secs(),
+        "name": marker.name,
+        "color": marker.color,
     })
 }
 
@@ -1811,5 +1916,59 @@ mod tests {
                 None => std::env::remove_var(name),
             }
         }
+    }
+    #[test]
+    fn marker_tools_add_list_update_delete_undo() {
+        let mut state = state_with(Project::new("markers"));
+        let added = state
+            .marker_add(2.5, 1.0, "intro".into(), "#33CCFF".into())
+            .unwrap();
+        let marker_id = added["marker"]["marker_id"].as_u64().unwrap();
+        assert_eq!(added["marker"]["end_secs"], 3.5);
+        state
+            .marker_add(0.5, 0.0, String::new(), "#FFCC00".into())
+            .unwrap();
+        let list = state.marker_list_json().unwrap();
+        let markers = list["markers"].as_array().unwrap();
+        assert_eq!(markers.len(), 2);
+        assert_eq!(markers[0]["time_secs"], 0.5); // time-sorted
+                                                  // Snapshot + info carry markers too.
+        let snapshot = state.timeline_snapshot_json().unwrap();
+        assert_eq!(snapshot["markers"].as_array().unwrap().len(), 2);
+        assert_eq!(state.info_json().unwrap()["timeline"]["marker_count"], 2);
+        // Partial update keeps other fields; invalid color fails
+        // without an undo step.
+        let updated = state
+            .marker_update(marker_id, None, None, Some("opening".into()), None)
+            .unwrap();
+        assert_eq!(updated["marker"]["name"], "opening");
+        assert_eq!(updated["marker"]["time_secs"], 2.5);
+        assert!(state
+            .marker_update(marker_id, None, None, None, Some("red".into()))
+            .is_err());
+        assert!(state
+            .marker_update(999_999, None, None, None, None)
+            .is_err());
+        assert!(state
+            .marker_add(-1.0, 0.0, String::new(), "#FFCC00".into())
+            .is_err());
+        // Delete + undo restores.
+        state.marker_delete(marker_id).unwrap();
+        assert_eq!(
+            state.marker_list_json().unwrap()["markers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(state.marker_delete(marker_id).is_err());
+        state.undo().unwrap();
+        assert_eq!(
+            state.marker_list_json().unwrap()["markers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 }

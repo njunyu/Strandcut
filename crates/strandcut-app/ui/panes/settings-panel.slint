@@ -100,6 +100,11 @@ export component SettingsPanel inherits Rectangle {
     in-out property <string> t-sc-home-end;
     in-out property <string> t-sc-esc;
     in-out property <string> t-sc-alt-snap;
+    in-out property <string> t-sc-shuttle;
+    in-out property <string> t-sc-marker-add;
+    in-out property <string> t-sc-marker-nav;
+    in-out property <string> t-sc-ripple-trim;
+    in-out property <string> t-sc-nudge;
     callback set-language(int);
     // key: 0 snap, 1 click-seek, 2 proxy (bool as int 0/1)
     callback set-pref-bool(int, bool);
@@ -230,6 +235,11 @@ export component SettingsPanel inherits Rectangle {
                             ShortcutRow { keys: "Home / End"; action: root.t-sc-home-end; }
                             ShortcutRow { keys: "Esc"; action: root.t-sc-esc; }
                             ShortcutRow { keys: "Alt + drag"; action: root.t-sc-alt-snap; }
+                            ShortcutRow { keys: "J / K / L"; action: root.t-sc-shuttle; }
+                            ShortcutRow { keys: "M"; action: root.t-sc-marker-add; }
+                            ShortcutRow { keys: "Shift+M / Ctrl+Shift+M"; action: root.t-sc-marker-nav; }
+                            ShortcutRow { keys: "Q / W"; action: root.t-sc-ripple-trim; }
+                            ShortcutRow { keys: ", / ."; action: root.t-sc-nudge; }
                         }
 
                         if root.category == 3: VerticalLayout {

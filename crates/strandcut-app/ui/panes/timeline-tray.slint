@@ -19,6 +19,8 @@ export component TimelineTray inherits HorizontalLayout {
     in-out property <string> t-ripple-delete;
     in-out property <string> t-add-title;
     in-out property <string> t-add-subtitle;
+    in-out property <string> t-markers;
+    in-out property <string> t-history;
     in-out property <string> t-snap;
     in-out property <string> t-zoom-in;
     in-out property <string> t-zoom-out;
@@ -36,6 +38,8 @@ export component TimelineTray inherits HorizontalLayout {
     callback ripple-delete-clip();
     callback add-title();
     callback add-subtitle();
+    callback open-markers();
+    callback open-history();
     callback toggle-snap();
     callback zoom-in();
     callback zoom-out();
@@ -85,6 +89,17 @@ export component TimelineTray inherits HorizontalLayout {
         icon: @image-url("../icons/captions.svg");
         tooltip: root.t-add-subtitle;
         clicked => { root.add-subtitle(); root.select-section(5); }
+    }
+    Separator { }
+    ToolButton {
+        icon: @image-url("../icons/diamond.svg");
+        tooltip: root.t-markers + " (M)";
+        clicked => { root.open-markers(); }
+    }
+    ToolButton {
+        icon: @image-url("../icons/activity.svg");
+        tooltip: root.t-history;
+        clicked => { root.open-history(); }
     }
     Separator { }
     // Inspector-section tools: click shows the property group

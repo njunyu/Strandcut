@@ -2,13 +2,14 @@
 // keyframe markers, playhead, snap guide, scrollbar,
 // pointer surface. Geometry from Rust (geometry.rs).
 import { Theme } from "../theme.slint";
-import { ClipView, MarkerView, ThumbView, TrackView, TickView, WaveView } from "../types.slint";
+import { ClipView, MarkerView, SeqMarkerView, ThumbView, TrackView, TickView, WaveView } from "../types.slint";
 
 export component TimelinePane inherits Rectangle {
     in-out property <[ClipView]> clips;
     in-out property <[ThumbView]> thumbs;
     in-out property <[WaveView]> waves;
     in-out property <[MarkerView]> keyframe-markers;
+    in-out property <[SeqMarkerView]> seq-markers;
     in-out property <[TrackView]> tracks;
     in-out property <[TickView]> ticks;
     in-out property <length> playhead-x;
@@ -68,6 +69,37 @@ export component TimelinePane inherits Rectangle {
         text: tick.label;
         color: Theme.text-muted;
         font-size: 11px;
+    }
+
+    // Sequence markers on the ruler (study #3): colored flag
+    // at the marker time, translucent span bar for duration
+    // markers, name label to the right of the flag.
+    for marker in root.seq-markers: Rectangle {
+        x: marker.x;
+        y: 15px;
+        width: marker.width;
+        height: 6px;
+        background: marker.color;
+        opacity: 0.45;
+    }
+    for marker in root.seq-markers: Rectangle {
+        x: marker.x;
+        y: 1px;
+        width: 10px;
+        height: 12px;
+        background: marker.color;
+        border-radius: 2px;
+        border-width: marker.selected ? 2px : 0px;
+        border-color: Theme.text-primary;
+    }
+    for marker in root.seq-markers: Text {
+        x: marker.x + 12px;
+        y: 1px;
+        width: 140px;
+        text: marker.label;
+        color: Theme.text-secondary;
+        font-size: 11px;
+        overflow: elide;
     }
 
     // Clip blocks (base colour + border + waveform band

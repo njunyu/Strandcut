@@ -23,14 +23,15 @@ pub mod p1;
 mod project_io;
 pub mod subtitle;
 
-pub use command::{ClipMediaRef, ClipP1State, Command, Editor};
+pub use command::{ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry};
 pub use model::PROJECT_FORMAT_VERSION;
 pub use model::{
     even_floor_dim, validate_canvas, Clip, ClipId, ClipKind, ExportCodec, ExportEncoder,
-    ExportPreferences, ExportResolution, MediaId, MediaItem, MediaKind, Project,
+    ExportPreferences, ExportResolution, Marker, MarkerId, MediaId, MediaItem, MediaKind, Project,
     SubtitleExportMode, TextAlign, TextStyle, Timeline, TimelineId, TitleAnchor, Track, TrackId,
     CANVAS_MAX_DIM, CANVAS_MAX_FPS, CANVAS_MIN_DIM, CANVAS_MIN_FPS, EXPORT_AUDIO_KBPS_MAX,
-    EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX, EXPORT_CRF_MIN,
+    EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX, EXPORT_CRF_MIN, MARKER_DEFAULT_COLOR,
+    MARKER_NAME_MAX_CHARS,
 };
 pub use p1::{
     effective_transition, ClipKeyframes, ClipP1, Easing, Effect, EffectKind, EvaluatedProps,
@@ -53,6 +54,7 @@ pub enum CoreError {
     TrackNotFound(TrackId),
     ClipNotFound(ClipId),
     MediaNotFound(MediaId),
+    MarkerNotFound(MarkerId),
     /// A clip would overlap another clip on the same track.
     Overlap {
         track_id: TrackId,
@@ -71,6 +73,7 @@ impl fmt::Display for CoreError {
             CoreError::TrackNotFound(id) => write!(f, "track {id} not found"),
             CoreError::ClipNotFound(id) => write!(f, "clip {id} not found"),
             CoreError::MediaNotFound(id) => write!(f, "media item {id} not found"),
+            CoreError::MarkerNotFound(id) => write!(f, "marker {id} not found"),
             CoreError::Overlap { track_id, clip_id } => {
                 write!(
                     f,

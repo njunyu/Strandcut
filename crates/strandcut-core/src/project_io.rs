@@ -147,6 +147,12 @@ pub fn migrate_project(mut project: Project) -> Result<Project> {
                     .iter()
                     .flat_map(|track| track.clips.iter().map(|clip| clip.id))
             }))
+            .chain(
+                project
+                    .timelines
+                    .iter()
+                    .flat_map(|t| t.markers.iter().map(|marker| marker.id)),
+            )
             .max()
             .unwrap_or(0);
         if project.next_id <= max_id {

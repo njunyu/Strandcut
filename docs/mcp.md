@@ -128,7 +128,7 @@ strandcut mcp demo.strandcut.json    # 启动即打开已有项目
   annotations（`readOnlyHint` / `destructiveHint` 等），
   供客户端做确认策略。
 
-## 工具清单（31 个）
+## 工具清单（35 个）
 
 | 工具 | 作用 | 副作用/备注 |
 |---|---|---|
@@ -154,6 +154,10 @@ strandcut mcp demo.strandcut.json    # 启动即打开已有项目
 | `subtitles_import` | 导入 SRT/WebVTT | 一步撤销；重叠条目跳过计数 |
 | `subtitles_export` | 导出 SRT/WebVTT | 覆盖需 `overwrite` |
 | `export_video` | 同步导出 MP4 并返回产物路径/尺寸 | 参数同导出面板；见下 |
+| `marker_add` | 加序列标记（时间/时长/名称/颜色） | 可撤销；不影响导出 |
+| `marker_list` | 标记列表（按时间，稳定 marker_id） | 只读 |
+| `marker_update` | 改标记字段（部分更新） | 一步撤销 |
+| `marker_delete` | 删标记 | 可撤销 |
 | `history_undo` / `history_redo` | 撤销/重做一步 | — |
 | `ai_models_status` | 模型与引擎就绪状态 | 只读 |
 | `ai_auto_captions` | whisper.cpp 自动字幕落 Subtitles 轨 | 一步撤销；需模型+whisper-cli |

@@ -40,6 +40,7 @@ use strandcut_app::decode_thread::{DecodeEvent, DecodeThread};
 use strandcut_app::drag::{self, GrabZone};
 use strandcut_app::geometry;
 use strandcut_app::i18n::{self, Key, Lang, LangPref};
+use strandcut_app::playback::Shuttle;
 #[cfg(feature = "libav")]
 use strandcut_app::player::Player;
 use strandcut_app::preview::{FrameCache, FrameKey, ScrubDebouncer};
@@ -52,7 +53,8 @@ use strandcut_app::timeline_media::{
 };
 use strandcut_core::{
     parse_subtitles, serialize_subtitles, ClipId, ClipKind, ClipP1, EffectKind, KeyframeProperty,
-    MediaKind, SubtitleCue, SubtitleFormat, TextAlign, TextStyle, TitleAnchor, TransitionKind,
+    Marker, MarkerId, MediaKind, SubtitleCue, SubtitleFormat, TextAlign, TextStyle, TitleAnchor,
+    TransitionKind,
 };
 #[cfg(feature = "libav")]
 use strandcut_media::decode::RgbaFrame;
@@ -63,6 +65,12 @@ use strandcut_media::thumbs::{ThumbKey, ThumbSource, THUMB_MEMORY_CACHE_BYTES};
 
 /// Title color presets offered in the editor row (index = ComboBox).
 const TITLE_COLORS: [&str; 5] = ["#FFFFFF", "#FFCC00", "#000000", "#FF4444", "#33CCFF"];
+
+/// Marker color palette (index = marker panel ComboBox;
+/// labels are the bilingual color names).
+const MARKER_COLORS: [&str; 6] = [
+    "#FFCC00", "#FF4444", "#33CCFF", "#7AC74F", "#B388FF", "#FFFFFF",
+];
 
 slint::include_modules!();
 
@@ -144,6 +152,11 @@ struct AppState {
     #[cfg_attr(feature = "libav", allow(dead_code))]
     shown_frame: Option<FrameKey>,
     playing: bool,
+    /// J/K/L shuttle rate state (study #5). 1x forward runs
+    /// through the player (audio); other rates extract frames.
+    shuttle: Shuttle,
+    /// Marker selected in the marker panel / by navigation.
+    selected_marker: Option<MarkerId>,
     last_tick: Instant,
     /// libav playback engine, created on first play (feature libav).
     #[cfg(feature = "libav")]
@@ -295,6 +308,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_preview: None,
         shown_frame: None,
         playing: false,
+        shuttle: Shuttle::new(),
+        selected_marker: None,
         last_tick: Instant::now(),
         #[cfg(feature = "libav")]
         player: None,
@@ -400,20 +415,47 @@ fn main() -> Result<(), slint::PlatformError> {
     window.run()
 }
 
+/// libav player tick when a player exists; false in the
+/// default build / before first play.
+fn player_tick(window: &MainWindow, st: &mut AppState, now: Instant) -> bool {
+    #[cfg(feature = "libav")]
+    {
+        if st.playing && st.player.is_some() {
+            tick_player(window, st, now);
+            return true;
+        }
+    }
+    #[cfg(not(feature = "libav"))]
+    {
+        let _ = (window, st, now);
+    }
+    false
+}
+
 fn tick(window: &MainWindow, state: &Shared) {
     let mut st = state.borrow_mut();
     let now = Instant::now();
     let elapsed = now.duration_since(st.last_tick).as_secs_f64();
     st.last_tick = now;
 
-    #[cfg_attr(not(feature = "libav"), allow(unused_mut))]
-    let mut player_handled = false;
-    #[cfg(feature = "libav")]
-    if st.playing && st.player.is_some() {
-        tick_player(window, &mut st, now);
-        player_handled = true;
-    }
-    if player_handled {
+    // Shuttle extraction rates (study #5): the playhead moves
+    // at the shuttle rate and the preview follows by frame
+    // extraction (libav still workers / ffmpeg subprocess),
+    // reverse included. Audio is muted at these rates — the
+    // status line says so when the rate is set. 1x forward
+    // never takes this branch; it runs through the player.
+    if st.playing && st.shuttle.is_extraction_rate() {
+        let duration = st.session.duration_secs();
+        let playhead = st.session.playhead_secs;
+        let (position, hit_boundary) = st.shuttle.advance(playhead, elapsed, duration);
+        st.session.playhead_secs = position;
+        if hit_boundary {
+            st.playing = false;
+            window.set_playing(false);
+        }
+        follow_playhead(window, &mut st);
+        update_preview(window, &mut st);
+    } else if player_tick(window, &mut st, now) {
         // Player drove this tick.
     } else if st.playing {
         let duration = st.session.duration_secs();
@@ -1062,6 +1104,27 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_inspector_empty(t(Key::InspectorEmpty));
     window.set_t_jump_start(t(Key::JumpStart));
     window.set_t_jump_end(t(Key::JumpEnd));
+    window.set_t_sc_shuttle(t(Key::ScShuttle));
+    window.set_t_sc_marker_add(t(Key::ScMarkerAdd));
+    window.set_t_sc_marker_nav(t(Key::ScMarkerNav));
+    window.set_t_sc_ripple_trim(t(Key::ScRippleTrim));
+    window.set_t_sc_nudge(t(Key::ScNudge));
+    window.set_t_markers(t(Key::Markers));
+    window.set_t_add_marker(t(Key::AddMarker));
+    window.set_t_marker_name(t(Key::MarkerName));
+    window.set_t_marker_name_placeholder(t(Key::MarkerNamePlaceholder));
+    window.set_t_marker_time(t(Key::MarkerTime));
+    window.set_t_marker_duration(t(Key::MarkerDuration));
+    window.set_t_marker_color(t(Key::MarkerColor));
+    window.set_t_apply_marker(t(Key::ApplyMarker));
+    window.set_t_delete_marker(t(Key::DeleteMarker));
+    window.set_t_prev_marker(t(Key::PrevMarker));
+    window.set_t_next_marker(t(Key::NextMarker));
+    window.set_t_markers_empty(t(Key::MarkersEmpty));
+    window.set_t_color_green(t(Key::ColorGreen));
+    window.set_t_color_purple(t(Key::ColorPurple));
+    window.set_t_history(t(Key::History));
+    window.set_t_history_empty(t(Key::HistoryEmpty));
     window.set_proxy_label(
         i18n::tr(
             lang,
@@ -1281,10 +1344,123 @@ fn stop_playback(window: &MainWindow, st: &mut AppState) {
             player.pause(Instant::now());
         }
     }
+    st.shuttle.set_rate(0.0);
     if st.playing {
         st.playing = false;
         window.set_playing(false);
     }
+}
+
+/// Start normal 1x forward playback from the playhead (Space
+/// and L-from-stop share this): libav decodes through the
+/// player with audio; the default build advances the playhead
+/// with subprocess frame extraction and no audio. Returns
+/// false (status already set) when nothing can play.
+fn start_normal_playback(window: &MainWindow, st: &mut AppState) -> bool {
+    if st.session.duration_secs() <= 0.0 {
+        set_status(window, i18n::tr(st.lang, Key::NothingToPlay));
+        return false;
+    }
+    if st.session.playhead_secs >= st.session.duration_secs() {
+        st.session.playhead_secs = 0.0;
+    }
+    st.follow_playhead = true;
+    #[cfg(feature = "libav")]
+    {
+        // Playback decodes proxies when ready (export always
+        // uses originals).
+        let segments: Vec<_> = st
+            .session
+            .playback_segments()
+            .into_iter()
+            .map(|mut segment| {
+                segment.path = st.proxies.effective_path(&segment.path);
+                segment
+            })
+            .collect();
+        if segments.is_empty() {
+            set_status(window, i18n::tr(st.lang, Key::NothingPlayable));
+            return false;
+        }
+        let (canvas_w, canvas_h, _) = st.session.canvas();
+        let mut player = Player::with_gate(
+            segments,
+            st.session.duration_secs(),
+            canvas_w,
+            canvas_h,
+            st.timeline_media.gate(),
+        );
+        if let Some(error) = &player.audio_error {
+            set_status(
+                window,
+                i18n::trf(
+                    st.lang,
+                    Key::PlayingNoAudio,
+                    &[&i18n::localize_error(st.lang, error)],
+                ),
+            );
+        }
+        if let Err(message) = player.play_from(st.session.playhead_secs, Instant::now()) {
+            set_status(window, i18n::localize_error(st.lang, &message));
+            return false;
+        }
+        st.player = Some(player);
+    }
+    st.playing = true;
+    st.shuttle.set_rate(1.0);
+    st.last_tick = Instant::now();
+    window.set_playing(true);
+    refresh_playhead(window, st);
+    true
+}
+
+/// J/K/L press (study #5). L: 1x (player, audio) -> 2x -> 4x;
+/// J: -1x -> -2x -> -4x; K: stop. Rates other than 1x run by
+/// frame extraction with audio muted, stated in the status
+/// line; the player is dropped so no stale audio plays.
+fn shuttle_press(window: &MainWindow, st: &mut AppState, key: char) {
+    let rate = match key {
+        'j' => st.shuttle.press_j(),
+        'l' => st.shuttle.press_l(),
+        _ => st.shuttle.press_k(),
+    };
+    if rate == 0.0 {
+        stop_playback(window, st);
+        set_status(window, i18n::tr(st.lang, Key::ShuttleStopped));
+        update_preview(window, st);
+        return;
+    }
+    if st.session.duration_secs() <= 0.0 {
+        st.shuttle.set_rate(0.0);
+        set_status(window, i18n::tr(st.lang, Key::NothingToPlay));
+        return;
+    }
+    if rate == 1.0 {
+        if !start_normal_playback(window, st) {
+            st.shuttle.set_rate(0.0);
+        }
+        return;
+    }
+    // Extraction rate: stop the player (audio muted by
+    // construction) and let the tick drive the playhead.
+    #[cfg(feature = "libav")]
+    {
+        st.player = None;
+    }
+    if rate > 0.0 && st.session.playhead_secs >= st.session.duration_secs() {
+        st.session.playhead_secs = 0.0;
+    }
+    st.follow_playhead = true;
+    st.playing = true;
+    st.last_tick = Instant::now();
+    window.set_playing(true);
+    refresh_playhead(window, st);
+    let label = if rate.fract() == 0.0 {
+        format!("{rate:.0}")
+    } else {
+        format!("{rate}")
+    };
+    set_status(window, i18n::trf(st.lang, Key::ShuttleRate, &[&label]));
 }
 
 /// Source fingerprint with a (len, mtime) validated cache, so
@@ -1762,6 +1938,91 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
         })
         .collect();
     window.set_ticks(ModelRc::new(VecModel::from(ticks)));
+    // Sequence markers on the ruler + marker panel rows.
+    let all_markers = st.session.markers();
+    if let Some(selected) = st.selected_marker {
+        if !all_markers.iter().any(|m| m.id == selected) {
+            st.selected_marker = None;
+        }
+    }
+    let seq_markers: Vec<SeqMarkerView> = all_markers
+        .iter()
+        .filter(|m| m.end_secs() >= offset && m.time_secs <= visible_end)
+        .map(|m| SeqMarkerView {
+            x: geometry::time_to_x(m.time_secs, st.px_per_sec, offset),
+            width: (m.duration_secs as f32 * st.px_per_sec).max(0.0),
+            label: m.name.clone().into(),
+            color: parse_hex_color(&m.color),
+            selected: st.selected_marker == Some(m.id),
+        })
+        .collect();
+    window.set_seq_markers(ModelRc::new(VecModel::from(seq_markers)));
+    let marker_rows: Vec<ListRowView> = all_markers
+        .iter()
+        .map(|m| ListRowView {
+            label: if m.duration_secs > 0.0 {
+                format!(
+                    "{} · {:.2}s (+{:.2}s)",
+                    m.name, m.time_secs, m.duration_secs
+                )
+            } else {
+                format!("{} · {:.2}s", m.name, m.time_secs)
+            }
+            .into(),
+            state: if st.selected_marker == Some(m.id) {
+                2
+            } else {
+                1
+            },
+        })
+        .collect();
+    window.set_marker_rows(ModelRc::new(VecModel::from(marker_rows)));
+    // Marker edit fields follow the selection (not while the
+    // user is typing in them).
+    match all_markers
+        .iter()
+        .find(|m| Some(m.id) == st.selected_marker)
+    {
+        Some(marker) => {
+            window.set_marker_has_selection(true);
+            if !window.get_title_editing() {
+                window.set_marker_name(marker.name.clone().into());
+                window.set_marker_time_text(format!("{:.3}", marker.time_secs).into());
+                window.set_marker_duration_text(format!("{:.3}", marker.duration_secs).into());
+                window.set_marker_color_index(
+                    MARKER_COLORS
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(&marker.color))
+                        .unwrap_or(0) as i32,
+                );
+            }
+        }
+        None => window.set_marker_has_selection(false),
+    }
+    // History rows only while the panel is open (the stack can
+    // be long; rebuilding it every refresh would be waste).
+    if window.get_history_panel_visible() {
+        let history = st.session.history();
+        let position = history.iter().filter(|e| e.applied).count();
+        let mut rows: Vec<ListRowView> = Vec::with_capacity(history.len() + 1);
+        rows.push(ListRowView {
+            label: i18n::tr(st.lang, Key::HistoryInitial).into(),
+            state: if position == 0 { 2 } else { 1 },
+        });
+        for (index, entry) in history.iter().enumerate() {
+            rows.push(ListRowView {
+                label: i18n::history_label(st.lang, entry.label, entry.command_count).into(),
+                state: if index + 1 == position {
+                    2
+                } else if entry.applied {
+                    1
+                } else {
+                    0
+                },
+            });
+        }
+        window.set_history_rows(ModelRc::new(VecModel::from(rows)));
+    }
     // Scrollbar thumb + extra strip height when it is shown.
     let thumb = geometry::scrollbar_thumb(
         offset,
@@ -2271,6 +2532,81 @@ fn after_edit(window: &MainWindow, st: &mut AppState) {
     stop_playback(window, st);
     refresh(window, st);
     update_preview(window, st);
+}
+
+/// ,/. nudge with status reporting.
+fn nudge(window: &MainWindow, st: &mut AppState, frames: i32) {
+    match st.session.nudge_selected(frames) {
+        Ok(true) => {
+            after_edit(window, st);
+            set_status(
+                window,
+                i18n::trf(st.lang, Key::Nudged, &[&frames.to_string()]),
+            );
+        }
+        Ok(false) => {}
+        Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+    }
+}
+
+/// M key / tray / panel: add a point marker at the playhead
+/// with a localized default name, select it for editing.
+fn add_marker_at_playhead(window: &MainWindow, st: &mut AppState) {
+    let name = i18n::trf(
+        st.lang,
+        Key::MarkerDefault,
+        &[&(st.session.markers().len() + 1).to_string()],
+    );
+    match st
+        .session
+        .add_marker_at_playhead(name, MARKER_COLORS[0].to_string())
+    {
+        Ok(marker_id) => {
+            st.selected_marker = Some(marker_id);
+            let at = format!("{:.2}", st.session.playhead_secs);
+            after_edit(window, st);
+            set_status(window, i18n::trf(st.lang, Key::MarkerAdded, &[&at]));
+        }
+        Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+    }
+}
+
+/// Shift+M / Ctrl+Shift+M: jump to the next/previous marker.
+fn jump_to_marker(window: &MainWindow, st: &mut AppState, next: bool) {
+    let target = if next {
+        st.session.next_marker_time()
+    } else {
+        st.session.prev_marker_time()
+    };
+    let Some(time) = target else {
+        set_status(
+            window,
+            i18n::tr(
+                st.lang,
+                if next {
+                    Key::MarkerNoNext
+                } else {
+                    Key::MarkerNoPrev
+                },
+            ),
+        );
+        return;
+    };
+    let marker = st
+        .session
+        .markers()
+        .into_iter()
+        .find(|m| (m.time_secs - time).abs() < 1e-9);
+    if let Some(marker) = &marker {
+        st.selected_marker = Some(marker.id);
+    }
+    jump_playhead(window, st, time);
+    refresh(window, st);
+    let name = marker.map(|m| m.name).unwrap_or_default();
+    set_status(
+        window,
+        i18n::trf(st.lang, Key::MarkerJumped, &[&name, &format!("{time:.2}")]),
+    );
 }
 
 fn wire_callbacks(window: &MainWindow, state: &Shared) {
@@ -2822,81 +3158,88 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     });
 
     on!(on_play_pause, |window: &MainWindow, st: &mut AppState| {
-        if st.session.duration_secs() <= 0.0 {
-            set_status(window, i18n::tr(st.lang, Key::NothingToPlay));
-            return;
-        }
-        // Restart from the beginning when parked at the end.
-        if !st.playing && st.session.playhead_secs >= st.session.duration_secs() {
-            st.session.playhead_secs = 0.0;
-        }
-        if !st.playing {
-            st.follow_playhead = true;
-        }
-        #[cfg(feature = "libav")]
-        {
-            if st.playing {
-                if let Some(player) = &mut st.player {
-                    player.pause(Instant::now());
-                }
-                st.playing = false;
-            } else {
-                // Playback decodes proxies when ready (export
-                // always uses originals).
-                let segments: Vec<_> = st
-                    .session
-                    .playback_segments()
-                    .into_iter()
-                    .map(|mut segment| {
-                        segment.path = st.proxies.effective_path(&segment.path);
-                        segment
-                    })
-                    .collect();
-                if segments.is_empty() {
-                    set_status(window, i18n::tr(st.lang, Key::NothingPlayable));
-                    return;
-                }
-                let (canvas_w, canvas_h, _) = st.session.canvas();
-                let mut player = Player::with_gate(
-                    segments,
-                    st.session.duration_secs(),
-                    canvas_w,
-                    canvas_h,
-                    st.timeline_media.gate(),
-                );
-                if let Some(error) = &player.audio_error {
-                    set_status(
-                        window,
-                        i18n::trf(
-                            st.lang,
-                            Key::PlayingNoAudio,
-                            &[&i18n::localize_error(st.lang, error)],
-                        ),
-                    );
-                }
-                if let Err(message) = player.play_from(st.session.playhead_secs, Instant::now()) {
-                    set_status(window, i18n::localize_error(st.lang, &message));
-                    return;
-                }
-                st.player = Some(player);
-                st.playing = true;
-            }
-            st.last_tick = Instant::now();
-            window.set_playing(st.playing);
-            refresh_playhead(window, st);
-            if !st.playing {
-                update_preview(window, st);
-            }
-        }
-        #[cfg(not(feature = "libav"))]
-        {
-            st.playing = !st.playing;
-            st.last_tick = Instant::now();
-            window.set_playing(st.playing);
-            refresh_playhead(window, st);
+        if st.playing {
+            stop_playback(window, st);
             update_preview(window, st);
+        } else {
+            start_normal_playback(window, st);
         }
     });
+
+    on!(on_shuttle_j, |window: &MainWindow, st: &mut AppState| {
+        shuttle_press(window, st, 'j');
+    });
+    on!(on_shuttle_k, |window: &MainWindow, st: &mut AppState| {
+        shuttle_press(window, st, 'k');
+    });
+    on!(on_shuttle_l, |window: &MainWindow, st: &mut AppState| {
+        shuttle_press(window, st, 'l');
+    });
+
+    on!(
+        on_ripple_trim_head,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.ripple_trim_selected_head() {
+                Ok(()) => {
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::RippleTrimmedHead));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(
+        on_ripple_trim_tail,
+        |window: &MainWindow, st: &mut AppState| {
+            match st.session.ripple_trim_selected_tail() {
+                Ok(()) => {
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::RippleTrimmedTail));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
+    on!(on_nudge_left, |window: &MainWindow, st: &mut AppState| {
+        nudge(window, st, -1);
+    });
+    on!(on_nudge_right, |window: &MainWindow, st: &mut AppState| {
+        nudge(window, st, 1);
+    });
+
+    on!(on_add_marker, |window: &MainWindow, st: &mut AppState| {
+        add_marker_at_playhead(window, st);
+    });
+    on!(on_prev_marker, |window: &MainWindow, st: &mut AppState| {
+        jump_to_marker(window, st, false);
+    });
+    on!(on_next_marker, |window: &MainWindow, st: &mut AppState| {
+        jump_to_marker(window, st, true);
+    });
+    on!(on_open_markers, |window: &MainWindow, st: &mut AppState| {
+        window.set_marker_panel_visible(true);
+        refresh(window, st);
+    });
+    on!(on_open_history, |window: &MainWindow, st: &mut AppState| {
+        window.set_history_panel_visible(true);
+        refresh(window, st);
+    });
+    on!(
+        on_delete_marker,
+        |window: &MainWindow, st: &mut AppState| {
+            let Some(marker_id) = st.selected_marker else {
+                return;
+            };
+            match st.session.delete_marker(marker_id) {
+                Ok(()) => {
+                    st.selected_marker = None;
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::MarkerDeleted));
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    );
 
     on!(on_split_clip, |window: &MainWindow, st: &mut AppState| {
         match st.session.split_at_playhead() {
@@ -3916,6 +4259,88 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        window.on_select_marker(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let markers = st.session.markers();
+            if let Some(marker) = markers.get(index.max(0) as usize) {
+                st.selected_marker = Some(marker.id);
+                let time = marker.time_secs;
+                jump_playhead(&window, &mut st, time);
+                refresh(&window, &mut st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_apply_marker(move |name, time_text, duration_text, color_index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(marker_id) = st.selected_marker else {
+                return;
+            };
+            let parsed = (
+                time_text.trim().parse::<f64>(),
+                duration_text.trim().parse::<f64>(),
+            );
+            let (Ok(time_secs), Ok(duration_secs)) = parsed else {
+                set_status(&window, i18n::tr(st.lang, Key::MarkerBadNumber));
+                return;
+            };
+            if !time_secs.is_finite()
+                || time_secs < 0.0
+                || !duration_secs.is_finite()
+                || duration_secs < 0.0
+            {
+                set_status(&window, i18n::tr(st.lang, Key::MarkerBadNumber));
+                return;
+            }
+            let color = MARKER_COLORS
+                .get(color_index.max(0) as usize)
+                .copied()
+                .unwrap_or(MARKER_COLORS[0]);
+            let marker = Marker {
+                id: marker_id,
+                time_secs,
+                duration_secs,
+                name: name.to_string(),
+                color: color.to_string(),
+            };
+            match st.session.update_marker(marker) {
+                Ok(()) => {
+                    after_edit(&window, &mut st);
+                    set_status(&window, i18n::tr(st.lang, Key::MarkerUpdated));
+                }
+                Err(message) => {
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_history_jump(move |position| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            match st.session.jump_to_history(position.max(0) as usize) {
+                Ok(moved) => {
+                    after_edit(&window, &mut st);
+                    set_status(
+                        &window,
+                        i18n::trf(st.lang, Key::HistoryJumped, &[&moved.to_string()]),
+                    );
+                }
+                Err(message) => {
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
         window.on_fit_zoom(move |width_px| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
@@ -3993,6 +4418,8 @@ fn reset_view(st: &mut AppState) {
     st.scroll_offset_secs = 0.0;
     st.pointer = PointerMode::Idle;
     st.follow_playhead = true;
+    st.shuttle.set_rate(0.0);
+    st.selected_marker = None;
 }
 
 /// Zoom by `factor`, anchored on the playhead when it is visible.

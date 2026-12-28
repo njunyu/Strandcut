@@ -88,3 +88,21 @@ export struct TickView {
     x: length,
     label: string,
 }
+
+// One sequence marker on the ruler: flag at x, span bar of
+// `width` (0 for a point marker), user color as data.
+export struct SeqMarkerView {
+    x: length,
+    width: length,
+    label: string,
+    color: color,
+    selected: bool,
+}
+
+// One row in the marker/history panels.
+// state: 0 dimmed (undone), 1 normal, 2 highlighted
+// (selected marker / current history position).
+export struct ListRowView {
+    label: string,
+    state: int,
+}

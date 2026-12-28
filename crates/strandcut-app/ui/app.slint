@@ -19,8 +19,10 @@ import { ExportPanel } from "panes/export-panel.slint";
 import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
 import { AiToolPanel } from "panes/ai-tool-panel.slint";
 import { SettingsPanel } from "panes/settings-panel.slint";
-import { ClipView, MarkerView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
-export { ClipView, MarkerView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
+import { MarkerPanel } from "panes/marker-panel.slint";
+import { HistoryPanel } from "panes/history-panel.slint";
+import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
+export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -36,6 +38,17 @@ export component MainWindow inherits Window {
     in-out property <[WaveView]> waves;
     in-out property <[AssetView]> assets;
     in-out property <[MarkerView]> keyframe-markers;
+    in-out property <[SeqMarkerView]> seq-markers;
+    // Marker panel (study #3) + history panel (study #7).
+    in-out property <bool> marker-panel-visible: false;
+    in-out property <[ListRowView]> marker-rows;
+    in-out property <string> marker-name: "";
+    in-out property <string> marker-time-text: "0";
+    in-out property <string> marker-duration-text: "0";
+    in-out property <int> marker-color-index: 0;
+    in-out property <bool> marker-has-selection: false;
+    in-out property <bool> history-panel-visible: false;
+    in-out property <[ListRowView]> history-rows;
     in-out property <[EffectView]> effects;
     in-out property <[TrackView]> tracks;
     in-out property <[TickView]> ticks;
@@ -386,6 +399,27 @@ export component MainWindow inherits Window {
     in-out property <string> t-sc-home-end: "Start / end";
     in-out property <string> t-sc-esc: "Cancel";
     in-out property <string> t-sc-alt-snap: "Disable snapping";
+    in-out property <string> t-sc-shuttle: "Shuttle";
+    in-out property <string> t-sc-marker-add: "Add marker";
+    in-out property <string> t-sc-marker-nav: "Next / previous marker";
+    in-out property <string> t-sc-ripple-trim: "Ripple trim";
+    in-out property <string> t-sc-nudge: "Nudge";
+    in-out property <string> t-markers: "Markers";
+    in-out property <string> t-add-marker: "Add marker at playhead";
+    in-out property <string> t-marker-name: "Name";
+    in-out property <string> t-marker-name-placeholder: "Marker name";
+    in-out property <string> t-marker-time: "Time (s)";
+    in-out property <string> t-marker-duration: "Duration (s)";
+    in-out property <string> t-marker-color: "Color";
+    in-out property <string> t-apply-marker: "Apply marker";
+    in-out property <string> t-delete-marker: "Delete marker";
+    in-out property <string> t-prev-marker: "Previous marker";
+    in-out property <string> t-next-marker: "Next marker";
+    in-out property <string> t-markers-empty: "No markers yet.";
+    in-out property <string> t-color-green: "Green";
+    in-out property <string> t-color-purple: "Purple";
+    in-out property <string> t-history: "History";
+    in-out property <string> t-history-empty: "No edits yet.";
 
     callback set-language(int);
     callback new-project();
@@ -421,6 +455,22 @@ export component MainWindow inherits Window {
     callback split-clip();
     callback delete-clip();
     callback ripple-delete-clip();
+    callback shuttle-j();
+    callback shuttle-k();
+    callback shuttle-l();
+    callback ripple-trim-head();
+    callback ripple-trim-tail();
+    callback nudge-left();
+    callback nudge-right();
+    callback add-marker();
+    callback prev-marker();
+    callback next-marker();
+    callback open-markers();
+    callback open-history();
+    callback select-marker(int);
+    callback apply-marker(string, string, string, int);
+    callback delete-marker();
+    callback history-jump(int);
     callback add-title();
     callback add-subtitle();
     callback import-subtitles();
@@ -479,12 +529,15 @@ export component MainWindow inherits Window {
             if (event.text == Key.Escape
                 && (root.canvas-panel-visible || root.export-panel-visible
                     || root.ai-panel-visible || root.ai-tool-panel-visible
+                    || root.marker-panel-visible || root.history-panel-visible
                     || root.settings-visible)) {
                 root.settings-visible = false;
                 root.canvas-panel-visible = false;
                 root.export-panel-visible = false;
                 root.ai-panel-visible = false;
                 root.ai-tool-panel-visible = false;
+                root.marker-panel-visible = false;
+                root.history-panel-visible = false;
                 return accept;
             }
             if (root.title-editing) {
@@ -517,6 +570,54 @@ export component MainWindow inherits Window {
             }
             if (event.text == Key.Delete || event.text == Key.Backspace) {
                 root.delete-clip();
+                return accept;
+            }
+            if (event.modifiers.control && event.modifiers.shift
+                && (event.text == "M" || event.text == "m")) {
+                root.prev-marker();
+                return accept;
+            }
+            if (!event.modifiers.control && event.modifiers.shift
+                && event.text == "M") {
+                root.next-marker();
+                return accept;
+            }
+            if (!event.modifiers.control && !event.modifiers.shift
+                && event.text == "m") {
+                root.add-marker();
+                return accept;
+            }
+            if (!event.modifiers.control
+                && (event.text == "j" || event.text == "J")) {
+                root.shuttle-j();
+                return accept;
+            }
+            if (!event.modifiers.control
+                && (event.text == "k" || event.text == "K")) {
+                root.shuttle-k();
+                return accept;
+            }
+            if (!event.modifiers.control
+                && (event.text == "l" || event.text == "L")) {
+                root.shuttle-l();
+                return accept;
+            }
+            if (!event.modifiers.control
+                && (event.text == "q" || event.text == "Q")) {
+                root.ripple-trim-head();
+                return accept;
+            }
+            if (!event.modifiers.control
+                && (event.text == "w" || event.text == "W")) {
+                root.ripple-trim-tail();
+                return accept;
+            }
+            if (!event.modifiers.control && event.text == ",") {
+                root.nudge-left();
+                return accept;
+            }
+            if (!event.modifiers.control && event.text == ".") {
+                root.nudge-right();
                 return accept;
             }
             if (event.text == Key.Home) {
@@ -747,6 +848,8 @@ export component MainWindow inherits Window {
                 t-ripple-delete <=> root.t-ripple-delete;
                 t-add-title <=> root.t-add-title;
                 t-add-subtitle <=> root.t-add-subtitle;
+                t-markers <=> root.t-markers;
+                t-history <=> root.t-history;
                 t-snap <=> root.t-snap;
                 t-zoom-in <=> root.t-zoom-in;
                 t-zoom-out <=> root.t-zoom-out;
@@ -765,6 +868,8 @@ export component MainWindow inherits Window {
                 ripple-delete-clip => { root.ripple-delete-clip(); }
                 add-title => { root.add-title(); }
                 add-subtitle => { root.add-subtitle(); }
+                open-markers => { root.open-markers(); }
+                open-history => { root.open-history(); }
                 toggle-snap => { root.toggle-snap(); }
                 zoom-in => { root.zoom-in(); }
                 zoom-out => { root.zoom-out(); }
@@ -776,6 +881,7 @@ export component MainWindow inherits Window {
                 thumbs <=> root.thumbs;
                 waves <=> root.waves;
                 keyframe-markers <=> root.keyframe-markers;
+                seq-markers <=> root.seq-markers;
                 tracks <=> root.tracks;
                 ticks <=> root.ticks;
                 playhead-x <=> root.playhead-x;
@@ -995,6 +1101,11 @@ export component MainWindow inherits Window {
             t-sc-home-end <=> root.t-sc-home-end;
             t-sc-esc <=> root.t-sc-esc;
             t-sc-alt-snap <=> root.t-sc-alt-snap;
+            t-sc-shuttle <=> root.t-sc-shuttle;
+            t-sc-marker-add <=> root.t-sc-marker-add;
+            t-sc-marker-nav <=> root.t-sc-marker-nav;
+            t-sc-ripple-trim <=> root.t-sc-ripple-trim;
+            t-sc-nudge <=> root.t-sc-nudge;
             set-language(a) => { root.set-language(a); }
             set-pref-bool(a, b) => { root.set-pref-bool(a, b); }
             set-log-level(a) => { root.set-log-level(a); }
@@ -1002,6 +1113,49 @@ export component MainWindow inherits Window {
             download-model(a) => { root.download-model(a); }
             delete-model(a) => { root.delete-model(a); }
             cancel-model-download => { root.cancel-model-download(); }
+        }
+        if root.marker-panel-visible: MarkerPanel {
+            title-editing <=> root.title-editing;
+            marker-panel-visible <=> root.marker-panel-visible;
+            marker-rows <=> root.marker-rows;
+            marker-name <=> root.marker-name;
+            marker-time-text <=> root.marker-time-text;
+            marker-duration-text <=> root.marker-duration-text;
+            marker-color-index <=> root.marker-color-index;
+            marker-has-selection <=> root.marker-has-selection;
+            t-markers <=> root.t-markers;
+            t-add-marker <=> root.t-add-marker;
+            t-marker-name <=> root.t-marker-name;
+            t-marker-name-placeholder <=> root.t-marker-name-placeholder;
+            t-marker-time <=> root.t-marker-time;
+            t-marker-duration <=> root.t-marker-duration;
+            t-marker-color <=> root.t-marker-color;
+            t-apply-marker <=> root.t-apply-marker;
+            t-delete-marker <=> root.t-delete-marker;
+            t-prev-marker <=> root.t-prev-marker;
+            t-next-marker <=> root.t-next-marker;
+            t-markers-empty <=> root.t-markers-empty;
+            t-close <=> root.t-close;
+            t-color-yellow <=> root.t-color-yellow;
+            t-color-red <=> root.t-color-red;
+            t-color-cyan <=> root.t-color-cyan;
+            t-color-green <=> root.t-color-green;
+            t-color-purple <=> root.t-color-purple;
+            t-color-white <=> root.t-color-white;
+            select-marker(a) => { root.select-marker(a); }
+            apply-marker(a, b, c, d) => { root.apply-marker(a, b, c, d); }
+            delete-marker => { root.delete-marker(); }
+            add-marker => { root.add-marker(); }
+            prev-marker => { root.prev-marker(); }
+            next-marker => { root.next-marker(); }
+        }
+        if root.history-panel-visible: HistoryPanel {
+            history-panel-visible <=> root.history-panel-visible;
+            history-rows <=> root.history-rows;
+            t-history <=> root.t-history;
+            t-history-empty <=> root.t-history-empty;
+            t-close <=> root.t-close;
+            history-jump(a) => { root.history-jump(a); }
         }
     }
 }

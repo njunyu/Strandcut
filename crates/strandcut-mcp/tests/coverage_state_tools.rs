@@ -1242,7 +1242,7 @@ fn export_video_subtitle_modes_and_codecs() {
     }
 }
 
-const ALL_TOOLS: [&str; 31] = [
+const ALL_TOOLS: [&str; 35] = [
     "project_new",
     "project_open",
     "project_save",
@@ -1265,6 +1265,10 @@ const ALL_TOOLS: [&str; 31] = [
     "subtitles_import",
     "subtitles_export",
     "export_video",
+    "marker_add",
+    "marker_list",
+    "marker_update",
+    "marker_delete",
     "history_undo",
     "history_redo",
     "ai_models_status",
@@ -1776,4 +1780,38 @@ fn project_info_reports_stored_export_settings_variants() {
             assert_eq!(info["export_settings"][key], expected[key], "{key}");
         }
     }
+}
+
+#[test]
+fn marker_tools_roundtrip_via_protocol() {
+    let mut client = Client::new();
+    client.new_project("Markers");
+    let added = client.call(
+        "marker_add",
+        json!({ "time_secs": 2.5, "duration_secs": 1.0, "name": "intro", "color": "#33CCFF" }),
+    );
+    let marker_id = added["marker"]["marker_id"].as_u64().unwrap();
+    assert_eq!(added["marker"]["end_secs"], 3.5);
+    // Defaults: point marker, default color, empty name.
+    let bare = client.call("marker_add", json!({ "time_secs": 0.5 }));
+    assert_eq!(bare["marker"]["duration_secs"], 0.0);
+    assert_eq!(bare["marker"]["color"], "#FFCC00");
+    let list = client.call("marker_list", json!({}));
+    assert_eq!(list["markers"].as_array().unwrap().len(), 2);
+    assert_eq!(list["markers"][0]["time_secs"], 0.5);
+    let snapshot = client.call("timeline_snapshot", json!({}));
+    assert_eq!(snapshot["markers"].as_array().unwrap().len(), 2);
+    let updated = client.call(
+        "marker_update",
+        json!({ "marker_id": marker_id, "name": "opening" }),
+    );
+    assert_eq!(updated["marker"]["name"], "opening");
+    assert_eq!(updated["marker"]["time_secs"], 2.5);
+    client.expect_tool_err("marker_delete", json!({ "marker_id": 999999 }), "not found");
+    client.call("marker_delete", json!({ "marker_id": marker_id }));
+    let list = client.call("marker_list", json!({}));
+    assert_eq!(list["markers"].as_array().unwrap().len(), 1);
+    client.call("history_undo", json!({}));
+    let list = client.call("marker_list", json!({}));
+    assert_eq!(list["markers"].as_array().unwrap().len(), 2);
 }

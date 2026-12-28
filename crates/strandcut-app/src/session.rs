@@ -13,8 +13,9 @@ use std::time::Instant;
 
 use strandcut_core::{
     even_floor_dim, load_project, save_project_atomic, Clip, ClipId, ClipKind, ClipP1, Command,
-    Editor, Effect, EffectKind, ExportPreferences, Keyframe, KeyframeProperty, MediaId, MediaItem,
-    MediaKind, Project, TextStyle, TimelineId, TrackId, Transition, TransitionKind,
+    Editor, Effect, EffectKind, ExportPreferences, HistoryEntry, Keyframe, KeyframeProperty,
+    Marker, MarkerId, MediaId, MediaItem, MediaKind, Project, TextStyle, TimelineId, TrackId,
+    Transition, TransitionKind,
 };
 
 use crate::autosave;
@@ -2039,6 +2040,208 @@ impl Session {
         Ok(true)
     }
 
+    /// Sequence markers on the active timeline, time-sorted.
+    pub fn markers(&self) -> Vec<Marker> {
+        self.editor
+            .project
+            .active_timeline()
+            .map(|t| t.markers_sorted().into_iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Add a marker at an explicit time (one undo step).
+    pub fn add_marker(
+        &mut self,
+        time_secs: f64,
+        duration_secs: f64,
+        name: String,
+        color: String,
+    ) -> Result<MarkerId, String> {
+        let timeline_id = self.timeline_id()?;
+        let marker = Marker {
+            id: self.editor.project.alloc_id(),
+            time_secs,
+            duration_secs,
+            name,
+            color,
+        };
+        let marker_id = marker.id;
+        self.editor
+            .execute(Command::AddMarker {
+                timeline_id,
+                marker,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(marker_id)
+    }
+
+    /// Add a point marker at the playhead (GUI M key / tray).
+    pub fn add_marker_at_playhead(
+        &mut self,
+        name: String,
+        color: String,
+    ) -> Result<MarkerId, String> {
+        self.add_marker(self.playhead_secs.max(0.0), 0.0, name, color)
+    }
+
+    /// Replace a marker's fields (one undo step; id fixed).
+    pub fn update_marker(&mut self, new: Marker) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let old = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .marker(new.id)
+            .map_err(|e| e.to_string())?
+            .clone();
+        if old == new {
+            return Ok(());
+        }
+        self.editor
+            .execute(Command::UpdateMarker {
+                timeline_id,
+                old,
+                new,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub fn delete_marker(&mut self, marker_id: MarkerId) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let marker = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .marker(marker_id)
+            .map_err(|e| e.to_string())?
+            .clone();
+        self.editor
+            .execute(Command::RemoveMarker {
+                timeline_id,
+                marker,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Time of the next marker after the playhead, if any.
+    pub fn next_marker_time(&self) -> Option<f64> {
+        self.editor
+            .project
+            .active_timeline()
+            .ok()?
+            .next_marker_after(self.playhead_secs)
+            .map(|m| m.time_secs)
+    }
+
+    /// Time of the previous marker before the playhead, if any.
+    pub fn prev_marker_time(&self) -> Option<f64> {
+        self.editor
+            .project
+            .active_timeline()
+            .ok()?
+            .prev_marker_before(self.playhead_secs)
+            .map(|m| m.time_secs)
+    }
+
+    /// Q: ripple-trim the selected clip's head to the playhead
+    /// (material before the playhead leaves the sequence, later
+    /// same-track clips shift left). One undo step. The
+    /// playhead must be strictly inside the selected clip and
+    /// at least the minimum clip duration must remain.
+    pub fn ripple_trim_selected_head(&mut self) -> Result<(), String> {
+        self.ripple_trim_selected(true)
+    }
+
+    /// W: ripple-trim the selected clip's tail to the playhead.
+    pub fn ripple_trim_selected_tail(&mut self) -> Result<(), String> {
+        self.ripple_trim_selected(false)
+    }
+
+    fn ripple_trim_selected(&mut self, head: bool) -> Result<(), String> {
+        let timeline_id = self.timeline_id()?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let at = self.playhead_secs;
+        if at <= clip.start_secs || at >= clip.end_secs() {
+            return Err("playhead is not inside the selected clip".to_string());
+        }
+        let remaining = if head {
+            clip.end_secs() - at
+        } else {
+            at - clip.start_secs
+        };
+        if remaining < crate::drag::MIN_CLIP_DURATION_SECS {
+            return Err(format!(
+                "ripple trim would leave {remaining:.3}s, below the {:.1}s minimum clip duration",
+                crate::drag::MIN_CLIP_DURATION_SECS
+            ));
+        }
+        let command = if head {
+            Command::ripple_trim_head(&self.editor.project, timeline_id, clip.id, at)
+        } else {
+            Command::ripple_trim_tail(&self.editor.project, timeline_id, clip.id, at)
+        }
+        .map_err(|e| e.to_string())?;
+        self.editor.execute(command).map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// ,/. : nudge the selected clip by whole frames at the
+    /// canvas frame rate (one undo step). Overlap or a negative
+    /// start is an explicit error; nothing moves.
+    pub fn nudge_selected(&mut self, frames: i32) -> Result<bool, String> {
+        if frames == 0 {
+            return Ok(false);
+        }
+        let timeline_id = self.timeline_id()?;
+        let (track_id, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let to_start = clip.start_secs + frames as f64 / self.fps();
+        if to_start < 0.0 {
+            return Err("nudge would move the clip before 0".to_string());
+        }
+        self.editor
+            .execute(Command::MoveClip {
+                timeline_id,
+                clip_id: clip.id,
+                from_track_id: track_id,
+                to_track_id: track_id,
+                from_start_secs: clip.start_secs,
+                to_start_secs: to_start,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
+    }
+
+    /// History rows for the History panel (oldest first).
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        self.editor.history()
+    }
+
+    /// Jump to an absolute history position; returns steps moved.
+    pub fn jump_to_history(&mut self, position: usize) -> Result<usize, String> {
+        let moved = self
+            .editor
+            .jump_to_history(position)
+            .map_err(|e| e.to_string())?;
+        if moved > 0 {
+            self.mark_dirty();
+            self.drop_stale_selection();
+        }
+        Ok(moved)
+    }
+
     pub fn undo(&mut self) -> Result<bool, String> {
         let did = self.editor.undo().map_err(|e| e.to_string())?;
         if did {
@@ -3170,5 +3373,88 @@ mod tests {
         assert!(session.undo().unwrap());
         assert_eq!(flags(&session), (true, false));
         assert!(session.toggle_track_flag(99, true).is_err());
+    }
+    #[test]
+    fn markers_qw_nudge_and_history_session_ops() {
+        let mut session = session_with_clips();
+        // Markers: add at playhead + explicit, navigate, edit, delete.
+        session.playhead_secs = 2.0;
+        let m1 = session
+            .add_marker_at_playhead("intro".into(), "#FFCC00".into())
+            .unwrap();
+        let m2 = session
+            .add_marker(6.0, 1.0, "outro".into(), "#33CCFF".into())
+            .unwrap();
+        assert_eq!(session.markers().len(), 2);
+        assert_eq!(session.next_marker_time(), Some(6.0));
+        assert_eq!(session.prev_marker_time(), None);
+        session.playhead_secs = 6.0;
+        assert_eq!(session.prev_marker_time(), Some(2.0));
+        assert_eq!(session.next_marker_time(), None);
+        let mut edited = session.markers()[0].clone();
+        edited.name = "opening".into();
+        edited.duration_secs = 0.5;
+        session.update_marker(edited).unwrap();
+        assert_eq!(session.markers()[0].name, "opening");
+        // No-op update creates no history step.
+        let steps = session.history().len();
+        let same = session.markers()[0].clone();
+        session.update_marker(same).unwrap();
+        assert_eq!(session.history().len(), steps);
+        session.delete_marker(m2).unwrap();
+        assert_eq!(session.markers().len(), 1);
+        assert!(session.delete_marker(m2).is_err());
+        assert!(session.undo().unwrap());
+        assert_eq!(session.markers().len(), 2);
+        let _ = m1;
+
+        // Q: select clip 100 [0,4) source_in 1, playhead 1.
+        session.selected_clip = Some(100);
+        session.playhead_secs = 1.0;
+        session.ripple_trim_selected_head().unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(
+            (clip.start_secs, clip.duration_secs, clip.source_in_secs),
+            (0.0, 3.0, 2.0)
+        );
+        // Clip 101 shifted 4 -> 3; track 2 untouched.
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.find_clip(101).unwrap().1.start_secs, 3.0);
+        assert_eq!(timeline.find_clip(102).unwrap().1.start_secs, 2.0);
+        assert!(session.undo().unwrap());
+        // W: tail to playhead 3.
+        session.playhead_secs = 3.0;
+        session.ripple_trim_selected_tail().unwrap();
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!((clip.start_secs, clip.duration_secs), (0.0, 3.0));
+        assert!(session.undo().unwrap());
+        // Playhead outside / too-close trims are explicit errors.
+        session.playhead_secs = 9.0;
+        assert!(session.ripple_trim_selected_head().is_err());
+        session.playhead_secs = 3.95;
+        assert!(session.ripple_trim_selected_head().is_err());
+        session.selected_clip = None;
+        assert!(session.ripple_trim_selected_tail().is_err());
+
+        // Nudge: clip 102 [2,6) on track 2, +-1 frame at 30fps.
+        session.selected_clip = Some(102);
+        assert!(session.nudge_selected(1).unwrap());
+        let start = session.selected_clip().unwrap().1.start_secs;
+        assert!((start - (2.0 + 1.0 / 30.0)).abs() < 1e-9);
+        assert!(session.nudge_selected(-1).unwrap());
+        assert!(!session.nudge_selected(0).unwrap());
+        // Nudge into the neighbour / before 0 fails explicitly.
+        session.selected_clip = Some(100);
+        assert!(session.nudge_selected(-1).is_err());
+        assert!(session.nudge_selected(30).is_err()); // into clip 101
+
+        // History jump through the session.
+        let total = session.history().len();
+        assert!(total > 0);
+        assert_eq!(session.jump_to_history(0).unwrap(), total);
+        assert!(session.markers().is_empty());
+        assert_eq!(session.jump_to_history(total).unwrap(), total);
+        assert_eq!(session.markers().len(), 2);
+        assert!(session.jump_to_history(total + 1).is_err());
     }
 }

@@ -25,7 +25,7 @@ Rust workspace，依赖单向向下，核心层不知道 FFmpeg 与窗口的存�
 | `crates/strandcut-media` | 媒体探测（时长、分辨率、帧率、音轨）、解码（帧精确取帧 RGBA、音频重采样）、代理生成/缓存、帧调度优先级队列、时间线缩略图抽帧与波形峰值扫描；默认子进程实现，`libav` feature 切链接式 libav* |
 | `crates/strandcut-export` | MP4 导出（H.264/HEVC/AV1 + AAC，可选字幕烧录/内嵌 mov_text）：默认构建单轨扁平化 + ffmpeg 子进程拼接；`libav` 构建多轨逐帧合成 + libav 编码器（硬件编码器探测框架） |
 | `crates/strandcut-ai` | 本地 AI：模型目录（官方源+钉死 SHA-256）、下载管理、whisper.cpp 自动字幕、Kokoro TTS 配音、DPDFNet 降噪（sherpa-onnx 子进程）、MODNet 抠图、Real-ESRGAN 超分（ONNX Runtime 动态加载）、vidstab 视频稳定。模型不进仓库不随包 |
-| `crates/strandcut-mcp` | MCP server（stdio JSON-RPC 2.0，双时代协议 2026-07-28 + 旧版握手）：31 个工具覆盖项目/素材/时间线/导出/撤销/本地 AI，单项目会话、串行处理、覆盖保护、绝不自动下载模型。见 [docs/mcp.md](docs/mcp.md) |
+| `crates/strandcut-mcp` | MCP server（stdio JSON-RPC 2.0，双时代协议 2026-07-28 + 旧版握手）：35 个工具覆盖项目/素材/时间线/标记/导出/撤销/本地 AI，单项目会话、串行处理、覆盖保护、绝不自动下载模型。见 [docs/mcp.md](docs/mcp.md) |
 | `crates/strandcut-cli` | 命令行入口，二进制名 `strandcut`（`new` / `info` / `probe` / `export` / `captions` / `tts` / `denoise` / `matte` / `upscale` / `stabilize` / `models` / `mcp`） |
 | `crates/strandcut-app` | Slint GUI 壳层，二进制名 `strandcut-app`（P0 阶段与 CLI 区分；发布时 GUI 改名 `strandcut.exe`）。窗口只是视图：几何换算、预览抽帧、会话接线都在其 lib 里，可无头单测 |
 

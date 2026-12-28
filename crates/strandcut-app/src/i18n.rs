@@ -749,6 +749,67 @@ string_table! {
     ErrTrackNotFound => "track {0} not found", "找不到轨道 {0}";
     ErrTimelineNotFound => "timeline {0} not found", "找不到时间线 {0}";
     ErrMediaNotFound => "media item {0} not found", "找不到素材 {0}";
+    ErrMarkerNotFound => "marker {0} not found", "找不到标记 {0}";
+    ErrPlayheadOutsideClip => "playhead is not inside the selected clip", "播放头不在选中片段内";
+    ErrNudgeBeforeZero => "nudge would move the clip before 0", "微调会把片段移到 0 之前";
+    // Markers (study #3)
+    Markers => "Markers", "标记";
+    AddMarker => "Add marker at playhead", "在播放头添加标记";
+    MarkerDefault => "Marker {0}", "标记 {0}";
+    MarkerName => "Name", "名称";
+    MarkerNamePlaceholder => "Marker name", "标记名称";
+    MarkerTime => "Time (s)", "时间（秒）";
+    MarkerDuration => "Duration (s, 0 = point)", "时长（秒，0 = 点标记）";
+    MarkerColor => "Color", "颜色";
+    ApplyMarker => "Apply marker", "应用标记";
+    DeleteMarker => "Delete marker", "删除标记";
+    PrevMarker => "Previous marker", "上一个标记";
+    NextMarker => "Next marker", "下一个标记";
+    MarkersEmpty => "No markers yet. Press M or use the tray button to add one at the playhead.", "暂无标记。按 M 或用工具栏按钮在播放头添加。";
+    MarkerAdded => "Marker added at {0}s.", "已在 {0} 秒处添加标记。";
+    MarkerUpdated => "Marker updated.", "标记已更新。";
+    MarkerDeleted => "Marker deleted.", "标记已删除。";
+    MarkerNoNext => "No next marker.", "没有下一个标记。";
+    MarkerNoPrev => "No previous marker.", "没有上一个标记。";
+    MarkerJumped => "Marker: {0} ({1}s)", "标记：{0}（{1} 秒）";
+    MarkerBadNumber => "Marker time/duration must be numbers >= 0.", "标记时间/时长必须是 >= 0 的数字。";
+    // Shuttle / ripple trim / nudge (study #5/#6)
+    ShuttleRate => "Shuttle {0}x — audio muted, preview by frame extraction (reverse included). K stops.", "穿梭 {0}x——音频静音，预览靠抽帧（倒放亦然）。K 停止。";
+    ShuttleStopped => "Shuttle stopped.", "穿梭已停止。";
+    RippleTrimmedHead => "Ripple-trimmed head to playhead (later clips shifted).", "已波纹裁剪头部到播放头（后续片段已前移）。";
+    RippleTrimmedTail => "Ripple-trimmed tail to playhead (later clips shifted).", "已波纹裁剪尾部到播放头（后续片段已前移）。";
+    Nudged => "Nudged clip {0} frame(s).", "片段已微调 {0} 帧。";
+    ScShuttle => "Shuttle reverse / stop / forward (repeat to speed up)", "穿梭倒放 / 停止 / 前进（连按加速）";
+    ScMarkerAdd => "Add marker at playhead", "在播放头添加标记";
+    ScMarkerNav => "Next / previous marker", "下一个 / 上一个标记";
+    ScRippleTrim => "Ripple trim head / tail to playhead", "波纹裁剪头部 / 尾部到播放头";
+    ScNudge => "Nudge selected clip by one frame", "选中片段逐帧微调";
+    // History panel (study #7)
+    History => "History", "历史记录";
+    HistoryEmpty => "No edits yet.", "暂无编辑记录。";
+    HistoryCurrent => "Current state", "当前状态";
+    HistoryInitial => "Initial state", "初始状态";
+    ColorGreen => "Green", "绿色";
+    ColorPurple => "Purple", "紫色";
+    HistoryJumped => "History: jumped {0} step(s).", "历史记录：已跳转 {0} 步。";
+    HistAddClip => "Add clip", "添加片段";
+    HistDeleteClip => "Delete clip", "删除片段";
+    HistMoveClip => "Move clip", "移动片段";
+    HistTrimClip => "Trim clip", "裁剪片段";
+    HistSplitClip => "Split clip", "分割片段";
+    HistRippleDelete => "Ripple delete", "波纹删除";
+    HistUpdateTitle => "Edit title/subtitle", "编辑标题/字幕";
+    HistSetOpacity => "Set opacity", "设置不透明度";
+    HistSetCanvas => "Set canvas", "设置画布";
+    HistUpdateProps => "Edit clip properties", "编辑片段属性";
+    HistSetSpeed => "Set clip speed", "设置片段速度";
+    HistSwapMedia => "Replace clip source", "替换片段素材";
+    HistTrackFlags => "Track visible/muted", "轨道可见/静音";
+    HistAddMarker => "Add marker", "添加标记";
+    HistDeleteMarker => "Delete marker", "删除标记";
+    HistUpdateMarker => "Edit marker", "编辑标记";
+    HistRippleTrim => "Ripple trim", "波纹裁剪";
+    HistBatch => "Batch edit ({0} commands)", "批量编辑（{0} 条命令）";
 }
 
 /// Look up a string. Missing translations cannot happen (see
@@ -814,6 +875,32 @@ pub fn effect_label(lang: Lang, token: &str) -> String {
     }
 }
 
+/// History panel row label for a core command label key.
+pub fn history_label(lang: Lang, label: &str, command_count: usize) -> String {
+    let key = match label {
+        "add_clip" => Key::HistAddClip,
+        "delete_clip" => Key::HistDeleteClip,
+        "move_clip" => Key::HistMoveClip,
+        "trim_clip" => Key::HistTrimClip,
+        "split_clip" => Key::HistSplitClip,
+        "ripple_delete_clip" => Key::HistRippleDelete,
+        "update_title" => Key::HistUpdateTitle,
+        "set_opacity" => Key::HistSetOpacity,
+        "set_canvas" => Key::HistSetCanvas,
+        "update_clip_properties" => Key::HistUpdateProps,
+        "set_clip_speed" => Key::HistSetSpeed,
+        "swap_clip_media" => Key::HistSwapMedia,
+        "set_track_flags" => Key::HistTrackFlags,
+        "add_marker" => Key::HistAddMarker,
+        "delete_marker" => Key::HistDeleteMarker,
+        "update_marker" => Key::HistUpdateMarker,
+        "ripple_trim_clip" => Key::HistRippleTrim,
+        "batch" => return trf(lang, Key::HistBatch, &[&command_count.to_string()]),
+        other => return other.to_string(),
+    };
+    tr(lang, key).to_string()
+}
+
 fn dim_name(lang: Lang, token: &str) -> &'static str {
     match token {
         "width" => tr(lang, Key::DimWidth),
@@ -848,6 +935,14 @@ pub fn localize_error(lang: Lang, message: &str) -> String {
             Key::ErrSpeedOverlap,
         ),
         ("target track does not exist", Key::ErrTargetTrack),
+        (
+            "playhead is not inside the selected clip",
+            Key::ErrPlayheadOutsideClip,
+        ),
+        (
+            "nudge would move the clip before 0",
+            Key::ErrNudgeBeforeZero,
+        ),
         ("Width must be a whole number", Key::ErrWidthWhole),
         ("Height must be a whole number", Key::ErrHeightWhole),
         ("Frame rate must be a number", Key::ErrFpsNumber),
@@ -873,6 +968,7 @@ pub fn localize_error(lang: Lang, message: &str) -> String {
         ("track ", Key::ErrTrackNotFound),
         ("timeline ", Key::ErrTimelineNotFound),
         ("media item ", Key::ErrMediaNotFound),
+        ("marker ", Key::ErrMarkerNotFound),
     ] {
         if let Some(rest) = message.strip_prefix(prefix) {
             if let Some(id) = rest.strip_suffix(" not found") {
@@ -1139,5 +1235,50 @@ mod tests {
         let clamped = parse_app_prefs("log_level=99\naccent=-1\nunknown=x\n");
         assert_eq!(clamped.log_level, 3);
         assert_eq!(clamped.accent, 0);
+    }
+    #[test]
+    fn history_labels_and_marker_errors_localize() {
+        for label in [
+            "add_clip",
+            "delete_clip",
+            "move_clip",
+            "trim_clip",
+            "split_clip",
+            "ripple_delete_clip",
+            "update_title",
+            "set_opacity",
+            "set_canvas",
+            "update_clip_properties",
+            "set_clip_speed",
+            "swap_clip_media",
+            "set_track_flags",
+            "add_marker",
+            "delete_marker",
+            "update_marker",
+            "ripple_trim_clip",
+        ] {
+            let en = history_label(Lang::En, label, 1);
+            let zh = history_label(Lang::Zh, label, 1);
+            assert!(!en.is_empty() && !zh.is_empty(), "{label}");
+            assert_ne!(en, label, "{label} fell through unmapped");
+        }
+        assert_eq!(
+            history_label(Lang::En, "batch", 3),
+            "Batch edit (3 commands)"
+        );
+        assert_eq!(history_label(Lang::Zh, "batch", 3), "批量编辑（3 条命令）");
+        assert_eq!(history_label(Lang::En, "unknown_key", 1), "unknown_key");
+        assert_eq!(
+            localize_error(Lang::Zh, "marker 7 not found"),
+            "找不到标记 7"
+        );
+        assert_eq!(
+            localize_error(Lang::Zh, "playhead is not inside the selected clip"),
+            "播放头不在选中片段内"
+        );
+        assert_eq!(
+            localize_error(Lang::Zh, "nudge would move the clip before 0"),
+            "微调会把片段移到 0 之前"
+        );
     }
 }

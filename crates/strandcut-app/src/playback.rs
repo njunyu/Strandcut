@@ -100,6 +100,83 @@ impl AudioClock {
     }
 }
 
+/// J/K/L shuttle state (study #5): a signed rate ladder
+/// -4/-2/-1/0/1/2/4. L steps forward (from reverse or stop it
+/// lands on 1x, then 2x, then 4x, capped); J mirrors it into
+/// reverse; K stops. Pure state — the GUI decides how each
+/// rate is rendered (1x through the player with audio, other
+/// rates by frame extraction, muted; see docs/editing.md).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Shuttle {
+    rate: f64,
+}
+
+impl Shuttle {
+    pub fn new() -> Self {
+        Shuttle { rate: 0.0 }
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.rate == 0.0
+    }
+
+    /// True when the rate needs the extraction path (anything
+    /// but stopped or normal 1x forward playback).
+    pub fn is_extraction_rate(&self) -> bool {
+        self.rate != 0.0 && self.rate != 1.0
+    }
+
+    pub fn press_l(&mut self) -> f64 {
+        self.rate = match self.rate {
+            r if r < 1.0 => 1.0,
+            1.0 => 2.0,
+            _ => 4.0,
+        };
+        self.rate
+    }
+
+    pub fn press_j(&mut self) -> f64 {
+        self.rate = match self.rate {
+            r if r > -1.0 => -1.0,
+            -1.0 => -2.0,
+            _ => -4.0,
+        };
+        self.rate
+    }
+
+    pub fn press_k(&mut self) -> f64 {
+        self.rate = 0.0;
+        self.rate
+    }
+
+    /// Sync with non-shuttle transport changes (Space play =
+    /// 1x, pause/stop = 0).
+    pub fn set_rate(&mut self, rate: f64) {
+        self.rate = rate;
+    }
+
+    /// Advance a playhead by `elapsed_secs` at the current
+    /// rate, clamped to [0, duration]. Returns
+    /// (new_position, hit_boundary): hitting either end stops
+    /// the shuttle (rate becomes 0) so the caller can park.
+    pub fn advance(&mut self, position: f64, elapsed_secs: f64, duration: f64) -> (f64, bool) {
+        let next = position + self.rate * elapsed_secs;
+        if next >= duration && self.rate > 0.0 {
+            self.rate = 0.0;
+            (duration.max(0.0), true)
+        } else if next <= 0.0 && self.rate < 0.0 {
+            self.rate = 0.0;
+            (0.0, true)
+        } else {
+            (next.clamp(0.0, duration.max(0.0)), false)
+        }
+    }
+}
+
 /// Segment containing `timeline_secs` (half-open), with the source
 /// time inside it. Returns segment index into `segments`.
 pub fn segment_at(segments: &[PlaybackSegment], timeline_secs: f64) -> Option<(usize, f64)> {
@@ -177,5 +254,34 @@ mod tests {
         assert_eq!(segment_at(&segments, 8.0), None);
         assert_eq!(next_segment_after(&segments, 4.0), Some(1));
         assert_eq!(next_segment_after(&segments, 8.0), None);
+    }
+    #[test]
+    fn shuttle_ladder_and_advance() {
+        let mut shuttle = Shuttle::new();
+        assert!(shuttle.is_stopped());
+        assert_eq!(shuttle.press_l(), 1.0);
+        assert!(!shuttle.is_extraction_rate());
+        assert_eq!(shuttle.press_l(), 2.0);
+        assert!(shuttle.is_extraction_rate());
+        assert_eq!(shuttle.press_l(), 4.0);
+        assert_eq!(shuttle.press_l(), 4.0); // capped
+                                            // J from forward goes to reverse 1x, then accelerates.
+        assert_eq!(shuttle.press_j(), -1.0);
+        assert_eq!(shuttle.press_j(), -2.0);
+        assert_eq!(shuttle.press_j(), -4.0);
+        assert_eq!(shuttle.press_j(), -4.0);
+        // L from reverse returns to forward 1x; K stops.
+        assert_eq!(shuttle.press_l(), 1.0);
+        assert_eq!(shuttle.press_k(), 0.0);
+        assert!(shuttle.is_stopped());
+
+        shuttle.set_rate(2.0);
+        assert_eq!(shuttle.advance(1.0, 0.5, 10.0), (2.0, false));
+        assert_eq!(shuttle.advance(9.5, 0.5, 10.0), (10.0, true));
+        assert!(shuttle.is_stopped());
+        shuttle.set_rate(-4.0);
+        assert_eq!(shuttle.advance(3.0, 0.5, 10.0), (1.0, false));
+        assert_eq!(shuttle.advance(1.0, 0.5, 10.0), (0.0, true));
+        assert!(shuttle.is_stopped());
     }
 }

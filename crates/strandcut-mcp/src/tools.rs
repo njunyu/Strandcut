@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{json, Map, Value};
 use strandcut_core::{
     ExportCodec, ExportEncoder, ExportPreferences, ExportResolution, SubtitleExportMode,
-    SubtitleFormat, TextStyle,
+    SubtitleFormat, TextStyle, MARKER_DEFAULT_COLOR,
 };
 
 use crate::state::{merge_text_style, same_file, McpState};
@@ -555,6 +555,64 @@ pub fn tool_definitions() -> Vec<Value> {
             true,
         ),
         tool(
+            "marker_add",
+            "Add marker",
+            "Add a sequence marker on the active timeline ruler (point marker, or a span \
+             when duration_secs > 0). Markers are named/colored navigation points; they do \
+             not affect export. Undoable. Returns the marker with its stable marker_id.",
+            schema(
+                json!({
+                    "time_secs": n("Timeline time in seconds (>= 0)."),
+                    "duration_secs": n("Span duration in seconds. Default 0 (point marker)."),
+                    "name": s("Marker name. Default empty."),
+                    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Marker color #RRGGBB. Default #FFCC00." },
+                }),
+                &["time_secs"],
+            ),
+            false,
+            false,
+        ),
+        tool(
+            "marker_list",
+            "List markers",
+            "All sequence markers on the active timeline, sorted by time, with stable \
+             marker_id values for marker_update/marker_delete.",
+            schema(json!({}), &[]),
+            true,
+            false,
+        ),
+        tool(
+            "marker_update",
+            "Update marker",
+            "Edit a marker's time/duration/name/color (omitted fields keep current \
+             values) as one undo step.",
+            schema(
+                json!({
+                    "marker_id": i("Marker id from marker_list."),
+                    "time_secs": n("New timeline time in seconds (>= 0)."),
+                    "duration_secs": n("New span duration in seconds (>= 0)."),
+                    "name": s("New name."),
+                    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "New color #RRGGBB." },
+                }),
+                &["marker_id"],
+            ),
+            false,
+            false,
+        ),
+        tool(
+            "marker_delete",
+            "Delete marker",
+            "Delete a sequence marker. Undoable.",
+            schema(
+                json!({
+                    "marker_id": i("Marker id from marker_list."),
+                }),
+                &["marker_id"],
+            ),
+            false,
+            true,
+        ),
+        tool(
             "history_undo",
             "Undo",
             "Undo the last edit step (a batch import counts as one step).",
@@ -714,6 +772,10 @@ pub fn tool_names() -> Vec<&'static str> {
         "subtitles_import",
         "subtitles_export",
         "export_video",
+        "marker_add",
+        "marker_list",
+        "marker_update",
+        "marker_delete",
         "history_undo",
         "history_redo",
         "ai_models_status",
@@ -853,6 +915,23 @@ pub fn call_tool(
             Ok(state.subtitles_export(path, format, opt_bool(args, "overwrite", false)?)?)
         }
         "export_video" => export_video(state, args, progress),
+        "marker_add" => Ok(state.marker_add(
+            req_f64(args, "time_secs")?,
+            opt_f64(args, "duration_secs")?.unwrap_or(0.0),
+            opt_str(args, "name")?.unwrap_or("").to_string(),
+            opt_str(args, "color")?
+                .unwrap_or(MARKER_DEFAULT_COLOR)
+                .to_string(),
+        )?),
+        "marker_list" => Ok(state.marker_list_json()?),
+        "marker_update" => Ok(state.marker_update(
+            req_u64(args, "marker_id")?,
+            opt_f64(args, "time_secs")?,
+            opt_f64(args, "duration_secs")?,
+            opt_str(args, "name")?.map(str::to_string),
+            opt_str(args, "color")?.map(str::to_string),
+        )?),
+        "marker_delete" => Ok(state.marker_delete(req_u64(args, "marker_id")?)?),
         "history_undo" => Ok(state.undo()?),
         "history_redo" => Ok(state.redo()?),
         "ai_models_status" => Ok(crate::ai::ai_models_status()?),
