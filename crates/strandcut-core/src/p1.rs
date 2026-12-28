@@ -90,6 +90,10 @@ impl KeyframeProperty {
 }
 
 /// Interpolation curve from a keyframe to the next one.
+/// `Bezier` uses the keyframe's `bezier` control handles
+/// (study #14); without handles it falls back to the CSS
+/// ease-in-out handles. `Hold` keeps the value until the
+/// next keyframe (step).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
@@ -98,6 +102,61 @@ pub enum Easing {
     EaseIn,
     EaseOut,
     EaseInOut,
+    Hold,
+    Bezier,
+}
+
+/// Default cubic-bezier handles (x1, y1, x2, y2) in
+/// segment-normalized coordinates: CSS ease-in-out.
+pub const BEZIER_DEFAULT_HANDLES: [f64; 4] = [0.42, 0.0, 0.58, 1.0];
+
+/// Evaluate a cubic-bezier easing: control points
+/// (0,0), (x1,y1), (x2,y2), (1,1); solve x(u) = `u_in` for
+/// the curve parameter (Newton with bisection fallback —
+/// the standard CSS timing-function evaluation, adapted
+/// from the design in FilmCraft's keyframe interpolation,
+/// study #14; implementation original), then return y(u).
+/// x handles must lie in 0..=1 (validated at edit time);
+/// y handles may overshoot 0..=1 for anticipation effects.
+pub fn cubic_bezier_ease(handles: [f64; 4], u_in: f64) -> f64 {
+    let [x1, y1, x2, y2] = handles;
+    let u_in = u_in.clamp(0.0, 1.0);
+    if u_in == 0.0 || u_in == 1.0 {
+        return u_in;
+    }
+    let curve = |a: f64, b: f64, t: f64| {
+        let inv = 1.0 - t;
+        3.0 * inv * inv * t * a + 3.0 * inv * t * t * b + t * t * t
+    };
+    let derivative = |a: f64, b: f64, t: f64| {
+        let inv = 1.0 - t;
+        3.0 * inv * inv * a + 6.0 * inv * t * (b - a) + 3.0 * t * t * (1.0 - b)
+    };
+    // Newton iterations from t = u_in.
+    let mut t = u_in;
+    for _ in 0..8 {
+        let err = curve(x1, x2, t) - u_in;
+        if err.abs() < 1e-9 {
+            return curve(y1, y2, t);
+        }
+        let slope = derivative(x1, x2, t);
+        if slope.abs() < 1e-9 {
+            break;
+        }
+        t = (t - err / slope).clamp(0.0, 1.0);
+    }
+    // Bisection fallback (x(u) is monotone for x handles in
+    // 0..=1, so this always converges).
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..48 {
+        t = (lo + hi) / 2.0;
+        if curve(x1, x2, t) < u_in {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    curve(y1, y2, (lo + hi) / 2.0)
 }
 
 impl Easing {
@@ -115,6 +174,17 @@ impl Easing {
                     1.0 - (-2.0 * u + 2.0).powi(3) / 2.0
                 }
             }
+            Easing::Hold => {
+                if u >= 1.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Handle-less bezier (apply has no keyframe
+            // context): default ease-in-out handles.
+            // evaluate_track passes the real handles.
+            Easing::Bezier => cubic_bezier_ease(BEZIER_DEFAULT_HANDLES, u),
         }
     }
 
@@ -124,8 +194,20 @@ impl Easing {
             Easing::EaseIn => "ease-in",
             Easing::EaseOut => "ease-out",
             Easing::EaseInOut => "ease-in-out",
+            Easing::Hold => "hold",
+            Easing::Bezier => "bezier",
         }
     }
+
+    /// All easings in UI selector order.
+    pub const ALL: [Easing; 6] = [
+        Easing::Linear,
+        Easing::EaseIn,
+        Easing::EaseOut,
+        Easing::EaseInOut,
+        Easing::Hold,
+        Easing::Bezier,
+    ];
 }
 
 /// One keyframe: `fraction` of clip duration (0..=1), `value`,
@@ -136,6 +218,11 @@ pub struct Keyframe {
     pub value: f64,
     #[serde(default, skip_serializing_if = "is_linear")]
     pub easing: Easing,
+    /// Cubic-bezier control handles (x1, y1, x2, y2) for
+    /// `Easing::Bezier`, segment-normalized. Absent in older
+    /// project files; skipped when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bezier: Option<[f64; 4]>,
 }
 
 fn is_linear(easing: &Easing) -> bool {
@@ -148,6 +235,7 @@ impl Keyframe {
             fraction,
             value,
             easing: Easing::Linear,
+            bezier: None,
         }
     }
 }
@@ -259,6 +347,20 @@ impl ClipKeyframes {
                         keyframe.value
                     )));
                 }
+                if let Some(handles) = keyframe.bezier {
+                    let [x1, y1, x2, y2] = handles;
+                    if !handles.iter().all(|v| v.is_finite())
+                        || !(0.0..=1.0).contains(&x1)
+                        || !(0.0..=1.0).contains(&x2)
+                        || !(-1.0..=2.0).contains(&y1)
+                        || !(-1.0..=2.0).contains(&y2)
+                    {
+                        return Err(CoreError::Invalid(format!(
+                            "{} keyframe bezier handles {handles:?} out of range                              (x 0..=1, y -1..=2)",
+                            property.label()
+                        )));
+                    }
+                }
                 if let Some(prev) = previous {
                     if keyframe.fraction <= prev + 1e-9 {
                         return Err(CoreError::Invalid(format!(
@@ -348,7 +450,12 @@ pub fn evaluate_track(track: &[Keyframe], fraction: f64, static_value: f64) -> f
             } else {
                 0.0
             };
-            return a.value + (b.value - a.value) * a.easing.apply(u);
+            let shaped = if a.easing == Easing::Bezier {
+                cubic_bezier_ease(a.bezier.unwrap_or(BEZIER_DEFAULT_HANDLES), u)
+            } else {
+                a.easing.apply(u)
+            };
+            return a.value + (b.value - a.value) * shaped;
         }
     }
     last.value
@@ -436,12 +543,13 @@ impl Transition {
     }
 }
 
-/// Clip effect kinds (P1 basic pack). Parameter meaning/ranges:
-/// brightness -1..=1 (0 neutral, additive), contrast 0..=2
-/// (1 neutral), saturation 0..=2 (1 neutral, 0 = grayscale),
-/// blur 0..=20 (0 neutral; radius in px at 1080p reference
-/// height, scaled by frame height when applied so preview and
-/// export match visually).
+/// Clip effect kinds. Parameter schema (labels, ranges,
+/// neutrals) lives in the definition table
+/// (`crate::effects::effect_defs`, study #16); this enum is
+/// only the identity. The first four are the P1 basic pack;
+/// Grade/Curves/Lut/Vignette/ColorWheels/HslSecondary are
+/// the color workspace sections (study #10/#11, adaptation
+/// #6/#7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectKind {
@@ -449,42 +557,62 @@ pub enum EffectKind {
     Contrast,
     Saturation,
     Blur,
+    /// Basic correction: exposure/contrast/highlights/
+    /// shadows/whites/blacks/temperature/tint/saturation.
+    Grade,
+    /// RGB curves (master + per-channel, monotone cubic).
+    Curves,
+    /// `.cube` LUT input (path in `Effect::lut_path`).
+    Lut,
+    Vignette,
+    /// Lift/gamma/gain per channel.
+    ColorWheels,
+    /// Hue-band secondary correction.
+    HslSecondary,
 }
 
 impl EffectKind {
+    /// Machine label (kept stable; bilingual display labels
+    /// come from the definition table).
     pub fn label(&self) -> &'static str {
-        match self {
-            EffectKind::Brightness => "brightness",
-            EffectKind::Contrast => "contrast",
-            EffectKind::Saturation => "saturation",
-            EffectKind::Blur => "blur",
-        }
+        self.def().id
     }
 
+    /// Neutral value of parameter 0 (`Effect::value`).
     pub fn neutral_value(&self) -> f64 {
-        match self {
-            EffectKind::Brightness | EffectKind::Blur => 0.0,
-            EffectKind::Contrast | EffectKind::Saturation => 1.0,
-        }
+        self.def().params[0].neutral
     }
 
+    /// Legal range of parameter 0.
     pub fn value_range(&self) -> (f64, f64) {
-        match self {
-            EffectKind::Brightness => (-1.0, 1.0),
-            EffectKind::Contrast | EffectKind::Saturation => (0.0, 2.0),
-            EffectKind::Blur => (0.0, 20.0),
-        }
+        let p = &self.def().params[0];
+        (p.min, p.max)
     }
 }
 
-/// One effect in a clip's chain. Order is significant; disabled
-/// or neutral effects pass through untouched.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// One effect in a clip's chain. Order is significant;
+/// disabled or neutral effects pass through untouched.
+/// `value` is parameter 0 (the pre-batch-6 field, kept so
+/// old project files load unchanged); `params` carries
+/// parameters 1.. in definition-table order, missing
+/// entries reading as their neutral. `curve` is only for
+/// Curves, `lut_path` only for Lut.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Effect {
     pub kind: EffectKind,
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub value: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<crate::effects::CurveSet>,
+    /// `.cube` file path as chosen in the file dialog
+    /// (absolute in practice; stored verbatim like media
+    /// paths, so a relative path resolves against the
+    /// process working directory — documented limitation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lut_path: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -497,23 +625,142 @@ impl Effect {
             kind,
             enabled: true,
             value: kind.neutral_value(),
+            params: Vec::new(),
+            curve: if kind == EffectKind::Curves {
+                Some(crate::effects::CurveSet::default())
+            } else {
+                None
+            },
+            lut_path: None,
         }
+    }
+
+    /// Parameter `index` (0 = `value`); missing entries read
+    /// as the definition neutral. Out-of-table indices read
+    /// as 0.
+    pub fn param(&self, index: usize) -> f64 {
+        if index == 0 {
+            return self.value;
+        }
+        match self.params.get(index - 1) {
+            Some(value) => *value,
+            None => self
+                .kind
+                .def()
+                .params
+                .get(index)
+                .map(|p| p.neutral)
+                .unwrap_or(0.0),
+        }
+    }
+
+    /// Set parameter `index`, extending `params` with
+    /// neutrals as needed and trimming trailing neutrals so
+    /// equal states compare (and serialize) equal.
+    pub fn set_param(&mut self, index: usize, value: f64) {
+        if index == 0 {
+            self.value = value;
+            return;
+        }
+        let defs = self.kind.def().params;
+        if index >= defs.len() {
+            return;
+        }
+        while self.params.len() < index {
+            let neutral = defs[self.params.len() + 1].neutral;
+            self.params.push(neutral);
+        }
+        self.params[index - 1] = value;
+        while let Some(last) = self.params.last() {
+            let neutral = defs[self.params.len()].neutral;
+            if (*last - neutral).abs() <= 1e-12 {
+                self.params.pop();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// All parameters in table order (neutrals filled in).
+    pub fn all_params(&self) -> Vec<f64> {
+        (0..self.kind.def().params.len())
+            .map(|i| self.param(i))
+            .collect()
     }
 
     /// True when this effect changes pixels (enabled and
     /// non-neutral). Neutral/disabled = exact pass-through.
+    /// Curves/Lut activity is structural: a non-identity
+    /// curve at mix > 0, a chosen LUT file at intensity > 0.
     pub fn is_active(&self) -> bool {
-        self.enabled && (self.value - self.kind.neutral_value()).abs() > 1e-9
+        if !self.enabled {
+            return false;
+        }
+        match self.kind {
+            EffectKind::Curves => {
+                self.value > 1e-9
+                    && self
+                        .curve
+                        .as_ref()
+                        .map(|curve| !curve.is_identity())
+                        .unwrap_or(false)
+            }
+            EffectKind::Lut => {
+                self.value > 1e-9
+                    && self
+                        .lut_path
+                        .as_deref()
+                        .map(|path| !path.trim().is_empty())
+                        .unwrap_or(false)
+            }
+            _ => self
+                .kind
+                .def()
+                .params
+                .iter()
+                .enumerate()
+                .any(|(i, p)| (self.param(i) - p.neutral).abs() > 1e-9),
+        }
     }
 
     pub fn validate(&self) -> Result<()> {
-        let (min, max) = self.kind.value_range();
-        if !self.value.is_finite() || self.value < min || self.value > max {
+        let def = self.kind.def();
+        if self.params.len() + 1 > def.params.len() {
             return Err(CoreError::Invalid(format!(
-                "{} value {} out of range {min}..={max}",
-                self.kind.label(),
-                self.value
+                "{} effect has {} parameters, definition has {}",
+                def.id,
+                self.params.len() + 1,
+                def.params.len()
             )));
+        }
+        for (i, p) in def.params.iter().enumerate() {
+            let value = self.param(i);
+            if !value.is_finite() || value < p.min || value > p.max {
+                return Err(CoreError::Invalid(format!(
+                    "{} {} value {} out of range {}..={}",
+                    def.id, p.key, value, p.min, p.max
+                )));
+            }
+        }
+        if let Some(curve) = &self.curve {
+            if self.kind != EffectKind::Curves {
+                return Err(CoreError::Invalid(format!(
+                    "{} effect must not carry curve points",
+                    def.id
+                )));
+            }
+            curve.validate()?;
+        }
+        if let Some(path) = &self.lut_path {
+            if self.kind != EffectKind::Lut {
+                return Err(CoreError::Invalid(format!(
+                    "{} effect must not carry a LUT path",
+                    def.id
+                )));
+            }
+            if path.trim().is_empty() {
+                return Err(CoreError::Invalid("LUT path is empty".into()));
+            }
         }
         Ok(())
     }
@@ -779,12 +1026,10 @@ mod tests {
         eased[0].easing = Easing::EaseInOut;
         assert!((evaluate_track(&eased, 0.5, 0.0) - 0.5).abs() < 1e-9);
         // Easing endpoints are exact.
-        for easing in [
-            Easing::Linear,
-            Easing::EaseIn,
-            Easing::EaseOut,
-            Easing::EaseInOut,
-        ] {
+        for easing in Easing::ALL {
+            if easing == Easing::Hold {
+                continue; // hold jumps at u=1 by design
+            }
             assert_eq!(easing.apply(0.0), 0.0);
             assert_eq!(easing.apply(1.0), 1.0);
         }
@@ -914,6 +1159,12 @@ mod tests {
             EffectKind::Contrast,
             EffectKind::Saturation,
             EffectKind::Blur,
+            EffectKind::Grade,
+            EffectKind::Curves,
+            EffectKind::Lut,
+            EffectKind::Vignette,
+            EffectKind::ColorWheels,
+            EffectKind::HslSecondary,
         ] {
             let effect = Effect::new(kind);
             assert!(!effect.is_active(), "{kind:?} neutral must be inactive");
@@ -1007,5 +1258,109 @@ mod tests {
         .validate(4.0)
         .is_err());
         p1.validate(4.0).unwrap();
+    }
+    #[test]
+    fn bezier_and_hold_easing_evaluation() {
+        // Hold: value stays until the next keyframe.
+        let mut track = vec![kf(0.0, 0.0), kf(1.0, 1.0)];
+        track[0].easing = Easing::Hold;
+        assert_eq!(evaluate_track(&track, 0.99, 9.0), 0.0);
+        assert_eq!(evaluate_track(&track, 1.0, 9.0), 1.0);
+        assert_eq!(Easing::Hold.apply(0.5), 0.0);
+        assert_eq!(Easing::Hold.apply(1.0), 1.0);
+        // Bezier with linear handles (1/3,1/3,2/3,2/3) is
+        // the identity; ease-in-out handles pass midpoint
+        // and stay monotone; overshoot handles exceed 1.
+        for u in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let y = cubic_bezier_ease([1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0], u);
+            assert!((y - u).abs() < 1e-6, "u={u} y={y}");
+        }
+        assert!((cubic_bezier_ease(BEZIER_DEFAULT_HANDLES, 0.5) - 0.5).abs() < 1e-9);
+        assert!(cubic_bezier_ease([0.5, 1.8, 0.5, 1.8], 0.5) > 1.0);
+        assert_eq!(cubic_bezier_ease(BEZIER_DEFAULT_HANDLES, 0.0), 0.0);
+        assert_eq!(cubic_bezier_ease(BEZIER_DEFAULT_HANDLES, 1.0), 1.0);
+        // Track evaluation uses the keyframe's handles.
+        track[0].easing = Easing::Bezier;
+        track[0].bezier = Some([0.0, 0.0, 0.0, 1.0]); // strong ease-out
+        assert!(evaluate_track(&track, 0.5, 9.0) > 0.8);
+        // No handles: default ease-in-out.
+        track[0].bezier = None;
+        assert!((evaluate_track(&track, 0.5, 9.0) - 0.5).abs() < 1e-9);
+        // Validation: x handles outside 0..=1 rejected.
+        let mut keyframes = ClipKeyframes::default();
+        let mut bad = kf(0.0, 0.0);
+        bad.easing = Easing::Bezier;
+        bad.bezier = Some([1.5, 0.0, 0.5, 1.0]);
+        keyframes.opacity = vec![bad];
+        assert!(keyframes.validate().is_err());
+        keyframes.opacity[0].bezier = Some([0.5, 2.5, 0.5, 1.0]);
+        assert!(keyframes.validate().is_err());
+        keyframes.opacity[0].bezier = Some([0.5, 1.5, 0.5, 1.0]);
+        keyframes.validate().unwrap();
+        // Labels stable.
+        assert_eq!(Easing::Hold.label(), "hold");
+        assert_eq!(Easing::Bezier.label(), "bezier");
+    }
+
+    #[test]
+    fn multi_param_effect_params_and_activity() {
+        // Grade: param 0 is exposure (value), rest in params.
+        let mut grade = Effect::new(EffectKind::Grade);
+        assert!(!grade.is_active());
+        assert_eq!(grade.all_params().len(), 9);
+        grade.set_param(0, 0.5);
+        grade.set_param(6, -0.25); // temperature
+        assert_eq!(grade.value, 0.5);
+        assert_eq!(grade.param(6), -0.25);
+        assert_eq!(grade.param(3), 0.0); // neutral fill
+        assert!(grade.is_active());
+        grade.validate().unwrap();
+        // Trailing neutrals trim back to the empty form.
+        grade.set_param(0, 0.0);
+        grade.set_param(6, 0.0);
+        assert!(grade.params.is_empty());
+        assert_eq!(grade, Effect::new(EffectKind::Grade));
+        // Out-of-range / too many params rejected.
+        grade.set_param(1, 5.0);
+        assert!(grade.validate().is_err());
+        let mut bad = Effect::new(EffectKind::Blur);
+        bad.params = vec![1.0];
+        assert!(bad.validate().is_err());
+        // Curves activity is structural.
+        let mut curves = Effect::new(EffectKind::Curves);
+        assert!(!curves.is_active());
+        curves.curve.as_mut().unwrap().master = vec![(0.0, 0.0), (0.5, 0.7), (1.0, 1.0)];
+        assert!(curves.is_active());
+        curves.set_param(0, 0.0); // mix 0
+        assert!(!curves.is_active());
+        curves.set_param(0, 1.0);
+        curves.validate().unwrap();
+        // LUT activity needs a path.
+        let mut lut = Effect::new(EffectKind::Lut);
+        assert!(!lut.is_active());
+        lut.lut_path = Some("/tmp/look.cube".into());
+        assert!(lut.is_active());
+        lut.validate().unwrap();
+        lut.lut_path = Some("  ".into());
+        assert!(lut.validate().is_err());
+        // Curve/LUT payloads on wrong kinds rejected.
+        let mut wrong = Effect::new(EffectKind::Brightness);
+        wrong.lut_path = Some("/tmp/x.cube".into());
+        assert!(wrong.validate().is_err());
+        wrong.lut_path = None;
+        wrong.curve = Some(crate::effects::CurveSet::default());
+        assert!(wrong.validate().is_err());
+        // Old JSON (kind/enabled/value only) loads; neutral
+        // new effects serialize without params/curve/lut_path.
+        let old: Effect =
+            serde_json::from_str(r#"{"kind":"brightness","enabled":true,"value":0.2}"#).unwrap();
+        assert_eq!(old.param(0), 0.2);
+        let json = serde_json::to_string(&Effect::new(EffectKind::Grade)).unwrap();
+        assert!(!json.contains("params"), "{json}");
+        let mut grade = Effect::new(EffectKind::Grade);
+        grade.set_param(8, -1.0);
+        let json = serde_json::to_string(&grade).unwrap();
+        let back: Effect = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, grade);
     }
 }

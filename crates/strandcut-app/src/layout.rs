@@ -67,11 +67,11 @@ impl WorkspaceLayout {
 
 /// Default arrangement per workspace (existing real panels):
 /// Editing = media + basic; Assembly = wide media library +
-/// basic; Color = effects library (brightness/contrast/
-/// saturation/blur) + effects inspector; Effects = effects
-/// library + keyframes inspector; Audio = audio library
-/// (TTS/denoise) + basic (volume); Subtitles = subtitle
-/// library (import/auto-captions) + text inspector.
+/// basic; Color = scopes (left) + six-section color pane
+/// (right, batch 6); Effects = effects browser + keyframes
+/// inspector; Audio = mixer strips + loudness (left) + basic
+/// (clip volume); Subtitles = subtitle library
+/// (import/auto-captions) + text inspector.
 pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
     WorkspaceLayout {
         left_width: 228,
@@ -86,19 +86,19 @@ pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
         inspector_section: 0,
     },
     WorkspaceLayout {
-        left_width: 260,
-        right_width: 320,
+        left_width: 300,
+        right_width: 340,
         library_category: 5,
         inspector_section: 4,
     },
     WorkspaceLayout {
-        left_width: 260,
+        left_width: 280,
         right_width: 320,
         library_category: 5,
         inspector_section: 2,
     },
     WorkspaceLayout {
-        left_width: 260,
+        left_width: 340,
         right_width: 300,
         library_category: 1,
         inspector_section: 0,

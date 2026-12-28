@@ -4,7 +4,7 @@
 （AGPL-3.0-or-later）的公开源码与架构独立开发，使用自有名称与品牌；
 许可与署名见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。（曾用名 Scrubline，2026-12-28 改名；旧项目文件/环境变量/用户目录兼容策略见 CHANGELOG。）
 
-**状态：P0 骨架 + GUI 壳层 + 波纹删除/标题/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 时间线缩略图条/音频波形/帧调度优先级（[docs/timeline-media.md](docs/timeline-media.md)）+ 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/抠图/超分/视频稳定（模型用户确认后下载） + UI 布局结构对齐 Concat（素材库/预览/属性三栏 + 时间线工具条，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）。** 还不是可用的
+**状态：P0 骨架 + GUI 壳层 + 波纹删除/标题/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 时间线缩略图条/音频波形/帧调度优先级（[docs/timeline-media.md](docs/timeline-media.md)）+ 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/抠图/超分/视频稳定（模型用户确认后下载） + UI 布局结构对齐 Concat（素材库/预览/属性三栏 + 时间线工具条，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）+ 调色六段/示波器/混音台/BS.1770 响度/关键帧贝塞尔/效果浏览器（[docs/color-audio.md](docs/color-audio.md)）。** 还不是可用的
 剪辑器：已有文档模型、命令层与撤销、媒体探测、导出（可烧录标题），
 以及 Slint 图形界面（工具栏、预览、时间线 scrub/选中/分割/删除/
 波纹删除、标题添加与编辑、播放、导出、自动保存与崩溃恢复）。

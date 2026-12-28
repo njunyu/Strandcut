@@ -200,15 +200,21 @@ pub fn random_p1(rng: &mut Rng, duration_secs: f64) -> ClipP1 {
         let (min, max) = property.value_range();
         let track: Vec<Keyframe> = chosen
             .into_iter()
-            .map(|fraction| Keyframe {
-                fraction,
-                value: rng.rounded(min, max),
-                easing: *rng.pick(&[
-                    Easing::Linear,
-                    Easing::EaseIn,
-                    Easing::EaseOut,
-                    Easing::EaseInOut,
-                ]),
+            .map(|fraction| {
+                let easing = *rng.pick(&Easing::ALL);
+                Keyframe {
+                    fraction,
+                    value: rng.rounded(min, max),
+                    easing,
+                    bezier: (easing == Easing::Bezier).then(|| {
+                        [
+                            rng.rounded(0.0, 1.0),
+                            rng.rounded(-0.5, 1.5),
+                            rng.rounded(0.0, 1.0),
+                            rng.rounded(-0.5, 1.5),
+                        ]
+                    }),
+                }
             })
             .collect();
         *keyframes.track_mut(property) = track;
@@ -220,13 +226,34 @@ pub fn random_p1(rng: &mut Rng, duration_secs: f64) -> ClipP1 {
                 EffectKind::Contrast,
                 EffectKind::Saturation,
                 EffectKind::Blur,
+                EffectKind::Grade,
+                EffectKind::Curves,
+                EffectKind::Lut,
+                EffectKind::Vignette,
+                EffectKind::ColorWheels,
+                EffectKind::HslSecondary,
             ]);
-            let (min, max) = kind.value_range();
-            Effect {
-                kind,
-                enabled: rng.chance(80),
-                value: rng.rounded(min, max),
+            let mut effect = Effect::new(kind);
+            effect.enabled = rng.chance(80);
+            for (i, def) in kind.def().params.iter().enumerate() {
+                if rng.chance(60) {
+                    effect.set_param(i, rng.rounded(def.min, def.max));
+                }
             }
+            if kind == EffectKind::Curves && rng.chance(70) {
+                effect.curve = Some(strandcut_core::CurveSet {
+                    master: vec![
+                        (0.0, rng.rounded(0.0, 0.5)),
+                        (0.5, rng.rounded(0.25, 0.75)),
+                        (1.0, rng.rounded(0.5, 1.0)),
+                    ],
+                    ..Default::default()
+                });
+            }
+            if kind == EffectKind::Lut && rng.chance(70) {
+                effect.lut_path = Some("/tmp/fuzz.cube".into());
+            }
+            effect
         })
         .collect();
     let transition_in = if rng.chance(25) && duration_secs >= 0.25 {

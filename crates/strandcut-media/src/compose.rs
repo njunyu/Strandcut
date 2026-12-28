@@ -30,8 +30,11 @@
 //! frame before compositing ([`apply_effects`]).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use strandcut_core::{Effect, EffectKind};
+use strandcut_core::{parse_cube, CubeLut, Effect, EffectKind};
 
 use crate::decode::RgbaFrame;
 
@@ -107,9 +110,19 @@ impl<'a> Layer<'a> {
 /// by the same visual amount. Alpha is never touched (color
 /// effects on RGB only; blur likewise, so alpha edges stay
 /// crisp — a documented simplification).
-pub fn apply_effects<'a>(frame: &'a RgbaFrame, effects: &[Effect]) -> Cow<'a, RgbaFrame> {
+///
+/// The color effects (grade/curves/LUT/vignette/wheels/HSL,
+/// study #10/#11) are the same code path for preview,
+/// playback and libav export, so all three agree pixel for
+/// pixel. A LUT effect whose file is missing or unparsable
+/// is an explicit error (never a silent pass-through); the
+/// caller surfaces it (export aborts, preview shows it).
+pub fn apply_effects<'a>(
+    frame: &'a RgbaFrame,
+    effects: &[Effect],
+) -> Result<Cow<'a, RgbaFrame>, String> {
     if !effects.iter().any(Effect::is_active) {
-        return Cow::Borrowed(frame);
+        return Ok(Cow::Borrowed(frame));
     }
     let mut out = frame.clone();
     for effect in effects.iter().filter(|e| e.is_active()) {
@@ -147,9 +160,298 @@ pub fn apply_effects<'a>(frame: &'a RgbaFrame, effects: &[Effect]) -> Cow<'a, Rg
                 let radius = (effect.value * out.height as f64 / 1080.0).round().max(1.0) as u32;
                 box_blur(&mut out, radius);
             }
+            EffectKind::Grade => apply_grade(&mut out, effect),
+            EffectKind::Curves => apply_curves(&mut out, effect),
+            EffectKind::Lut => apply_lut(&mut out, effect)?,
+            EffectKind::Vignette => apply_vignette(&mut out, effect),
+            EffectKind::ColorWheels => apply_wheels(&mut out, effect),
+            EffectKind::HslSecondary => apply_hsl_secondary(&mut out, effect),
         }
     }
-    Cow::Owned(out)
+    Ok(Cow::Owned(out))
+}
+
+fn write_rgb(px: &mut [u8; 4], rgb: [f32; 3]) {
+    for c in 0..3 {
+        px[c] = (rgb[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+}
+
+fn read_rgb(px: &[u8; 4]) -> [f32; 3] {
+    [
+        px[0] as f32 / 255.0,
+        px[1] as f32 / 255.0,
+        px[2] as f32 / 255.0,
+    ]
+}
+
+fn luma709(rgb: [f32; 3]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
+/// Basic correction (study #10). Order: exposure (EV) ->
+/// temperature/tint channel gains -> luma-weighted
+/// shadows/highlights/blacks/whites offsets -> contrast
+/// about mid gray -> saturation about Rec.709 luma. All
+/// parameters are offsets neutral at 0 (saturation -1 is
+/// grayscale, contrast -1 is flat mid gray).
+fn apply_grade(frame: &mut RgbaFrame, effect: &Effect) {
+    let p = effect.all_params();
+    let (exposure, contrast, highlights, shadows, whites, blacks, temperature, tint, saturation) = (
+        p[0] as f32,
+        p[1] as f32,
+        p[2] as f32,
+        p[3] as f32,
+        p[4] as f32,
+        p[5] as f32,
+        p[6] as f32,
+        p[7] as f32,
+        p[8] as f32,
+    );
+    let exposure_gain = 2f32.powf(exposure);
+    let temp_r = 1.0 + 0.25 * temperature;
+    let temp_b = 1.0 - 0.25 * temperature;
+    let tint_g = 1.0 - 0.2 * tint;
+    let tint_rb = 1.0 + 0.05 * tint;
+    for px in frame.data.as_chunks_mut::<4>().0 {
+        let mut rgb = read_rgb(px);
+        rgb[0] *= exposure_gain * temp_r * tint_rb;
+        rgb[1] *= exposure_gain * tint_g;
+        rgb[2] *= exposure_gain * temp_b * tint_rb;
+        let y = luma709(rgb).clamp(0.0, 1.0);
+        let shadow_w = (1.0 - y) * (1.0 - y);
+        let highlight_w = y * y;
+        let black_w = shadow_w * shadow_w * shadow_w;
+        let white_w = highlight_w * highlight_w * highlight_w;
+        let offset = shadows * 0.35 * shadow_w
+            + highlights * 0.35 * highlight_w
+            + blacks * 0.3 * black_w
+            + whites * 0.3 * white_w;
+        for channel in &mut rgb {
+            *channel += offset;
+            *channel = (*channel - 0.5) * (1.0 + contrast) + 0.5;
+        }
+        let gray = luma709(rgb);
+        for channel in &mut rgb {
+            *channel = gray + (*channel - gray) * (1.0 + saturation);
+        }
+        write_rgb(px, rgb);
+    }
+}
+
+/// RGB curves through 256-entry LUTs: master first, then
+/// the per-channel curve, blended by the mix parameter.
+fn apply_curves(frame: &mut RgbaFrame, effect: &Effect) {
+    let Some(curve) = &effect.curve else {
+        return;
+    };
+    let mix = effect.value as f32;
+    let master = curve.build_lut(strandcut_core::CURVE_MASTER);
+    let channels = [
+        curve.build_lut(strandcut_core::CURVE_RED),
+        curve.build_lut(strandcut_core::CURVE_GREEN),
+        curve.build_lut(strandcut_core::CURVE_BLUE),
+    ];
+    for px in frame.data.as_chunks_mut::<4>().0 {
+        for c in 0..3 {
+            let curved = channels[c][master[px[c] as usize] as usize] as f32;
+            px[c] = (px[c] as f32 * (1.0 - mix) + curved * mix)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Parsed-LUT cache keyed by path, invalidated by mtime +
+/// length so editing the .cube file takes effect without a
+/// restart. Shared by preview/playback/export.
+type LutCache = Mutex<HashMap<PathBuf, (u64, u64, Arc<CubeLut>)>>;
+
+fn lut_cache() -> &'static LutCache {
+    static CACHE: OnceLock<LutCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Load (and cache) a `.cube` LUT file. Explicit errors for
+/// missing/unreadable/unparsable files — a LUT effect never
+/// silently passes through.
+pub fn load_cube_lut(path: &Path) -> Result<Arc<CubeLut>, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("LUT file {} cannot be read: {e}", path.display()))?;
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let len = metadata.len();
+    if let Ok(cache) = lut_cache().lock() {
+        if let Some((cached_mtime, cached_len, lut)) = cache.get(path) {
+            if *cached_mtime == mtime && *cached_len == len {
+                return Ok(lut.clone());
+            }
+        }
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("LUT file {} cannot be read: {e}", path.display()))?;
+    let lut = parse_cube(&text)
+        .map_err(|e| format!("LUT file {} is not a valid .cube: {e}", path.display()))?;
+    let lut = Arc::new(lut);
+    if let Ok(mut cache) = lut_cache().lock() {
+        cache.insert(path.to_path_buf(), (mtime, len, lut.clone()));
+    }
+    Ok(lut)
+}
+
+fn apply_lut(frame: &mut RgbaFrame, effect: &Effect) -> Result<(), String> {
+    let Some(path) = effect.lut_path.as_deref() else {
+        return Ok(());
+    };
+    let lut = load_cube_lut(Path::new(path))?;
+    let intensity = effect.value as f32;
+    for px in frame.data.as_chunks_mut::<4>().0 {
+        let rgb = read_rgb(px);
+        let mapped = lut.sample(rgb);
+        write_rgb(
+            px,
+            [
+                rgb[0] * (1.0 - intensity) + mapped[0] * intensity,
+                rgb[1] * (1.0 - intensity) + mapped[1] * intensity,
+                rgb[2] * (1.0 - intensity) + mapped[2] * intensity,
+            ],
+        );
+    }
+    Ok(())
+}
+
+/// Vignette: radial falloff from `midpoint` (normalized
+/// radius, 1 = corner) over a feather width; negative
+/// amount darkens toward the corners, positive brightens.
+fn apply_vignette(frame: &mut RgbaFrame, effect: &Effect) {
+    let amount = effect.param(0) as f32;
+    let midpoint = effect.param(1) as f32;
+    let feather = effect.param(2) as f32;
+    let (w, h) = (frame.width as f32, frame.height as f32);
+    if w == 0.0 || h == 0.0 {
+        return;
+    }
+    let aspect = w / h;
+    let corner = (aspect * aspect + 1.0).sqrt();
+    let width = 0.1 + feather * 0.9;
+    for y in 0..frame.height {
+        let dy = (y as f32 + 0.5) / h * 2.0 - 1.0;
+        for x in 0..frame.width {
+            let dx = ((x as f32 + 0.5) / w * 2.0 - 1.0) * aspect;
+            let r = (dx * dx + dy * dy).sqrt() / corner;
+            let t = ((r - midpoint) / width).clamp(0.0, 1.0);
+            let smooth = t * t * (3.0 - 2.0 * t);
+            let factor = 1.0 + amount * smooth;
+            let i = ((y * frame.width + x) * 4) as usize;
+            for c in 0..3 {
+                frame.data[i + c] = (frame.data[i + c] as f32 * factor)
+                    .clamp(0.0, 255.0)
+                    .round() as u8;
+            }
+        }
+    }
+}
+
+/// Lift/gamma/gain per channel (ASC-CDL-shaped):
+/// out = clamp(in * gain + lift) ^ (1 / gamma).
+fn apply_wheels(frame: &mut RgbaFrame, effect: &Effect) {
+    let p = effect.all_params();
+    for px in frame.data.as_chunks_mut::<4>().0 {
+        let mut rgb = read_rgb(px);
+        for c in 0..3 {
+            let lift = p[c] as f32;
+            let gamma = p[3 + c] as f32;
+            let gain = p[6 + c] as f32;
+            rgb[c] = (rgb[c] * gain + lift).max(0.0).powf(1.0 / gamma);
+        }
+        write_rgb(px, rgb);
+    }
+}
+
+fn rgb_to_hsl(rgb: [f32; 3]) -> (f32, f32, f32) {
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-9 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if max == rgb[0] {
+        ((rgb[1] - rgb[2]) / d).rem_euclid(6.0)
+    } else if max == rgb[1] {
+        (rgb[2] - rgb[0]) / d + 2.0
+    } else {
+        (rgb[0] - rgb[1]) / d + 4.0
+    } / 6.0;
+    (h.rem_euclid(1.0), s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
+    if s <= 0.0 {
+        return [l, l, l];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let channel = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0)]
+}
+
+/// HSL secondary: pixels whose hue falls in the selected
+/// band (soft edges, gated by saturation so grays are
+/// untouched) get hue/saturation/luminance shifts scaled
+/// by the band weight.
+fn apply_hsl_secondary(frame: &mut RgbaFrame, effect: &Effect) {
+    let center = effect.param(0) as f32;
+    let width = effect.param(1) as f32;
+    let hue_shift = effect.param(2) as f32;
+    let sat_shift = effect.param(3) as f32;
+    let lum_shift = effect.param(4) as f32;
+    for px in frame.data.as_chunks_mut::<4>().0 {
+        let rgb = read_rgb(px);
+        let (h, s, l) = rgb_to_hsl(rgb);
+        let distance = (h - center).abs();
+        let distance = distance.min(1.0 - distance);
+        let half = width / 2.0;
+        let band = if distance <= half {
+            1.0
+        } else {
+            (1.0 - (distance - half) / (half + 0.02)).clamp(0.0, 1.0)
+        };
+        let weight = band * (s * 3.0).clamp(0.0, 1.0);
+        if weight <= 0.0 {
+            continue;
+        }
+        let out = hsl_to_rgb(
+            (h + hue_shift * weight).rem_euclid(1.0),
+            (s * (1.0 + sat_shift * weight)).clamp(0.0, 1.0),
+            (l * (1.0 + lum_shift * weight)).clamp(0.0, 1.0),
+        );
+        write_rgb(px, out);
+    }
 }
 
 /// Separable box blur over RGB (alpha preserved), edge-clamped.
@@ -345,11 +647,48 @@ pub fn mix_into_with_gain(
     channels: usize,
     gain_at: impl Fn(usize) -> f64,
 ) {
+    mix_into_with_stereo_gain(dst, src, offset, channels, |frame| {
+        let gain = gain_at(frame);
+        (gain, gain)
+    })
+}
+
+/// Mixer pan law (balance): center is unity on both sides,
+/// hard pan silences the opposite side. Returns (left,
+/// right) multipliers for pan in -1..=1.
+pub fn pan_gains(pan: f64) -> (f64, f64) {
+    let pan = pan.clamp(-1.0, 1.0);
+    if pan < 0.0 {
+        (1.0, 1.0 + pan)
+    } else {
+        (1.0 - pan, 1.0)
+    }
+}
+
+/// Like [`mix_into_with_gain`], with separate left/right
+/// gains per frame (track pan). Channel parity picks the
+/// side (even = left, odd = right, matching `bus_peaks`);
+/// a mono bus uses the average of the two gains.
+pub fn mix_into_with_stereo_gain(
+    dst: &mut [f32],
+    src: &[f32],
+    offset: usize,
+    channels: usize,
+    gain_at: impl Fn(usize) -> (f64, f64),
+) {
     let channels = channels.max(1);
     for (i, sample) in src.iter().enumerate() {
         if let Some(slot) = dst.get_mut(offset + i) {
             let frame = (offset + i) / channels;
-            *slot += sample * gain_at(frame) as f32;
+            let (left, right) = gain_at(frame);
+            let gain = if channels == 1 {
+                (left + right) / 2.0
+            } else if (offset + i) % channels % 2 == 0 {
+                left
+            } else {
+                right
+            };
+            *slot += sample * gain as f32;
         }
     }
 }
@@ -504,14 +843,20 @@ mod tests {
     fn effects_neutral_identity_and_directions() {
         let frame = solid(4, 4, [100, 150, 200, 255]);
         // No effects / neutral / disabled: borrowed, identical.
-        assert!(matches!(apply_effects(&frame, &[]), Cow::Borrowed(_)));
+        assert!(matches!(
+            apply_effects(&frame, &[]).unwrap(),
+            Cow::Borrowed(_)
+        ));
         let neutral = [Effect::new(EffectKind::Saturation)];
-        assert!(matches!(apply_effects(&frame, &neutral), Cow::Borrowed(_)));
+        assert!(matches!(
+            apply_effects(&frame, &neutral).unwrap(),
+            Cow::Borrowed(_)
+        ));
         let mut disabled = Effect::new(EffectKind::Brightness);
         disabled.value = 0.5;
         disabled.enabled = false;
         assert!(matches!(
-            apply_effects(&frame, &[disabled]),
+            apply_effects(&frame, &[disabled]).unwrap(),
             Cow::Borrowed(_)
         ));
 
@@ -520,14 +865,14 @@ mod tests {
             value: 0.2,
             ..Effect::new(EffectKind::Brightness)
         }];
-        let out = apply_effects(&frame, &bright);
+        let out = apply_effects(&frame, &bright).unwrap();
         assert!(out.pixel(0, 0)[0] > 100 && out.pixel(0, 0)[2] > 200);
         // Contrast >1 pushes away from mid gray.
         let contrast = [Effect {
             value: 2.0,
             ..Effect::new(EffectKind::Contrast)
         }];
-        let out = apply_effects(&frame, &contrast);
+        let out = apply_effects(&frame, &contrast).unwrap();
         assert!(out.pixel(0, 0)[0] < 100, "dark gets darker");
         assert!(out.pixel(0, 0)[2] > 200, "bright gets brighter");
         // Saturation 0 = gray (all channels equal).
@@ -535,15 +880,15 @@ mod tests {
             value: 0.0,
             ..Effect::new(EffectKind::Saturation)
         }];
-        let out = apply_effects(&frame, &gray);
+        let out = apply_effects(&frame, &gray).unwrap();
         let [r, g, b, a] = out.pixel(0, 0);
         assert_eq!(r, g);
         assert_eq!(g, b);
         assert_eq!(a, 255);
         // Chain order matters: brightness then saturation-0 is
         // still gray; saturation-0 then brightness is gray+delta.
-        let chain = [bright[0], gray[0]];
-        let out = apply_effects(&frame, &chain);
+        let chain = [bright[0].clone(), gray[0].clone()];
+        let out = apply_effects(&frame, &chain).unwrap();
         let [r, g, b, _] = out.pixel(0, 0);
         assert_eq!((r, g), (g, b));
     }
@@ -577,7 +922,7 @@ mod tests {
             value: 20.0,
             ..Effect::new(EffectKind::Blur)
         }];
-        let out = apply_effects(&frame, &blur);
+        let out = apply_effects(&frame, &blur).unwrap();
         assert!(
             variance(&out) < variance(&frame) * 0.5,
             "blurred variance {} vs original {}",
@@ -685,26 +1030,32 @@ mod tests {
             value: 0.2,
             ..Effect::new(EffectKind::Brightness)
         }];
-        let out = apply_effects(&frame, &bright);
+        let out = apply_effects(&frame, &bright).unwrap();
         assert_eq!(out.pixel(0, 0), [151, 201, 251, 77]);
         // Brightness clamps at 255 / 0.
         let max = [Effect {
             value: 1.0,
             ..Effect::new(EffectKind::Brightness)
         }];
-        assert_eq!(apply_effects(&frame, &max).pixel(0, 0), [255, 255, 255, 77]);
+        assert_eq!(
+            apply_effects(&frame, &max).unwrap().pixel(0, 0),
+            [255, 255, 255, 77]
+        );
         let min = [Effect {
             value: -1.0,
             ..Effect::new(EffectKind::Brightness)
         }];
-        assert_eq!(apply_effects(&frame, &min).pixel(0, 0), [0, 0, 0, 77]);
+        assert_eq!(
+            apply_effects(&frame, &min).unwrap().pixel(0, 0),
+            [0, 0, 0, 77]
+        );
         // Contrast 0 collapses to mid gray 128.
         let flat = [Effect {
             value: 0.0,
             ..Effect::new(EffectKind::Contrast)
         }];
         assert_eq!(
-            apply_effects(&frame, &flat).pixel(0, 0),
+            apply_effects(&frame, &flat).unwrap().pixel(0, 0),
             [128, 128, 128, 77]
         );
         // Saturation 0 gray = Rec.601 luma of (100,150,200).
@@ -714,7 +1065,7 @@ mod tests {
         }];
         let luma = (0.299f32 * 100.0 + 0.587 * 150.0 + 0.114 * 200.0).round() as u8;
         assert_eq!(
-            apply_effects(&frame, &gray).pixel(0, 0),
+            apply_effects(&frame, &gray).unwrap().pixel(0, 0),
             [luma, luma, luma, 77]
         );
         // mix_into fully out of range is a no-op.
@@ -736,4 +1087,194 @@ mod tests {
         assert_eq!(soft_clip(0.9), 0.9);
         assert_eq!(soft_clip(0.0), 0.0);
     }
+    fn graded(frame: &RgbaFrame, sets: &[(usize, f64)]) -> RgbaFrame {
+        let mut effect = Effect::new(EffectKind::Grade);
+        for &(index, value) in sets {
+            effect.set_param(index, value);
+        }
+        apply_effects(frame, &[effect]).unwrap().into_owned()
+    }
+
+    #[test]
+    fn grade_directions() {
+        let frame = solid(2, 2, [100, 120, 140, 255]);
+        // Exposure +1 EV doubles (clamped).
+        let out = graded(&frame, &[(0, 1.0)]);
+        assert_eq!(out.pixel(0, 0), [200, 240, 255, 255]);
+        // Temperature warms: R up, B down.
+        let out = graded(&frame, &[(6, 1.0)]);
+        assert!(out.pixel(0, 0)[0] > 100 && out.pixel(0, 0)[2] < 140);
+        // Tint + reduces green relative to red.
+        let out = graded(&frame, &[(7, 1.0)]);
+        assert!(out.pixel(0, 0)[1] < 120);
+        // Shadows lift dark pixels more than bright ones.
+        let dark = solid(2, 2, [20, 20, 20, 255]);
+        let bright = solid(2, 2, [230, 230, 230, 255]);
+        let dark_lift = graded(&dark, &[(3, 1.0)]).pixel(0, 0)[0] as i32 - 20;
+        let bright_lift = graded(&bright, &[(3, 1.0)]).pixel(0, 0)[0] as i32 - 230;
+        assert!(dark_lift > bright_lift + 20, "{dark_lift} vs {bright_lift}");
+        // Highlights pull bright down, barely touch dark.
+        let bright_drop = 230 - graded(&bright, &[(2, -1.0)]).pixel(0, 0)[0] as i32;
+        let dark_drop = 20 - graded(&dark, &[(2, -1.0)]).pixel(0, 0)[0] as i32;
+        assert!(bright_drop > dark_drop + 20);
+        // Blacks lift the deepest tones; whites raise brights.
+        assert!(graded(&dark, &[(5, 1.0)]).pixel(0, 0)[0] > 40);
+        assert!(graded(&bright, &[(4, -1.0)]).pixel(0, 0)[0] < 210);
+        // Contrast -1 flattens toward mid gray; saturation
+        // -1 grayscales.
+        let out = graded(&frame, &[(1, -1.0)]);
+        assert_eq!(out.pixel(0, 0), [128, 128, 128, 255]);
+        let out = graded(&frame, &[(8, -1.0)]);
+        let [r, g, b, _] = out.pixel(0, 0);
+        assert_eq!((r, g), (g, b));
+        // Neutral grade is borrowed pass-through.
+        assert!(matches!(
+            apply_effects(&frame, &[Effect::new(EffectKind::Grade)]).unwrap(),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn curves_lut_vignette_wheels_hsl() {
+        let frame = solid(4, 4, [100, 150, 200, 255]);
+        // Master curve lifting midtones.
+        let mut curves = Effect::new(EffectKind::Curves);
+        curves.curve.as_mut().unwrap().master = vec![(0.0, 0.0), (0.5, 0.75), (1.0, 1.0)];
+        let out = apply_effects(&frame, &[curves.clone()]).unwrap();
+        assert!(out.pixel(0, 0)[0] > 100);
+        // Mix 0 = identity even with a curve.
+        curves.set_param(0, 0.0);
+        assert!(matches!(
+            apply_effects(&frame, &[curves]).unwrap(),
+            Cow::Borrowed(_)
+        ));
+        // LUT: missing file is an explicit error, never a
+        // silent pass-through.
+        let mut lut = Effect::new(EffectKind::Lut);
+        lut.lut_path = Some("/nonexistent/look.cube".into());
+        let err = apply_effects(&frame, &[lut.clone()]).unwrap_err();
+        assert!(err.contains("LUT"), "{err}");
+        // Real .cube file (invert 1D) applies + caches.
+        let dir = std::env::temp_dir().join(format!("strandcut-lut-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("invert.cube");
+        std::fs::write(&path, "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n").unwrap();
+        lut.lut_path = Some(path.to_string_lossy().into_owned());
+        let out = apply_effects(&frame, &[lut.clone()]).unwrap();
+        assert_eq!(out.pixel(0, 0), [155, 105, 55, 255]);
+        // Intensity 0.5 blends halfway.
+        lut.set_param(0, 0.5);
+        let out = apply_effects(&frame, &[lut]).unwrap();
+        assert!((out.pixel(0, 0)[0] as i32 - 128).abs() <= 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        // Vignette darkens corners, center untouched.
+        let big = solid(32, 32, [200, 200, 200, 255]);
+        let mut vignette = Effect::new(EffectKind::Vignette);
+        vignette.set_param(0, -1.0);
+        let out = apply_effects(&big, &[vignette]).unwrap();
+        assert!(out.pixel(0, 0)[0] < 120, "corner {}", out.pixel(0, 0)[0]);
+        assert_eq!(out.pixel(16, 16)[0], 200);
+        // Wheels: gain R doubles red; lift raises blacks.
+        let mut wheels = Effect::new(EffectKind::ColorWheels);
+        wheels.set_param(6, 2.0);
+        let out = apply_effects(&frame, &[wheels]).unwrap();
+        assert_eq!(out.pixel(0, 0)[0], 200);
+        let mut wheels = Effect::new(EffectKind::ColorWheels);
+        wheels.set_param(0, 0.25);
+        wheels.set_param(1, 0.25);
+        wheels.set_param(2, 0.25);
+        let black = solid(2, 2, [0, 0, 0, 255]);
+        let out = apply_effects(&black, &[wheels]).unwrap();
+        assert_eq!(out.pixel(0, 0)[0], 64);
+        // HSL secondary: red band desaturated, blue kept.
+        let red = solid(2, 2, [220, 30, 30, 255]);
+        let blue = solid(2, 2, [30, 30, 220, 255]);
+        let mut hsl = Effect::new(EffectKind::HslSecondary);
+        hsl.set_param(0, 0.0); // red center
+        hsl.set_param(3, -1.0); // desaturate
+        let out_red = apply_effects(&red, &[hsl.clone()]).unwrap();
+        let [r, g, b, _] = out_red.pixel(0, 0);
+        assert!(
+            (r as i32 - g as i32).abs() < 40,
+            "red desaturated: {r} {g} {b}"
+        );
+        let out_blue = apply_effects(&blue, &[hsl]).unwrap();
+        assert_eq!(out_blue.pixel(0, 0), [30, 30, 220, 255]);
+    }
+
+    #[test]
+    fn pan_gains_and_stereo_mix() {
+        assert_eq!(pan_gains(0.0), (1.0, 1.0));
+        assert_eq!(pan_gains(-1.0), (1.0, 0.0));
+        assert_eq!(pan_gains(1.0), (0.0, 1.0));
+        assert_eq!(pan_gains(-0.5), (1.0, 0.5));
+        assert_eq!(pan_gains(2.0), (0.0, 1.0)); // clamped
+        let mut bus = vec![0.0f32; 4];
+        mix_into_with_stereo_gain(&mut bus, &[1.0, 1.0, 1.0, 1.0], 0, 2, |_| (0.5, 0.25));
+        assert_eq!(bus, vec![0.5, 0.25, 0.5, 0.25]);
+        // Mono bus averages.
+        let mut bus = vec![0.0f32; 2];
+        mix_into_with_stereo_gain(&mut bus, &[1.0, 1.0], 0, 1, |_| (1.0, 0.0));
+        assert_eq!(bus, vec![0.5, 0.5]);
+    }
+
+    /// Golden-frame check (study #18): a fixed synthetic
+    /// frame through the full color chain + composite must
+    /// hash to the recorded value. Any pixel-math change
+    /// must update the golden deliberately (and say so in
+    /// the changelog), never silently.
+    #[test]
+    fn golden_color_chain_frame() {
+        // 64x48 gradient + color patches.
+        let (w, h) = (64u32, 48u32);
+        let mut data = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let r = (x * 255 / (w - 1)) as u8;
+                let g = (y * 255 / (h - 1)) as u8;
+                let b = ((x + y) * 255 / (w + h - 2)) as u8;
+                data.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        let frame = RgbaFrame {
+            width: w,
+            height: h,
+            data,
+            pts_secs: 0.0,
+        };
+        let mut grade = Effect::new(EffectKind::Grade);
+        for (i, v) in [(0, 0.3), (1, 0.2), (2, -0.4), (3, 0.5), (6, 0.3), (8, 0.2)] {
+            grade.set_param(i, v);
+        }
+        let mut curves = Effect::new(EffectKind::Curves);
+        curves.curve.as_mut().unwrap().master = vec![(0.0, 0.05), (0.5, 0.55), (1.0, 0.95)];
+        curves.curve.as_mut().unwrap().red = vec![(0.0, 0.0), (1.0, 0.9)];
+        let mut wheels = Effect::new(EffectKind::ColorWheels);
+        wheels.set_param(2, 0.05);
+        wheels.set_param(4, 1.1);
+        wheels.set_param(6, 1.05);
+        let mut hsl = Effect::new(EffectKind::HslSecondary);
+        hsl.set_param(0, 0.33);
+        hsl.set_param(2, 0.05);
+        hsl.set_param(3, 0.3);
+        let mut vignette = Effect::new(EffectKind::Vignette);
+        vignette.set_param(0, -0.6);
+        let chain = vec![grade, curves, wheels, hsl, vignette];
+        let effected = apply_effects(&frame, &chain).unwrap().into_owned();
+        let composited = composite(w, h, &[Layer::new(&effected, 0.9)]);
+        // FNV-1a 64 over RGBA bytes.
+        let hash = |bytes: &[u8]| {
+            let mut hash = 0xcbf29ce484222325u64;
+            for byte in bytes {
+                hash ^= *byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash
+        };
+        assert_eq!(hash(&effected.data), GOLDEN_EFFECTED);
+        assert_eq!(hash(&composited.data), GOLDEN_COMPOSITED);
+    }
+
+    const GOLDEN_EFFECTED: u64 = 9183404999012011435;
+    const GOLDEN_COMPOSITED: u64 = 5446226088971573297;
 }

@@ -757,11 +757,13 @@ mod tests {
                 fraction: 0.0,
                 value: 1.0,
                 easing: Default::default(),
+                bezier: None,
             },
             strandcut_core::Keyframe {
                 fraction: 1.0,
                 value: 2.0,
                 easing: Default::default(),
+                bezier: None,
             },
         ];
         let plan = plan_audio(
@@ -933,11 +935,13 @@ mod tests {
                 fraction: 0.0,
                 value: 3.0,
                 easing: Default::default(),
+                bezier: None,
             },
             strandcut_core::Keyframe {
                 fraction: 1.0,
                 value: 3.0,
                 easing: Default::default(),
+                bezier: None,
             },
         ];
         let plan = plan_audio(

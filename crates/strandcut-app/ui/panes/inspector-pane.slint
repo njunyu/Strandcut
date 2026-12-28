@@ -3,10 +3,23 @@
 import { Theme } from "../theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
 import { IconButton, SliderRow, Panel } from "../components/widgets.slint";
-import { EffectView } from "../types.slint";
+import { EffectRowView } from "../types.slint";
 
 export component InspectorPane inherits Panel {
-    in-out property <[EffectView]> effects;
+    // Definition-table generated rows (header + params).
+    in-out property <[EffectRowView]> effect-rows;
+    // Easing of the keyframe near the playhead (section 2):
+    // index into Easing::ALL; has=false = none near playhead.
+    in-out property <int> easing-index: 0;
+    in-out property <bool> has-keyframe-easing: false;
+    // Bezier handles (x1, y1, x2, y2) + sampled path in a
+    // 0..100 viewbox (y flipped; overshoot clamps visually,
+    // the stored handles keep the real values).
+    in-out property <float> bezier-x1: 0.42;
+    in-out property <float> bezier-y1: 0;
+    in-out property <float> bezier-x2: 0.58;
+    in-out property <float> bezier-y2: 1;
+    in-out property <string> bezier-path: "M 0 100 L 100 0";
     // Context section: 0 basic, 1 speed, 2 keyframes,
     // 3 transition, 4 effects, 5 text. Set from the editing
     // tray / library categories; default basic.
@@ -67,10 +80,16 @@ export component InspectorPane inherits Panel {
     in-out property <string> t-transition-crossfade;
     in-out property <string> t-transition-dip;
     in-out property <string> t-effects;
-    in-out property <string> t-add-brightness;
-    in-out property <string> t-add-contrast;
-    in-out property <string> t-add-saturation;
-    in-out property <string> t-add-blur;
+    in-out property <string> t-effect-chain-hint;
+    in-out property <string> t-easing-label;
+    in-out property <string> t-easing-linear;
+    in-out property <string> t-easing-ease-in;
+    in-out property <string> t-easing-ease-out;
+    in-out property <string> t-easing-ease-in-out;
+    in-out property <string> t-easing-hold;
+    in-out property <string> t-easing-bezier;
+    in-out property <string> t-easing-no-keyframe;
+    in-out property <string> t-bezier-hint;
     in-out property <string> t-inspector;
     in-out property <string> t-inspector-empty;
     callback set-opacity(float);
@@ -78,10 +97,13 @@ export component InspectorPane inherits Panel {
     callback add-keyframe(int);
     callback delete-keyframe(int);
     callback set-transition(int, float);
-    callback add-effect(int);
-    callback set-effect-value(int, float);
+    callback set-effect-param(int, int, float);
     callback toggle-effect(int, bool);
     callback remove-effect(int);
+    callback keyframe-property-changed(int);
+    callback set-easing(int);
+    // handle 0/1, x 0..1, y -1..2 (segment-normalized).
+    callback bezier-move(int, float, float);
     callback set-speed(float);
     callback apply-title(string, int, int, int);
     background: Theme.bg-pane;
@@ -303,6 +325,9 @@ export component InspectorPane inherits Panel {
                     if root.section == 2: ComboBox {
                         model: [root.t-prop-opacity, root.t-prop-scale, root.t-prop-offset-x, root.t-prop-offset-y, root.t-prop-volume, root.t-prop-speed];
                         current-index <=> root.keyframe-property-index;
+                        selected => {
+                            root.keyframe-property-changed(self.current-index);
+                        }
                     }
                     if root.section == 2: HorizontalLayout {
                         spacing: 6px;
@@ -315,6 +340,104 @@ export component InspectorPane inherits Panel {
                             icon: @image-url("../icons/trash.svg");
                             label: root.t-delete-keyframe;
                             clicked => { root.delete-keyframe(root.keyframe-property-index); }
+                        }
+                    }
+                    // Easing of the keyframe near the playhead
+                    // (bezier handles drag for real; evaluation
+                    // in core evaluate_track).
+                    if root.section == 2: Text {
+                        text: root.t-easing-label;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                    }
+                    if root.section == 2 && !root.has-keyframe-easing: Text {
+                        text: root.t-easing-no-keyframe;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    if root.section == 2: ComboBox {
+                        model: [root.t-easing-linear, root.t-easing-ease-in, root.t-easing-ease-out, root.t-easing-ease-in-out, root.t-easing-hold, root.t-easing-bezier];
+                        current-index: root.easing-index;
+                        enabled: root.has-keyframe-easing;
+                        selected => { root.set-easing(self.current-index); }
+                    }
+                    if root.section == 2 && root.has-keyframe-easing
+                        && root.easing-index == 5: VerticalLayout {
+                        spacing: 4px;
+                        bezier-editor := Rectangle {
+                            height: 140px;
+                            background: Theme.scope-bg;
+                            border-radius: Theme.radius-s;
+                            clip: true;
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                commands: "M 0 100 L 100 0";
+                                stroke: Theme.curve-grid;
+                                stroke-width: 1px;
+                                fill: transparent;
+                            }
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                commands: root.bezier-path;
+                                stroke: Theme.curve-master;
+                                stroke-width: 2px;
+                                fill: transparent;
+                            }
+                            // Handle 1 (from segment start).
+                            Rectangle {
+                                x: root.bezier-x1 * bezier-editor.width - 6px;
+                                y: (1 - max(0, min(1, root.bezier-y1))) * bezier-editor.height - 6px;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Theme.curve-red;
+                                border-width: 1px;
+                                border-color: Theme.bg-window;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        root.bezier-move(0,
+                                            (parent.x + self.mouse-x) / bezier-editor.width,
+                                            1 - (parent.y + self.mouse-y) / bezier-editor.height);
+                                    }
+                                }
+                            }
+                            // Handle 2 (into segment end).
+                            Rectangle {
+                                x: root.bezier-x2 * bezier-editor.width - 6px;
+                                y: (1 - max(0, min(1, root.bezier-y2))) * bezier-editor.height - 6px;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Theme.curve-blue;
+                                border-width: 1px;
+                                border-color: Theme.bg-window;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        root.bezier-move(1,
+                                            (parent.x + self.mouse-x) / bezier-editor.width,
+                                            1 - (parent.y + self.mouse-y) / bezier-editor.height);
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.t-bezier-hint;
+                            color: Theme.text-faint;
+                            font-size: 11px;
+                            wrap: word-wrap;
                         }
                     }
                     if root.section == 0: SliderRow {
@@ -436,53 +559,41 @@ export component InspectorPane inherits Panel {
                             vertical-alignment: center;
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        IconButton {
-                            icon: @image-url("../icons/plus.svg");
-                            label: root.t-add-brightness;
-                            clicked => { root.add-effect(0); }
-                        }
-                        IconButton {
-                            icon: @image-url("../icons/plus.svg");
-                            label: root.t-add-contrast;
-                            clicked => { root.add-effect(1); }
-                        }
+                    Text {
+                        text: root.t-effect-chain-hint;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
                     }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        IconButton {
-                            icon: @image-url("../icons/plus.svg");
-                            label: root.t-add-saturation;
-                            clicked => { root.add-effect(2); }
-                        }
-                        IconButton {
-                            icon: @image-url("../icons/plus.svg");
-                            label: root.t-add-blur;
-                            clicked => { root.add-effect(3); }
-                        }
-                    }
-                    for effect[index] in root.effects: VerticalLayout {
+                    // Generated rows: header (enable + remove)
+                    // then one slider per definition parameter.
+                    for row in root.effect-rows: VerticalLayout {
                         spacing: 2px;
-                        HorizontalLayout {
+                        if row.is-header: HorizontalLayout {
                             spacing: 4px;
                             CheckBox {
-                                text: effect.label;
-                                checked: effect.enabled;
+                                text: row.label;
+                                checked: row.enabled;
                                 horizontal-stretch: 1;
-                                toggled => { root.toggle-effect(index, self.checked); }
+                                toggled => {
+                                    root.toggle-effect(row.effect-index, self.checked);
+                                }
                             }
                             IconButton {
                                 icon: @image-url("../icons/x.svg");
                                 label: "";
-                                clicked => { root.remove-effect(index); }
+                                clicked => { root.remove-effect(row.effect-index); }
                             }
                         }
-                        Slider {
-                            minimum: effect.minimum;
-                            maximum: effect.maximum;
-                            value: effect.value;
-                            changed value => { root.set-effect-value(index, self.value); }
+                        if !row.is-header: SliderRow {
+                            label: row.label;
+                            value-label: row.value-text;
+                            minimum: row.minimum;
+                            maximum: row.maximum;
+                            value: row.value;
+                            changed(v) => {
+                                root.set-effect-param(row.effect-index, row.param-index, v);
+                            }
                         }
                     }
                 }

@@ -7,9 +7,34 @@
 // matching inspector section. The body scrolls as one column so
 // entries never inflate the window minimum height.
 import { Theme } from "../theme.slint";
-import { ScrollView } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 import { IconButton, Panel } from "../components/widgets.slint";
-import { AssetView } from "../types.slint";
+import { AssetView, BrowserRowView } from "../types.slint";
+
+// One effects-browser category chip (All/Color/Creative/Blur).
+component BrowserChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: 22px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-s;
+    background: root.selected ? Theme.primary : Theme.bg-button;
+    accessible-role: button;
+    accessible-label: root.label;
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-caption;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 // One category tab: icon over label, flat until selected
 // (brand-primary background), hover wash.
@@ -92,10 +117,18 @@ export component LibraryPane inherits Panel {
     in-out property <string> t-transition-none;
     in-out property <string> t-transition-crossfade;
     in-out property <string> t-transition-dip;
-    in-out property <string> t-add-brightness;
-    in-out property <string> t-add-contrast;
-    in-out property <string> t-add-saturation;
-    in-out property <string> t-add-blur;
+    // Effects browser (adaptation #9): definition-table rows
+    // filtered by query + category in Rust; click applies.
+    in-out property <[BrowserRowView]> browser-rows;
+    in-out property <string> effect-query: "";
+    // 0 all, 1 color, 2 creative, 3 blur.
+    in-out property <int> effect-category-index: 0;
+    in-out property <string> t-effect-search-hint;
+    in-out property <string> t-effect-cat-all;
+    in-out property <string> t-effect-cat-color;
+    in-out property <string> t-effect-cat-creative;
+    in-out property <string> t-effect-cat-blur;
+    in-out property <string> t-effect-browser-empty;
     callback import-media();
     callback add-media-clip(int);
     callback add-title();
@@ -108,7 +141,10 @@ export component LibraryPane inherits Panel {
     callback clear-proxies();
     callback select-section(int);
     callback set-transition(int, float);
-    callback add-effect(int);
+    callback effect-search(string);
+    callback effect-category(int);
+    // Definition-table index of the clicked effect.
+    callback browser-apply(int);
     background: Theme.bg-pane;
     border-radius: 6px;
     VerticalLayout {
@@ -293,29 +329,84 @@ export component LibraryPane inherits Panel {
                     font-size: 12px;
                     wrap: word-wrap;
                 }
-                if root.category == 5: IconButton {
-                    icon: @image-url("../icons/plus.svg");
-                    label: root.t-add-brightness;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-effect(0); root.select-section(4); }
+                if root.category == 5: LineEdit {
+                    text <=> root.effect-query;
+                    placeholder-text: root.t-effect-search-hint;
+                    edited(text) => { root.effect-search(text); }
                 }
-                if root.category == 5: IconButton {
-                    icon: @image-url("../icons/plus.svg");
-                    label: root.t-add-contrast;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-effect(1); root.select-section(4); }
+                if root.category == 5: HorizontalLayout {
+                    spacing: 4px;
+                    BrowserChip {
+                        label: root.t-effect-cat-all;
+                        selected: root.effect-category-index == 0;
+                        clicked => { root.effect-category(0); }
+                    }
+                    BrowserChip {
+                        label: root.t-effect-cat-color;
+                        selected: root.effect-category-index == 1;
+                        clicked => { root.effect-category(1); }
+                    }
+                    BrowserChip {
+                        label: root.t-effect-cat-creative;
+                        selected: root.effect-category-index == 2;
+                        clicked => { root.effect-category(2); }
+                    }
+                    BrowserChip {
+                        label: root.t-effect-cat-blur;
+                        selected: root.effect-category-index == 3;
+                        clicked => { root.effect-category(3); }
+                    }
                 }
-                if root.category == 5: IconButton {
-                    icon: @image-url("../icons/plus.svg");
-                    label: root.t-add-saturation;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-effect(2); root.select-section(4); }
+                if root.category == 5 && root.browser-rows.length == 0: Text {
+                    text: root.t-effect-browser-empty;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
                 }
-                if root.category == 5: IconButton {
-                    icon: @image-url("../icons/plus.svg");
-                    label: root.t-add-blur;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-effect(3); root.select-section(4); }
+                if root.category == 5: VerticalLayout {
+                    spacing: 4px;
+                    for row in root.browser-rows: Rectangle {
+                        height: 36px;
+                        border-radius: 5px;
+                        background: browser-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                        accessible-role: button;
+                        accessible-label: row.label;
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 7px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("../icons/sparkles.svg");
+                                    width: 16px;
+                                    height: 16px;
+                                    colorize: Theme.accent-light;
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+                                Text { text: row.label; color: Theme.text-primary; font-size: 12px; overflow: elide; }
+                                Text { text: row.category; color: Theme.text-dim; font-size: 11px; overflow: elide; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("../icons/plus.svg");
+                                    width: 14px;
+                                    height: 14px;
+                                    colorize: Theme.text-muted;
+                                }
+                            }
+                        }
+                        browser-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.browser-apply(row.def-index);
+                                root.select-section(4);
+                            }
+                        }
+                    }
                 }
                 if root.category == 5: IconButton {
                     icon: @image-url("../icons/scan-face.svg");

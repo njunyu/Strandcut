@@ -23,9 +23,12 @@ import { SettingsPanel } from "panes/settings-panel.slint";
 import { MarkerPanel } from "panes/marker-panel.slint";
 import { HistoryPanel } from "panes/history-panel.slint";
 import { MetersPane } from "panes/meters-pane.slint";
+import { ScopesPane } from "panes/scopes-pane.slint";
+import { ColorPane } from "panes/color-pane.slint";
+import { MixerPane } from "panes/mixer-pane.slint";
 import { Splitter } from "components/widgets.slint";
-import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
-export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
+import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
+export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -57,7 +60,34 @@ export component MainWindow inherits Window {
     in-out property <bool> marker-has-selection: false;
     in-out property <bool> history-panel-visible: false;
     in-out property <[ListRowView]> history-rows;
-    in-out property <[EffectView]> effects;
+    in-out property <[EffectRowView]> effect-rows;
+    // Effects browser (library category 5).
+    in-out property <[BrowserRowView]> browser-rows;
+    in-out property <string> effect-query: "";
+    in-out property <int> effect-category-index: 0;
+    // Color workspace: six-section rows + curve editor +
+    // scopes (left pane).
+    in-out property <[ColorRowView]> color-rows;
+    in-out property <[CurvePointView]> curve-points;
+    in-out property <string> curve-path: "M 0 100 L 100 0";
+    in-out property <int> curve-channel: 0;
+    in-out property <image> scopes-histogram-image;
+    in-out property <image> scopes-waveform-image;
+    in-out property <bool> has-scopes: false;
+    in-out property <string> scopes-sampled-label: "";
+    // Audio workspace: mixer strips + loudness readouts.
+    in-out property <[MixerStripView]> mixer-strips;
+    in-out property <string> loudness-momentary: "—";
+    in-out property <string> loudness-integrated: "—";
+    in-out property <string> loudness-true-peak: "—";
+    // Keyframe easing editor (inspector section 2).
+    in-out property <int> easing-index: 0;
+    in-out property <bool> has-keyframe-easing: false;
+    in-out property <float> bezier-x1: 0.42;
+    in-out property <float> bezier-y1: 0;
+    in-out property <float> bezier-x2: 0.58;
+    in-out property <float> bezier-y2: 1;
+    in-out property <string> bezier-path: "M 0 100 L 100 0";
     in-out property <[TrackView]> tracks;
     in-out property <[TickView]> ticks;
     in-out property <length> playhead-x: 140px;
@@ -329,10 +359,49 @@ export component MainWindow inherits Window {
     in-out property <string> t-transition-crossfade: "Crossfade";
     in-out property <string> t-transition-dip: "Dip to black";
     in-out property <string> t-effects: "Effects";
-    in-out property <string> t-add-brightness: "+ Brightness";
-    in-out property <string> t-add-contrast: "+ Contrast";
-    in-out property <string> t-add-saturation: "+ Saturation";
-    in-out property <string> t-add-blur: "+ Blur";
+    in-out property <string> t-effect-chain-hint: "";
+    in-out property <string> t-effect-search-hint: "Search effects…";
+    in-out property <string> t-effect-cat-all: "All";
+    in-out property <string> t-effect-cat-color: "Color";
+    in-out property <string> t-effect-cat-creative: "Creative";
+    in-out property <string> t-effect-cat-blur: "Blur";
+    in-out property <string> t-effect-browser-empty: "No effects match.";
+    in-out property <string> t-color-title: "Color";
+    in-out property <string> t-color-note: "";
+    in-out property <string> t-color-add: "Add";
+    in-out property <string> t-color-remove: "Reset section";
+    in-out property <string> t-lut-choose: "Choose .cube LUT…";
+    in-out property <string> t-lut-clear: "Clear LUT";
+    in-out property <string> t-curve-master: "Master";
+    in-out property <string> t-curve-red: "R";
+    in-out property <string> t-curve-green: "G";
+    in-out property <string> t-curve-blue: "B";
+    in-out property <string> t-curve-hint: "";
+    in-out property <string> t-curve-delete-point: "Delete point";
+    in-out property <string> t-curve-reset: "Reset channel";
+    in-out property <string> t-scopes-title: "Scopes";
+    in-out property <string> t-scopes-histogram: "Histogram (RGB + luma)";
+    in-out property <string> t-scopes-waveform: "Waveform (luma)";
+    in-out property <string> t-scopes-note: "";
+    in-out property <string> t-mixer-title: "Audio track mixer";
+    in-out property <string> t-mixer-note: "";
+    in-out property <string> t-mixer-mute: "M";
+    in-out property <string> t-mixer-solo: "S";
+    in-out property <string> t-mixer-pan: "Pan";
+    in-out property <string> t-loudness-title: "Loudness (BS.1770, simplified)";
+    in-out property <string> t-loudness-momentary: "Momentary";
+    in-out property <string> t-loudness-integrated: "Integrated (this playback)";
+    in-out property <string> t-loudness-true-peak: "True peak";
+    in-out property <string> t-loudness-note: "";
+    in-out property <string> t-easing-label: "Easing (keyframe at playhead)";
+    in-out property <string> t-easing-linear: "Linear";
+    in-out property <string> t-easing-ease-in: "Ease in";
+    in-out property <string> t-easing-ease-out: "Ease out";
+    in-out property <string> t-easing-ease-in-out: "Ease in-out";
+    in-out property <string> t-easing-hold: "Hold";
+    in-out property <string> t-easing-bezier: "Bezier";
+    in-out property <string> t-easing-no-keyframe: "";
+    in-out property <string> t-bezier-hint: "";
     in-out property <string> t-canvas-settings: "Canvas settings";
     in-out property <string> t-preset: "Preset";
     in-out property <string> t-custom: "Custom";
@@ -506,11 +575,36 @@ export component MainWindow inherits Window {
     callback delete-keyframe(int);
     // transition-index: 0 none, 1 crossfade, 2 dip-to-black; duration secs
     callback set-transition(int, float);
-    // effect-kind-index: 0 brightness, 1 contrast, 2 saturation, 3 blur
-    callback add-effect(int);
-    callback set-effect-value(int, float);
+    // Effects browser + generated chain rows.
+    callback effect-search(string);
+    callback effect-category(int);
+    callback browser-apply(int);
+    callback set-effect-param(int, int, float);
     callback toggle-effect(int, bool);
     callback remove-effect(int);
+    // Color workspace sections / curves / LUT.
+    callback color-toggle-section(int);
+    callback color-set-enabled(int, bool);
+    callback color-add(int);
+    callback color-remove(int);
+    callback color-set-param(int, int, float);
+    callback curve-channel-changed(int);
+    callback curve-add-point(float, float);
+    callback curve-move-point(int, float, float);
+    callback curve-select-point(int);
+    callback curve-delete-point();
+    callback curve-reset();
+    callback lut-choose();
+    callback lut-clear();
+    // Audio mixer strips.
+    callback mixer-set-gain-db(int, float);
+    callback mixer-set-pan(int, float);
+    callback mixer-toggle-mute(int);
+    callback mixer-toggle-solo(int);
+    // Keyframe easing / bezier handles.
+    callback keyframe-property-changed(int);
+    callback set-easing(int);
+    callback bezier-move(int, float, float);
     callback open-canvas-settings();
     callback apply-canvas-settings(string, string, string);
     callback match-canvas-media();
@@ -743,7 +837,42 @@ export component MainWindow inherits Window {
                 spacing: 2px;
                 padding-left: 6px;
                 padding-right: 6px;
-                LibraryPane {
+                // Left pane by workspace: Color = scopes,
+                // Audio = mixer, everything else = library
+                // (Effects workspace library = browser).
+                if root.workspace == 2: ScopesPane {
+                    width: root.left-pane-width;
+                    histogram-image <=> root.scopes-histogram-image;
+                    waveform-image <=> root.scopes-waveform-image;
+                    has-scopes <=> root.has-scopes;
+                    sampled-label <=> root.scopes-sampled-label;
+                    t-scopes-title <=> root.t-scopes-title;
+                    t-scopes-histogram <=> root.t-scopes-histogram;
+                    t-scopes-waveform <=> root.t-scopes-waveform;
+                    t-scopes-note <=> root.t-scopes-note;
+                }
+                if root.workspace == 4: MixerPane {
+                    width: root.left-pane-width;
+                    strips <=> root.mixer-strips;
+                    loudness-momentary <=> root.loudness-momentary;
+                    loudness-integrated <=> root.loudness-integrated;
+                    loudness-true-peak <=> root.loudness-true-peak;
+                    t-mixer-title <=> root.t-mixer-title;
+                    t-mixer-note <=> root.t-mixer-note;
+                    t-mixer-mute <=> root.t-mixer-mute;
+                    t-mixer-solo <=> root.t-mixer-solo;
+                    t-mixer-pan <=> root.t-mixer-pan;
+                    t-loudness-title <=> root.t-loudness-title;
+                    t-loudness-momentary <=> root.t-loudness-momentary;
+                    t-loudness-integrated <=> root.t-loudness-integrated;
+                    t-loudness-true-peak <=> root.t-loudness-true-peak;
+                    t-loudness-note <=> root.t-loudness-note;
+                    mixer-set-gain-db(a, b) => { root.mixer-set-gain-db(a, b); }
+                    mixer-set-pan(a, b) => { root.mixer-set-pan(a, b); }
+                    mixer-toggle-mute(a) => { root.mixer-toggle-mute(a); }
+                    mixer-toggle-solo(a) => { root.mixer-toggle-solo(a); }
+                }
+                if root.workspace != 2 && root.workspace != 4: LibraryPane {
                     width: root.left-pane-width;
                     category <=> root.library-category;
                     category-changed(a) => { root.library-category-changed(a); }
@@ -783,10 +912,18 @@ export component MainWindow inherits Window {
                     t-transition-none <=> root.t-transition-none;
                     t-transition-crossfade <=> root.t-transition-crossfade;
                     t-transition-dip <=> root.t-transition-dip;
-                    t-add-brightness <=> root.t-add-brightness;
-                    t-add-contrast <=> root.t-add-contrast;
-                    t-add-saturation <=> root.t-add-saturation;
-                    t-add-blur <=> root.t-add-blur;
+                    browser-rows <=> root.browser-rows;
+                    effect-query <=> root.effect-query;
+                    effect-category-index <=> root.effect-category-index;
+                    t-effect-search-hint <=> root.t-effect-search-hint;
+                    t-effect-cat-all <=> root.t-effect-cat-all;
+                    t-effect-cat-color <=> root.t-effect-cat-color;
+                    t-effect-cat-creative <=> root.t-effect-cat-creative;
+                    t-effect-cat-blur <=> root.t-effect-cat-blur;
+                    t-effect-browser-empty <=> root.t-effect-browser-empty;
+                    effect-search(a) => { root.effect-search(a); }
+                    effect-category(a) => { root.effect-category(a); }
+                    browser-apply(a) => { root.browser-apply(a); }
                     import-media => { root.import-media(); }
                     add-media-clip(a) => { root.add-media-clip(a); }
                     add-title => { root.add-title(); }
@@ -799,7 +936,6 @@ export component MainWindow inherits Window {
                     clear-proxies => { root.clear-proxies(); }
                     select-section(a) => { root.select-section(a); }
                     set-transition(a, b) => { root.set-transition(a, b); }
-                    add-effect(a) => { root.add-effect(a); }
                 }
                 Splitter {
                     target-width <=> root.left-pane-width;
@@ -893,9 +1029,51 @@ export component MainWindow inherits Window {
                     invert: true;
                     resized => { root.layout-resized(); }
                 }
-                InspectorPane {
+                // Right pane: Color workspace = six-section
+                // color pane; elsewhere the inspector.
+                if root.workspace == 2: ColorPane {
                     width: root.right-pane-width;
-                    effects <=> root.effects;
+                    rows <=> root.color-rows;
+                    curve-points <=> root.curve-points;
+                    curve-path <=> root.curve-path;
+                    curve-channel <=> root.curve-channel;
+                    t-color-title <=> root.t-color-title;
+                    t-color-note <=> root.t-color-note;
+                    t-color-add <=> root.t-color-add;
+                    t-color-remove <=> root.t-color-remove;
+                    t-lut-choose <=> root.t-lut-choose;
+                    t-lut-clear <=> root.t-lut-clear;
+                    t-curve-master <=> root.t-curve-master;
+                    t-curve-red <=> root.t-curve-red;
+                    t-curve-green <=> root.t-curve-green;
+                    t-curve-blue <=> root.t-curve-blue;
+                    t-curve-hint <=> root.t-curve-hint;
+                    t-curve-delete-point <=> root.t-curve-delete-point;
+                    t-curve-reset <=> root.t-curve-reset;
+                    color-toggle-section(a) => { root.color-toggle-section(a); }
+                    color-set-enabled(a, b) => { root.color-set-enabled(a, b); }
+                    color-add(a) => { root.color-add(a); }
+                    color-remove(a) => { root.color-remove(a); }
+                    color-set-param(a, b, c) => { root.color-set-param(a, b, c); }
+                    curve-channel-changed(a) => { root.curve-channel-changed(a); }
+                    curve-add-point(a, b) => { root.curve-add-point(a, b); }
+                    curve-move-point(a, b, c) => { root.curve-move-point(a, b, c); }
+                    curve-select-point(a) => { root.curve-select-point(a); }
+                    curve-delete-point => { root.curve-delete-point(); }
+                    curve-reset => { root.curve-reset(); }
+                    lut-choose => { root.lut-choose(); }
+                    lut-clear => { root.lut-clear(); }
+                }
+                if root.workspace != 2: InspectorPane {
+                    width: root.right-pane-width;
+                    effect-rows <=> root.effect-rows;
+                    easing-index <=> root.easing-index;
+                    has-keyframe-easing <=> root.has-keyframe-easing;
+                    bezier-x1 <=> root.bezier-x1;
+                    bezier-y1 <=> root.bezier-y1;
+                    bezier-x2 <=> root.bezier-x2;
+                    bezier-y2 <=> root.bezier-y2;
+                    bezier-path <=> root.bezier-path;
                     section <=> root.inspector-section;
                     t-basic <=> root.t-basic;
                     selected-label <=> root.selected-label;
@@ -953,10 +1131,16 @@ export component MainWindow inherits Window {
                     t-transition-crossfade <=> root.t-transition-crossfade;
                     t-transition-dip <=> root.t-transition-dip;
                     t-effects <=> root.t-effects;
-                    t-add-brightness <=> root.t-add-brightness;
-                    t-add-contrast <=> root.t-add-contrast;
-                    t-add-saturation <=> root.t-add-saturation;
-                    t-add-blur <=> root.t-add-blur;
+                    t-effect-chain-hint <=> root.t-effect-chain-hint;
+                    t-easing-label <=> root.t-easing-label;
+                    t-easing-linear <=> root.t-easing-linear;
+                    t-easing-ease-in <=> root.t-easing-ease-in;
+                    t-easing-ease-out <=> root.t-easing-ease-out;
+                    t-easing-ease-in-out <=> root.t-easing-ease-in-out;
+                    t-easing-hold <=> root.t-easing-hold;
+                    t-easing-bezier <=> root.t-easing-bezier;
+                    t-easing-no-keyframe <=> root.t-easing-no-keyframe;
+                    t-bezier-hint <=> root.t-bezier-hint;
                     t-inspector <=> root.t-inspector;
                     t-inspector-empty <=> root.t-inspector-empty;
                     set-opacity(a) => { root.set-opacity(a); }
@@ -964,10 +1148,12 @@ export component MainWindow inherits Window {
                     add-keyframe(a) => { root.add-keyframe(a); }
                     delete-keyframe(a) => { root.delete-keyframe(a); }
                     set-transition(a, b) => { root.set-transition(a, b); }
-                    add-effect(a) => { root.add-effect(a); }
-                    set-effect-value(a, b) => { root.set-effect-value(a, b); }
+                    set-effect-param(a, b, c) => { root.set-effect-param(a, b, c); }
                     toggle-effect(a, b) => { root.toggle-effect(a, b); }
                     remove-effect(a) => { root.remove-effect(a); }
+                    keyframe-property-changed(a) => { root.keyframe-property-changed(a); }
+                    set-easing(a) => { root.set-easing(a); }
+                    bezier-move(a, b, c) => { root.bezier-move(a, b, c); }
                     set-speed(a) => { root.set-speed(a); }
                     apply-title(a, b, c, d) => { root.apply-title(a, b, c, d); }
                 }

@@ -774,6 +774,28 @@ pub fn run_export(
                 }
             }
         }
+        // Track mixer state (gain/pan/solo, adaptation #10)
+        // cannot be mapped onto the single-track concat
+        // graph either; refuse rather than export a
+        // different mix than the user hears.
+        for track in timeline.tracks.iter().filter(|t| t.visible) {
+            if ((track.gain - 1.0).abs() > 1e-9 || track.pan.abs() > 1e-9 || track.solo)
+                && !features.contains(&"track mixer (gain/pan/solo)")
+            {
+                features.push("track mixer (gain/pan/solo)");
+            }
+        }
+        // The flattened track itself muted: the concat graph
+        // would still carry its audio. Refuse explicitly.
+        if let Some(track) = timeline.tracks.iter().filter(|t| t.visible).find(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.kind != ClipKind::Text && c.kind != ClipKind::Subtitle)
+        }) {
+            if track.muted && !features.contains(&"muted export track") {
+                features.push("muted export track");
+            }
+        }
         if !features.is_empty() {
             return Err(ExportError::UnsupportedP1(format!(
                 "this project uses {} which the default-build exporter cannot render; \
@@ -1201,6 +1223,42 @@ mod tests {
         assert!(message.contains("transitions"), "{message}");
         assert!(message.contains("effects"), "{message}");
         assert!(message.contains("clip volume"), "{message}");
+
+        // Track mixer state + muted flattened track are
+        // refused by name (batch 6).
+        let (mut project, timeline_id) = project_with_two_clips();
+        project.timelines[0].tracks[0].pan = -0.5;
+        project.timelines[0].tracks[0].muted = true;
+        let err = run_export(
+            &project,
+            timeline_id,
+            Path::new("/proj"),
+            Path::new("/proj/out.mp4"),
+            &ExportSettings::default(),
+        )
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("track mixer (gain/pan/solo)"), "{message}");
+        assert!(message.contains("muted export track"), "{message}");
+
+        // Active grade effect (multi-param) is refused as
+        // effects; neutral grade passes through.
+        let (mut project, timeline_id) = project_with_two_clips();
+        let mut grade = Effect::new(EffectKind::Grade);
+        grade.set_param(0, 0.5);
+        project.timelines[0].tracks[0].clips[0]
+            .p1
+            .effects
+            .push(grade);
+        let err = run_export(
+            &project,
+            timeline_id,
+            Path::new("/proj"),
+            Path::new("/proj/out.mp4"),
+            &ExportSettings::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("effects"), "{err}");
 
         // Neutral/disabled effect alone does not block export
         // (it is an exact pass-through).

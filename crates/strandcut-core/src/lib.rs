@@ -18,6 +18,7 @@
 
 mod command;
 pub mod diag;
+pub mod effects;
 mod model;
 pub mod p1;
 mod project_io;
@@ -25,20 +26,25 @@ pub mod registry;
 pub mod subtitle;
 
 pub use command::{
-    ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry, RangeClear, TrackShift,
+    ClipMediaRef, ClipP1State, Command, Editor, HistoryEntry, RangeClear, TrackMix, TrackShift,
+};
+pub use effects::{
+    effect_defs, monotone_cubic, parse_cube, CubeLut, CurveSet, EffectCategory, EffectDef,
+    ParamDef, CURVE_BLUE, CURVE_GREEN, CURVE_MASTER, CURVE_RED,
 };
 pub use model::PROJECT_FORMAT_VERSION;
 pub use model::{
-    even_floor_dim, validate_canvas, Clip, ClipId, ClipKind, ExportCodec, ExportEncoder,
-    ExportPreferences, ExportResolution, Marker, MarkerId, MediaId, MediaItem, MediaKind, Project,
-    SubtitleExportMode, TextAlign, TextStyle, Timeline, TimelineId, TitleAnchor, Track, TrackId,
-    CANVAS_MAX_DIM, CANVAS_MAX_FPS, CANVAS_MIN_DIM, CANVAS_MIN_FPS, EXPORT_AUDIO_KBPS_MAX,
-    EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX, EXPORT_CRF_MIN, MARKER_DEFAULT_COLOR,
-    MARKER_NAME_MAX_CHARS,
+    even_floor_dim, validate_canvas, validate_track_mix, Clip, ClipId, ClipKind, ExportCodec,
+    ExportEncoder, ExportPreferences, ExportResolution, Marker, MarkerId, MediaId, MediaItem,
+    MediaKind, Project, SubtitleExportMode, TextAlign, TextStyle, Timeline, TimelineId,
+    TitleAnchor, Track, TrackId, CANVAS_MAX_DIM, CANVAS_MAX_FPS, CANVAS_MIN_DIM, CANVAS_MIN_FPS,
+    EXPORT_AUDIO_KBPS_MAX, EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX, EXPORT_CRF_MIN,
+    MARKER_DEFAULT_COLOR, MARKER_NAME_MAX_CHARS, TRACK_GAIN_MAX,
 };
 pub use p1::{
-    effective_transition, ClipKeyframes, ClipP1, Easing, Effect, EffectKind, EvaluatedProps,
-    Keyframe, KeyframeProperty, Transition, TransitionKind, SPEED_MAX, SPEED_MIN,
+    cubic_bezier_ease, effective_transition, ClipKeyframes, ClipP1, Easing, Effect, EffectKind,
+    EvaluatedProps, Keyframe, KeyframeProperty, Transition, TransitionKind, BEZIER_DEFAULT_HANDLES,
+    SPEED_MAX, SPEED_MIN,
 };
 pub use project_io::{
     canonical_project_path, is_project_path, load_project, migrate_project, save_project_atomic,

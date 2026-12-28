@@ -25,10 +25,11 @@ use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use strandcut_media::compose::{
-    apply_effects, composite, mix_into_with_gain, preview_canvas_dimensions, soft_clip_in_place,
-    Layer,
+    apply_effects, composite, mix_into_with_stereo_gain, pan_gains, preview_canvas_dimensions,
+    soft_clip_in_place, Layer,
 };
 use strandcut_media::decode::RgbaFrame;
+use strandcut_media::loudness::{LoudnessMeter, LoudnessReadings};
 use strandcut_media::scheduler::{ForegroundGate, Priority};
 
 use crate::decode_thread::{DecodeEvent, DecodeThread, QueuedAudio, SegmentRequest};
@@ -192,6 +193,18 @@ pub struct Player {
     /// playing): the meters show "no signal", never a fake
     /// level.
     last_levels: Option<(f32, f32)>,
+    /// Per-track contribution peaks (track_index -> (L, R))
+    /// from the most recently mixed block, for mixer strip
+    /// meters (adaptation #10). Pre-limiter contribution.
+    track_levels: std::collections::HashMap<usize, (f32, f32)>,
+    /// BS.1770 meter fed with the mixed bus (study #13);
+    /// created with the audio device rate, reset per player
+    /// (integrated = this playback run).
+    loudness: Option<LoudnessMeter>,
+    /// Last effect-chain error (e.g. missing LUT file),
+    /// surfaced once by the GUI status bar; the frame falls
+    /// back to un-effected rather than blanking.
+    effect_error: Option<String>,
 }
 
 impl Player {
@@ -227,6 +240,9 @@ impl Player {
             Err(message) => (None, Some(message)),
         };
         let (canvas_w, canvas_h) = preview_canvas_dimensions(canvas_w, canvas_h);
+        let loudness = audio
+            .as_ref()
+            .map(|output| LoudnessMeter::new(output.sample_rate));
         Player {
             segments,
             duration_secs,
@@ -244,6 +260,9 @@ impl Player {
             position_secs: 0.0,
             audio_queued_until: 0.0,
             last_levels: None,
+            track_levels: std::collections::HashMap::new(),
+            loudness,
+            effect_error: None,
         }
     }
 
@@ -254,6 +273,23 @@ impl Player {
     /// Latest mixed-bus peak levels (L, R), 0..=1.
     pub fn levels(&self) -> Option<(f32, f32)> {
         self.last_levels
+    }
+
+    /// Per-track contribution peaks from the last mixed
+    /// block (mixer strip meters).
+    pub fn track_levels(&self) -> &std::collections::HashMap<usize, (f32, f32)> {
+        &self.track_levels
+    }
+
+    /// BS.1770 readings for this playback run (None without
+    /// an audio device: no bus is mixed, so no fake numbers).
+    pub fn loudness(&self) -> Option<LoudnessReadings> {
+        self.loudness.as_ref().map(|meter| meter.readings())
+    }
+
+    /// Take the pending effect-chain error, if any.
+    pub fn take_effect_error(&mut self) -> Option<String> {
+        self.effect_error.take()
     }
 
     pub fn is_playing(&self) -> bool {
@@ -423,7 +459,16 @@ impl Player {
                     .map(|(pts, _)| *pts != frame.pts_secs)
                     .unwrap_or(true);
                 if stale {
-                    let effected = apply_effects(frame, &segment.clip.p1.effects).into_owned();
+                    let effected = match apply_effects(frame, &segment.clip.p1.effects) {
+                        Ok(effected) => effected.into_owned(),
+                        Err(message) => {
+                            // Explicit, not silent: GUI status
+                            // bar shows it; frame stays visible
+                            // un-effected instead of blanking.
+                            self.effect_error = Some(message);
+                            frame.clone()
+                        }
+                    };
                     lane.effected_cache = Some((frame.pts_secs, effected));
                 }
                 owned.push(lane.effected_cache.as_ref().unwrap().1.clone());
@@ -596,6 +641,7 @@ impl Player {
             if frames == 0 {
                 break;
             }
+            self.track_levels.clear();
             let mut bus = vec![0.0f32; frames * channels as usize];
             for lane in &mut self.lanes {
                 let Some(index) = lane.segment else { continue };
@@ -612,7 +658,7 @@ impl Player {
                     }
                     continue;
                 }
-                mix_lane_audio(
+                let peaks = mix_lane_audio(
                     lane,
                     segment,
                     block_start,
@@ -621,9 +667,18 @@ impl Player {
                     channels,
                     &mut bus,
                 );
+                let entry = self
+                    .track_levels
+                    .entry(segment.track_index)
+                    .or_insert((0.0, 0.0));
+                entry.0 = entry.0.max(peaks.0);
+                entry.1 = entry.1.max(peaks.1);
             }
             soft_clip_in_place(&mut bus);
             self.last_levels = Some(bus_peaks(&bus, channels));
+            if let Some(meter) = &mut self.loudness {
+                meter.push(&bus, channels as usize);
+            }
             audio.push(&bus);
             self.audio_queued_until = block_end;
         }
@@ -660,8 +715,9 @@ fn mix_lane_audio(
     rate: u32,
     channels: u16,
     bus: &mut [f32],
-) {
+) -> (f32, f32) {
     let channels = channels as usize;
+    let mut peaks = (0.0f32, 0.0f32);
     while let Some(queued) = lane.audio_pending.front() {
         let chunk_start = queued.timeline_start_secs;
         let chunk_end = chunk_start + queued.chunk.duration_secs();
@@ -681,12 +737,23 @@ fn mix_lane_audio(
             let samples = &queued.chunk.samples;
             let src = &samples
                 [src_offset * channels..((src_offset + frames) * channels).min(samples.len())];
-            // Keyframed volume x transition weight, per sample
-            // frame (dst frame 0 = timeline `start`).
-            mix_into_with_gain(bus, src, dst_offset * channels, channels, |frame| {
+            // Keyframed volume x transition weight x track
+            // mixer gain, panned per side, per sample frame
+            // (dst frame 0 = timeline `start`).
+            let (pan_left, pan_right) = pan_gains(segment.pan);
+            mix_into_with_stereo_gain(bus, src, dst_offset * channels, channels, |frame| {
                 let t = start + frame as f64 / rate as f64;
-                segment.clip.evaluated_at(t).volume * segment.transition_audio_weight_at(t)
+                let gain = segment.clip.evaluated_at(t).volume
+                    * segment.transition_audio_weight_at(t)
+                    * segment.gain;
+                (gain * pan_left, gain * pan_right)
             });
+            // Contribution peaks for the mixer strip meter
+            // (approximate: source peak x static gains).
+            let src_peaks = bus_peaks(src, channels as u16);
+            let approx = (segment.clip.p1.volume * segment.gain) as f32;
+            peaks.0 = peaks.0.max(src_peaks.0 * approx * pan_left as f32);
+            peaks.1 = peaks.1.max(src_peaks.1 * approx * pan_right as f32);
         }
         if chunk_end <= end {
             lane.audio_pending.pop_front();
@@ -694,6 +761,7 @@ fn mix_lane_audio(
             break;
         }
     }
+    peaks
 }
 
 #[cfg(test)]

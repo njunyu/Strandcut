@@ -11,7 +11,10 @@
   `opacity`、`export_settings`、P1 状态、时间线 `markers`
   （序列标记，2026-12-28 批次2；空数组保存时省略）、轨道
   `locked`/`sync_lock`（2026-12-28 批次5；false 保存时
-  省略）等均按此加入。
+  省略）、效果 `params`/`curve`/`lut_path` 与关键帧
+  `bezier` 手柄、轨道 `gain`/`pan`/`solo`（2026-12-28
+  批次6；中性/默认值保存时省略，`value` 仍为参数 0
+  保持旧文件语义）等均按此加入。
 - **破坏性变更才升版**：字段改名/删除/语义改变、枚举值移除等。
   升版时必须在 `project_io::migrate_project` 增加一步迁移
   （vN → vN+1），并保留旧文件样本的兼容测试。

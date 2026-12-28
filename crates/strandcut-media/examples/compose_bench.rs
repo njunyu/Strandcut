@@ -70,11 +70,11 @@ fn main() {
         },
     ];
     for _ in 0..10 {
-        checksum += apply_effects(&top, &effects).data[1000] as u64;
+        checksum += apply_effects(&top, &effects).unwrap().data[1000] as u64;
     }
     let started = Instant::now();
     for _ in 0..frames {
-        let out = apply_effects(&top, &effects);
+        let out = apply_effects(&top, &effects).unwrap();
         checksum += out.data[1000] as u64;
     }
     let elapsed = started.elapsed();

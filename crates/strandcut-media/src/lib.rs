@@ -18,9 +18,11 @@
 
 pub mod compose;
 pub mod decode;
+pub mod loudness;
 pub mod peaks;
 pub mod proxy;
 pub mod scheduler;
+pub mod scopes;
 pub mod thumbs;
 pub mod timestretch;
 

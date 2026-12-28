@@ -51,12 +51,67 @@ export struct MarkerView {
     y: length,
 }
 
-export struct EffectView {
+// One generated effect-chain row (definition-table driven,
+// study #16): header rows (param-index -1) carry the
+// enable checkbox + remove button; parameter rows carry a
+// slider. Flattened so Slint needs no nested models.
+export struct EffectRowView {
+    effect-index: int,
+    param-index: int,
     label: string,
     value: float,
     minimum: float,
     maximum: float,
+    value-text: string,
     enabled: bool,
+    is-header: bool,
+}
+
+// One effects-browser row (adaptation #9).
+export struct BrowserRowView {
+    def-index: int,
+    label: string,
+    category: string,
+}
+
+// One color-workspace row (adaptation #6): kind 0 section
+// header, 1 parameter slider, 2 curve editor, 3 LUT file
+// row, 4 note. Sections: 0 basic, 1 creative/LUT,
+// 2 curves, 3 wheels, 4 HSL secondary, 5 vignette.
+export struct ColorRowView {
+    kind: int,
+    section: int,
+    param-index: int,
+    label: string,
+    value: float,
+    minimum: float,
+    maximum: float,
+    value-text: string,
+    enabled: bool,
+    has-effect: bool,
+    expanded: bool,
+}
+
+// One curve-editor control point (fractions of the editor
+// square; y up).
+export struct CurvePointView {
+    x: float,
+    y: float,
+    index: int,
+    selected: bool,
+}
+
+// One mixer strip (adaptation #10).
+export struct MixerStripView {
+    track-index: int,
+    label: string,
+    gain-db: float,
+    pan: float,
+    muted: bool,
+    solo: bool,
+    level-left: float,
+    level-right: float,
+    has-level: bool,
 }
 
 export struct TrackView {

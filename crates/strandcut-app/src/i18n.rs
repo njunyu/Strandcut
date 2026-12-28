@@ -903,6 +903,80 @@ string_table! {
     HistSlideClip => "Slide clip", "滑动片段";
     HistRateStretch => "Rate stretch", "速率伸缩";
     HistTrackLock => "Track lock/sync-lock", "轨道锁定/同步锁定";
+    HistTrackMix => "Track mixer", "轨道混音";
+    // Color workspace / scopes / mixer / effects browser /
+    // bezier keyframes (batch 6)
+    ColorTitle => "Color", "调色";
+    ColorNoClip => "Select a clip to grade it. Sections edit the first effect of each kind on the clip; the chain order lives in the Effects workspace.",
+        "选中片段后在此调色。各段编辑片段上该类型的第一个效果；效果链顺序在效果工作区调整。";
+    ColorNoteDefaultBuild => "Default build preview does not apply effects (subprocess single frame); grading applies in the libav preview and export. The subprocess exporter refuses projects with active effects.",
+        "默认构建预览不应用效果（子进程单帧）；调色在 libav 预览与导出中生效。子进程导出会明确拒绝含生效效果的项目。";
+    ColorAddSection => "Add", "添加";
+    ColorRemoveSection => "Reset section", "重置本段";
+    ColorSectionBasic => "Basic correction", "基础校正";
+    ColorSectionCreative => "Creative (LUT)", "创意（LUT）";
+    ColorSectionCurves => "RGB curves", "RGB 曲线";
+    ColorSectionWheels => "Color wheels (lift/gamma/gain sliders)", "色轮（暗部/中间调/亮部滑杆）";
+    ColorSectionHsl => "HSL secondary", "HSL 二级";
+    ColorSectionVignette => "Vignette", "暗角";
+    LutChoose => "Choose .cube LUT…", "选择 .cube LUT…";
+    LutClear => "Clear LUT", "清除 LUT";
+    LutNone => "No LUT chosen", "未选择 LUT";
+    LutApplied => "LUT applied: {0}", "已应用 LUT：{0}";
+    CurveMaster => "Master", "主曲线";
+    CurveRed => "R", "R";
+    CurveGreen => "G", "G";
+    CurveBlue => "B", "B";
+    CurveHint => "Click to add a point, drag to move, select + Delete point to remove.",
+        "点击添加控制点，拖动移动，选中后点「删除点」移除。";
+    CurveDeletePoint => "Delete point", "删除点";
+    CurveEndpointKeep => "Curve endpoints cannot be deleted; drag them or reset the channel.",
+        "曲线端点不能删除；可拖动端点或重置通道。";
+    CurveReset => "Reset channel", "重置通道";
+    ScopesTitle => "Scopes", "示波器";
+    ScopesHistogram => "Histogram (RGB + luma)", "直方图（RGB + 亮度）";
+    ScopesWaveform => "Waveform (luma)", "波形（亮度）";
+    ScopesNoFrame => "No Program frame yet. Scopes measure the composited frame at the playhead (libav build).",
+        "尚无节目帧。示波器测量播放头处的合成帧（libav 构建）。";
+    ScopesNoteDefaultBuild => "Scopes need the libav build's composited frame; the default build shows no scope data rather than fake data.",
+        "示波器需要 libav 构建的合成帧；默认构建不显示示波数据，不造假。";
+    ScopesSampled => "{0} px sampled from {1}×{2}", "采样 {0} 像素（源 {1}×{2}）";
+    MixerTitle => "Audio track mixer", "音频轨道混音台";
+    MixerNote => "Fader/pan/solo are real mix state: playback and libav export apply them; the subprocess exporter refuses mixer state explicitly.",
+        "推子/pan/solo 是真实混音状态：播放与 libav 导出均生效；子进程导出会明确拒绝混音状态。";
+    MixerMute => "M", "M";
+    MixerSolo => "S", "S";
+    MixerPan => "Pan", "声像";
+    LoudnessTitle => "Loudness (BS.1770, simplified)", "响度（BS.1770 简化版）";
+    LoudnessMomentary => "Momentary", "瞬时";
+    LoudnessIntegrated => "Integrated (this playback)", "综合（本次播放）";
+    LoudnessTruePeak => "True peak", "真峰值";
+    LoudnessNoSignal => "No audio bus yet — play with an audio device to measure.",
+        "尚无音频总线——用带声卡的播放来测量。";
+    LoudnessNote => "K-weighted gated measurement of the playback bus; true peak is a 4x cubic estimate, not a certified oversampling meter.",
+        "播放总线的 K 加权门控测量；真峰值为 4 倍三次插值估计，非认证过采样表。";
+    EffectSearchHint => "Search effects…", "搜索效果…";
+    EffectCatAll => "All", "全部";
+    EffectCatColor => "Color", "调色";
+    EffectCatCreative => "Creative", "创意";
+    EffectCatBlur => "Blur", "模糊";
+    EffectBrowserEmpty => "No effects match.", "无匹配效果。";
+    EffectApplied => "Effect added: {0}", "已添加效果：{0}";
+    EffectChainHint => "Chain order is top-to-bottom. Add effects from the browser (left); color sections are edited in the Color workspace.",
+        "效果链自上而下生效。从左侧浏览器添加效果；调色段在调色工作区编辑。";
+    EasingLabel => "Easing (keyframe at playhead)", "缓动（播放头处关键帧）";
+    EasingLinear => "Linear", "线性";
+    EasingEaseIn => "Ease in", "缓入";
+    EasingEaseOut => "Ease out", "缓出";
+    EasingEaseInOut => "Ease in-out", "缓入缓出";
+    EasingHold => "Hold", "保持";
+    EasingBezier => "Bezier", "贝塞尔";
+    EasingNoKeyframe => "No keyframe near the playhead for this property.",
+        "该属性在播放头附近没有关键帧。";
+    BezierHint => "Drag the two handles. Editor y is 0..1; stored overshoot handles are kept until dragged.",
+        "拖动两个手柄。编辑器 y 范围 0..1；已存的过冲手柄在拖动前保持不变。";
+    DialogLut => "Choose LUT (.cube)", "选择 LUT（.cube）";
+    FilterCube => "Cube LUT", "Cube LUT 文件";
 
 }
 
@@ -958,14 +1032,18 @@ pub fn proxy_badge(lang: Lang, token: &str) -> String {
     }
 }
 
-/// Effect row label for a core effect kind label token.
+/// Effect row label for a core effect kind label token
+/// (definition-table id; bilingual labels live in core).
 pub fn effect_label(lang: Lang, token: &str) -> String {
-    match token {
-        "brightness" => tr(lang, Key::EffectBrightness).to_string(),
-        "contrast" => tr(lang, Key::EffectContrast).to_string(),
-        "saturation" => tr(lang, Key::EffectSaturation).to_string(),
-        "blur" => tr(lang, Key::EffectBlur).to_string(),
-        other => other.to_string(),
+    match strandcut_core::EffectKind::from_id(token) {
+        Some(kind) => {
+            let def = kind.def();
+            match lang {
+                Lang::En => def.label_en.to_string(),
+                Lang::Zh => def.label_zh.to_string(),
+            }
+        }
+        None => token.to_string(),
     }
 }
 
@@ -998,6 +1076,7 @@ pub fn history_label(lang: Lang, label: &str, command_count: usize) -> String {
         "slide_clip" => Key::HistSlideClip,
         "rate_stretch_clip" => Key::HistRateStretch,
         "set_track_lock" => Key::HistTrackLock,
+        "set_track_mix" => Key::HistTrackMix,
         "batch" => return trf(lang, Key::HistBatch, &[&command_count.to_string()]),
         other => return other.to_string(),
     };
@@ -1180,8 +1259,15 @@ mod tests {
                 "{key:?} placeholder mismatch: {en:?} vs {zh:?}"
             );
             // Chinese must actually be translated, not a copy
-            // of the English (brand/format-only strings exempt).
-            if en.chars().any(|c| c.is_ascii_alphabetic()) && !en.contains("Strandcut") {
+            // of the English (brand/format-only strings and
+            // single-letter channel/mixer badges exempt: R/G/B
+            // curve chips and M/S toggles are the same glyphs
+            // in both languages).
+            let badge = matches!(
+                key,
+                Key::CurveRed | Key::CurveGreen | Key::CurveBlue | Key::MixerMute | Key::MixerSolo
+            );
+            if !badge && en.chars().any(|c| c.is_ascii_alphabetic()) && !en.contains("Strandcut") {
                 assert_ne!(en, zh, "{key:?} Chinese is untranslated");
             }
         }

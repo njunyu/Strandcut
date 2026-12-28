@@ -38,6 +38,7 @@ use slint::{CloseRequestResponse, ModelRc, Timer, TimerMode, VecModel};
 #[cfg(feature = "libav")]
 use strandcut_app::decode_thread::{DecodeEvent, DecodeThread};
 use strandcut_app::drag::{self, GrabZone, ToolMode};
+use strandcut_app::effect_browser::{category_from_index, filter_effects};
 use strandcut_app::frame_queue::{MonitorFrameRequests, MonitorKind};
 use strandcut_app::geometry;
 use strandcut_app::i18n::{self, Key, Lang, LangPref};
@@ -46,8 +47,10 @@ use strandcut_app::playback::Shuttle;
 #[cfg(feature = "libav")]
 use strandcut_app::player::Player;
 use strandcut_app::preview::{FrameCache, FrameKey, ScrubDebouncer};
+use strandcut_app::scopes_worker::ScopesWorker;
 use strandcut_app::session::{
-    ensure_mp4_extension, ensure_project_extension, export_project_mp4_progress, Session,
+    db_to_gain, display_track_order, ensure_mp4_extension, ensure_project_extension,
+    export_project_mp4_progress, gain_to_db, Session,
 };
 use strandcut_app::timeline_media::{
     plan_clip_media, wave_band, wave_bar_geometry, JobId, MediaRef, TimelineMediaEvent,
@@ -57,11 +60,10 @@ use strandcut_core::registry::{
     bindable_commands, command as registry_command, CommandContext, Keymap, Shortcut, UiLang,
 };
 use strandcut_core::{
-    parse_subtitles, serialize_subtitles, ClipId, ClipKind, ClipP1, EffectKind, KeyframeProperty,
-    Marker, MarkerId, MediaKind, SubtitleCue, SubtitleFormat, TextAlign, TextStyle, TitleAnchor,
-    TransitionKind,
+    cubic_bezier_ease, effect_defs, parse_subtitles, serialize_subtitles, ClipId, ClipKind, ClipP1,
+    Easing, EffectCategory, EffectKind, KeyframeProperty, Marker, MarkerId, MediaKind, SubtitleCue,
+    SubtitleFormat, TextAlign, TextStyle, TitleAnchor, TransitionKind, BEZIER_DEFAULT_HANDLES,
 };
-#[cfg(feature = "libav")]
 use strandcut_media::decode::RgbaFrame;
 use strandcut_media::peaks::{PeakData, PEAK_BUCKET_SECS, PEAK_MEMORY_CACHE_BYTES};
 use strandcut_media::proxy::{ProxyManager, ProxyState, SourceFingerprint};
@@ -254,6 +256,25 @@ struct AppState {
     /// Decaying meter display levels (L, R) + signal flag.
     meter_levels: (f32, f32),
     meter_has_signal: bool,
+    /// Effects-browser filter state (query + category chip).
+    effect_query: String,
+    effect_category: i32,
+    /// Color-section expanded flags (basic/LUT/curves/
+    /// wheels/HSL/vignette) + curve editor state.
+    color_expanded: [bool; 6],
+    curve_channel: usize,
+    curve_selected_point: Option<usize>,
+    /// Background scopes computation + last composited
+    /// Program frame (libav still/playback) feeding it.
+    scopes_worker: ScopesWorker,
+    last_program_frame: Option<RgbaFrame>,
+    /// Signature of the frame last sent to the scopes
+    /// worker (avoid recomputing the same frame).
+    scopes_frame_sig: u64,
+    has_scopes: bool,
+    /// Decaying per-track mixer strip levels by model
+    /// track index.
+    mixer_levels: std::collections::HashMap<usize, (f32, f32)>,
     /// Windows caption tint applied (top-bar fusion).
     caption_tinted: bool,
 }
@@ -355,6 +376,19 @@ fn main() -> Result<(), slint::PlatformError> {
         prefs.autosave_interval_secs.max(1) as u64,
         prefs.autosave_versions.max(1) as usize,
     );
+    // QA/screenshot hook (like STRANDCUT_FONT_FAMILY):
+    // select the first clip so inspector/color panes render
+    // their selected state in headless captures.
+    if std::env::var_os("STRANDCUT_SELECT_FIRST_CLIP").is_some() {
+        if let Ok(timeline) = initial_session.project().active_timeline() {
+            initial_session.selected_clip = timeline
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .next()
+                .map(|clip| clip.id);
+        }
+    }
     let timeline_media = TimelineMediaManager::new();
     #[cfg_attr(not(feature = "libav"), allow(unused_variables))]
     let foreground_gate = timeline_media.gate();
@@ -419,6 +453,16 @@ fn main() -> Result<(), slint::PlatformError> {
         shortcut_capturing: None,
         meter_levels: (0.0, 0.0),
         meter_has_signal: false,
+        effect_query: String::new(),
+        effect_category: 0,
+        color_expanded: [true, true, true, false, false, false],
+        curve_channel: 0,
+        curve_selected_point: None,
+        scopes_worker: ScopesWorker::new(),
+        last_program_frame: None,
+        scopes_frame_sig: 0,
+        has_scopes: false,
+        mixer_levels: std::collections::HashMap::new(),
         caption_tinted: false,
     }));
 
@@ -559,6 +603,66 @@ fn update_meters(window: &MainWindow, st: &mut AppState) {
     window.set_meter_left(st.meter_levels.0);
     window.set_meter_right(st.meter_levels.1);
     window.set_meter_has_signal(st.meter_has_signal);
+    // Mixer strip levels: per-track contribution peaks from
+    // the player, decaying like the bus meters.
+    #[cfg(feature = "libav")]
+    let track_fresh: std::collections::HashMap<usize, (f32, f32)> = if st.playing {
+        st.player
+            .as_ref()
+            .map(|player| player.track_levels().clone())
+            .unwrap_or_default()
+    } else {
+        std::collections::HashMap::new()
+    };
+    #[cfg(not(feature = "libav"))]
+    let track_fresh: std::collections::HashMap<usize, (f32, f32)> =
+        std::collections::HashMap::new();
+    for (index, levels) in st.mixer_levels.iter_mut() {
+        let fresh = track_fresh.get(index).copied().unwrap_or((0.0, 0.0));
+        levels.0 = fresh.0.max(levels.0 * 0.7);
+        levels.1 = fresh.1.max(levels.1 * 0.7);
+    }
+    for (index, fresh) in track_fresh {
+        let entry = st.mixer_levels.entry(index).or_insert((0.0, 0.0));
+        entry.0 = fresh.0.max(entry.0 * 0.7);
+        entry.1 = fresh.1.max(entry.1 * 0.7);
+    }
+    st.mixer_levels
+        .retain(|_, levels| levels.0 > 0.001 || levels.1 > 0.001);
+    if st.layout.current == strandcut_app::layout::WS_AUDIO {
+        refresh_mixer(window, st);
+    }
+    // Loudness readouts (BS.1770 simplified): real bus
+    // measurement while playing with a device; "—" plus
+    // the no-signal note otherwise, never invented numbers.
+    #[cfg(feature = "libav")]
+    let readings = st.player.as_ref().and_then(|player| player.loudness());
+    #[cfg(not(feature = "libav"))]
+    let readings: Option<strandcut_media::loudness::LoudnessReadings> = None;
+    let fmt_lufs = |value: Option<f64>| match value {
+        Some(value) => format!("{value:.1} LUFS"),
+        None => "—".to_string(),
+    };
+    match readings {
+        Some(readings) => {
+            window.set_loudness_momentary(fmt_lufs(readings.momentary_lufs).into());
+            window.set_loudness_integrated(fmt_lufs(readings.integrated_lufs).into());
+            window.set_loudness_true_peak(
+                match readings.true_peak_dbtp {
+                    Some(value) => format!("{value:.1} dBTP"),
+                    None => "—".to_string(),
+                }
+                .into(),
+            );
+            window.set_t_loudness_note(i18n::tr(st.lang, Key::LoudnessNote).into());
+        }
+        None => {
+            window.set_loudness_momentary("—".into());
+            window.set_loudness_integrated("—".into());
+            window.set_loudness_true_peak("—".into());
+            window.set_t_loudness_note(i18n::tr(st.lang, Key::LoudnessNoSignal).into());
+        }
+    }
 }
 
 /// Tint the native window caption to the app window
@@ -718,6 +822,7 @@ fn tick(window: &MainWindow, state: &Shared) {
     poll_model_download(window, &mut st);
     poll_ai_tool(window, &mut st);
     update_meters(window, &mut st);
+    poll_scopes(window, &mut st);
     if !st.caption_tinted {
         st.caption_tinted = tint_window_caption(window);
     }
@@ -1287,10 +1392,55 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_transition_crossfade(t(Key::TransitionCrossfade));
     window.set_t_transition_dip(t(Key::TransitionDip));
     window.set_t_effects(t(Key::Effects));
-    window.set_t_add_brightness(t(Key::AddBrightness));
-    window.set_t_add_contrast(t(Key::AddContrast));
-    window.set_t_add_saturation(t(Key::AddSaturation));
-    window.set_t_add_blur(t(Key::AddBlur));
+    window.set_t_effect_chain_hint(t(Key::EffectChainHint));
+    window.set_t_effect_search_hint(t(Key::EffectSearchHint));
+    window.set_t_effect_cat_all(t(Key::EffectCatAll));
+    window.set_t_effect_cat_color(t(Key::EffectCatColor));
+    window.set_t_effect_cat_creative(t(Key::EffectCatCreative));
+    window.set_t_effect_cat_blur(t(Key::EffectCatBlur));
+    window.set_t_effect_browser_empty(t(Key::EffectBrowserEmpty));
+    window.set_t_color_title(t(Key::ColorTitle));
+    // Honest build note: the default build preview does not
+    // apply effects; libav preview/export do.
+    window.set_t_color_note(if cfg!(feature = "libav") {
+        "".into()
+    } else {
+        t(Key::ColorNoteDefaultBuild)
+    });
+    window.set_t_color_add(t(Key::ColorAddSection));
+    window.set_t_color_remove(t(Key::ColorRemoveSection));
+    window.set_t_lut_choose(t(Key::LutChoose));
+    window.set_t_lut_clear(t(Key::LutClear));
+    window.set_t_curve_master(t(Key::CurveMaster));
+    window.set_t_curve_red(t(Key::CurveRed));
+    window.set_t_curve_green(t(Key::CurveGreen));
+    window.set_t_curve_blue(t(Key::CurveBlue));
+    window.set_t_curve_hint(t(Key::CurveHint));
+    window.set_t_curve_delete_point(t(Key::CurveDeletePoint));
+    window.set_t_curve_reset(t(Key::CurveReset));
+    window.set_t_scopes_title(t(Key::ScopesTitle));
+    window.set_t_scopes_histogram(t(Key::ScopesHistogram));
+    window.set_t_scopes_waveform(t(Key::ScopesWaveform));
+    window.set_t_scopes_note(scopes_note(st).into());
+    window.set_t_mixer_title(t(Key::MixerTitle));
+    window.set_t_mixer_note(t(Key::MixerNote));
+    window.set_t_mixer_mute(t(Key::MixerMute));
+    window.set_t_mixer_solo(t(Key::MixerSolo));
+    window.set_t_mixer_pan(t(Key::MixerPan));
+    window.set_t_loudness_title(t(Key::LoudnessTitle));
+    window.set_t_loudness_momentary(t(Key::LoudnessMomentary));
+    window.set_t_loudness_integrated(t(Key::LoudnessIntegrated));
+    window.set_t_loudness_true_peak(t(Key::LoudnessTruePeak));
+    window.set_t_loudness_note(t(Key::LoudnessNote));
+    window.set_t_easing_label(t(Key::EasingLabel));
+    window.set_t_easing_linear(t(Key::EasingLinear));
+    window.set_t_easing_ease_in(t(Key::EasingEaseIn));
+    window.set_t_easing_ease_out(t(Key::EasingEaseOut));
+    window.set_t_easing_ease_in_out(t(Key::EasingEaseInOut));
+    window.set_t_easing_hold(t(Key::EasingHold));
+    window.set_t_easing_bezier(t(Key::EasingBezier));
+    window.set_t_easing_no_keyframe(t(Key::EasingNoKeyframe));
+    window.set_t_bezier_hint(t(Key::BezierHint));
     window.set_t_canvas_settings(t(Key::CanvasSettings));
     window.set_t_preset(t(Key::Preset));
     window.set_t_custom(t(Key::Custom));
@@ -1677,10 +1827,21 @@ fn poll_still_events(window: &MainWindow, st: &mut AppState) {
                         let Some(frame) = pending.frames.get(&source.clip_id) else {
                             continue;
                         };
-                        owned.push(
-                            strandcut_media::compose::apply_effects(frame, &source.clip.p1.effects)
-                                .into_owned(),
-                        );
+                        // Effect errors (e.g. missing .cube
+                        // LUT) surface in the status bar; the
+                        // layer still shows un-effected rather
+                        // than blanking or silently passing.
+                        let effected = match strandcut_media::compose::apply_effects(
+                            frame,
+                            &source.clip.p1.effects,
+                        ) {
+                            Ok(effected) => effected.into_owned(),
+                            Err(message) => {
+                                set_status(window, i18n::localize_error(st.lang, &message));
+                                frame.clone()
+                            }
+                        };
+                        owned.push(effected);
                         specs.push((
                             source.clip.evaluated_at(pending.time_secs),
                             source.transition_weight,
@@ -1705,6 +1866,7 @@ fn poll_still_events(window: &MainWindow, st: &mut AppState) {
                         &layers,
                     );
                     show_rgba_frame(window, &canvas);
+                    note_program_frame(st, canvas);
                 }
             }
             DecodeEvent::Error {
@@ -2578,28 +2740,15 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 }
                 None => window.set_transition_index(0),
             }
-            let effects: Vec<EffectView> = clip
-                .p1
-                .effects
-                .iter()
-                .map(|effect| {
-                    let (minimum, maximum) = effect.kind.value_range();
-                    EffectView {
-                        label: i18n::effect_label(st.lang, effect.kind.label()).into(),
-                        value: effect.value as f32,
-                        minimum: minimum as f32,
-                        maximum: maximum as f32,
-                        enabled: effect.enabled,
-                    }
-                })
-                .collect();
-            window.set_effects(ModelRc::new(VecModel::from(effects)));
+            window.set_effect_rows(ModelRc::new(VecModel::from(effect_chain_rows(
+                st.lang, &clip,
+            ))));
         }
         None => {
             window.set_opacity_visible(false);
             window.set_p1_visible(false);
             window.set_speed_visible(false);
-            window.set_effects(ModelRc::new(VecModel::from(Vec::<EffectView>::new())));
+            window.set_effect_rows(ModelRc::new(VecModel::from(Vec::<EffectRowView>::new())));
         }
     }
     let selected_label = match session.selected_clip() {
@@ -2615,8 +2764,437 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
         None => i18n::tr(st.lang, Key::NoClipSelected).to_string(),
     };
     window.set_selected_label(selected_label.into());
+    refresh_effect_browser(window, st);
+    refresh_color_pane(window, st);
+    refresh_mixer(window, st);
+    refresh_easing(window, st);
     refresh_source_monitor(window, st);
     refresh_playhead(window, st);
+}
+
+/// Definition-table label in the UI language.
+fn def_label(lang: Lang, def: &strandcut_core::EffectDef) -> &'static str {
+    match lang {
+        Lang::En => def.label_en,
+        Lang::Zh => def.label_zh,
+    }
+}
+
+fn category_label(lang: Lang, category: EffectCategory) -> &'static str {
+    i18n::tr(
+        lang,
+        match category {
+            EffectCategory::Color => Key::EffectCatColor,
+            EffectCategory::Creative => Key::EffectCatCreative,
+            EffectCategory::Blur => Key::EffectCatBlur,
+        },
+    )
+}
+
+/// Parameter value text: 2 decimals, trimmed sign kept
+/// (exposure EV / gains read naturally).
+fn param_value_text(value: f64) -> String {
+    format!("{value:.2}")
+}
+
+/// Inspector effect-chain rows generated from the definition
+/// table: one header per effect, one slider per parameter.
+fn effect_chain_rows(lang: Lang, clip: &strandcut_core::Clip) -> Vec<EffectRowView> {
+    let mut rows = Vec::new();
+    for (index, effect) in clip.p1.effects.iter().enumerate() {
+        let def = effect.kind.def();
+        rows.push(EffectRowView {
+            effect_index: index as i32,
+            param_index: -1,
+            label: def_label(lang, def).into(),
+            value: 0.0,
+            minimum: 0.0,
+            maximum: 1.0,
+            value_text: "".into(),
+            enabled: effect.enabled,
+            is_header: true,
+        });
+        for (param_index, param) in def.params.iter().enumerate() {
+            let value = effect.param(param_index);
+            rows.push(EffectRowView {
+                effect_index: index as i32,
+                param_index: param_index as i32,
+                label: match lang {
+                    Lang::En => param.label_en,
+                    Lang::Zh => param.label_zh,
+                }
+                .into(),
+                value: value as f32,
+                minimum: param.min as f32,
+                maximum: param.max as f32,
+                value_text: param_value_text(value).into(),
+                enabled: effect.enabled,
+                is_header: false,
+            });
+        }
+    }
+    rows
+}
+
+/// Effects-browser rows for the current query/category.
+fn refresh_effect_browser(window: &MainWindow, st: &AppState) {
+    let defs = effect_defs();
+    let rows: Vec<BrowserRowView> =
+        filter_effects(&st.effect_query, category_from_index(st.effect_category))
+            .into_iter()
+            .map(|def| BrowserRowView {
+                def_index: defs.iter().position(|d| d.id == def.id).unwrap_or(0) as i32,
+                label: def_label(st.lang, def).into(),
+                category: category_label(st.lang, def.category).into(),
+            })
+            .collect();
+    window.set_browser_rows(ModelRc::new(VecModel::from(rows)));
+    window.set_effect_category_index(st.effect_category);
+}
+
+/// Color workspace sections in pane order.
+const COLOR_SECTIONS: [(EffectKind, Key); 6] = [
+    (EffectKind::Grade, Key::ColorSectionBasic),
+    (EffectKind::Lut, Key::ColorSectionCreative),
+    (EffectKind::Curves, Key::ColorSectionCurves),
+    (EffectKind::ColorWheels, Key::ColorSectionWheels),
+    (EffectKind::HslSecondary, Key::ColorSectionHsl),
+    (EffectKind::Vignette, Key::ColorSectionVignette),
+];
+
+fn color_section_kind(section: i32) -> Option<EffectKind> {
+    COLOR_SECTIONS
+        .get(section.max(0) as usize)
+        .map(|(kind, _)| *kind)
+}
+
+/// Curve-editor points for the current channel (identity
+/// channels show the two endpoints so dragging can start).
+fn curve_editor_points(st: &AppState) -> Vec<(f64, f64)> {
+    let curve = st.session.selected_curve();
+    let points = curve.channel(st.curve_channel);
+    if points.is_empty() {
+        vec![(0.0, 0.0), (1.0, 1.0)]
+    } else {
+        points.clone()
+    }
+}
+
+/// Sampled SVG path for the current curve channel
+/// (0..100 viewbox, y flipped).
+fn curve_path_commands(st: &AppState) -> String {
+    let curve = st.session.selected_curve();
+    let mut path = String::new();
+    for i in 0..=64 {
+        let x = i as f64 / 64.0;
+        let y = curve.evaluate(st.curve_channel, x).clamp(0.0, 1.0);
+        path.push_str(&format!(
+            "{}{:.1} {:.1} ",
+            if i == 0 { "M " } else { "L " },
+            x * 100.0,
+            (1.0 - y) * 100.0
+        ));
+    }
+    path
+}
+
+/// Color pane rows: six section headers; expanded sections
+/// add parameter sliders (LUT file row / curve editor
+/// included). No selected clip = one honest note row.
+fn refresh_color_pane(window: &MainWindow, st: &AppState) {
+    window.set_curve_channel(st.curve_channel as i32);
+    let mut rows: Vec<ColorRowView> = Vec::new();
+    if st.session.selected_clip().is_none() {
+        rows.push(ColorRowView {
+            kind: 4,
+            section: 0,
+            param_index: -1,
+            label: i18n::tr(st.lang, Key::ColorNoClip).into(),
+            value: 0.0,
+            minimum: 0.0,
+            maximum: 1.0,
+            value_text: "".into(),
+            enabled: false,
+            has_effect: false,
+            expanded: false,
+        });
+        window.set_color_rows(ModelRc::new(VecModel::from(rows)));
+        window.set_curve_points(ModelRc::new(VecModel::from(Vec::<CurvePointView>::new())));
+        return;
+    }
+    for (section, (kind, title_key)) in COLOR_SECTIONS.iter().enumerate() {
+        let effect = st.session.color_effect(*kind);
+        let expanded = st.color_expanded[section];
+        rows.push(ColorRowView {
+            kind: 0,
+            section: section as i32,
+            param_index: -1,
+            label: i18n::tr(st.lang, *title_key).into(),
+            value: 0.0,
+            minimum: 0.0,
+            maximum: 1.0,
+            value_text: "".into(),
+            enabled: effect.as_ref().map(|e| e.enabled).unwrap_or(false),
+            has_effect: effect.is_some(),
+            expanded,
+        });
+        if !expanded {
+            continue;
+        }
+        if *kind == EffectKind::Lut {
+            let label = match effect.as_ref().and_then(|e| e.lut_path.clone()) {
+                Some(path) => path,
+                None => i18n::tr(st.lang, Key::LutNone).to_string(),
+            };
+            rows.push(ColorRowView {
+                kind: 3,
+                section: section as i32,
+                param_index: -1,
+                label: label.into(),
+                value: 0.0,
+                minimum: 0.0,
+                maximum: 1.0,
+                value_text: "".into(),
+                enabled: effect.as_ref().map(|e| e.enabled).unwrap_or(false),
+                has_effect: effect
+                    .as_ref()
+                    .map(|e| e.lut_path.is_some())
+                    .unwrap_or(false),
+                expanded: true,
+            });
+        }
+        if *kind == EffectKind::Curves {
+            rows.push(ColorRowView {
+                kind: 2,
+                section: section as i32,
+                param_index: -1,
+                label: "".into(),
+                value: 0.0,
+                minimum: 0.0,
+                maximum: 1.0,
+                value_text: "".into(),
+                enabled: effect.as_ref().map(|e| e.enabled).unwrap_or(false),
+                has_effect: effect.is_some(),
+                expanded: true,
+            });
+        }
+        for (param_index, param) in kind.def().params.iter().enumerate() {
+            let value = effect
+                .as_ref()
+                .map(|e| e.param(param_index))
+                .unwrap_or(param.neutral);
+            rows.push(ColorRowView {
+                kind: 1,
+                section: section as i32,
+                param_index: param_index as i32,
+                label: match st.lang {
+                    Lang::En => param.label_en,
+                    Lang::Zh => param.label_zh,
+                }
+                .into(),
+                value: value as f32,
+                minimum: param.min as f32,
+                maximum: param.max as f32,
+                value_text: param_value_text(value).into(),
+                enabled: effect.as_ref().map(|e| e.enabled).unwrap_or(false),
+                has_effect: effect.is_some(),
+                expanded: true,
+            });
+        }
+    }
+    window.set_color_rows(ModelRc::new(VecModel::from(rows)));
+    let points: Vec<CurvePointView> = curve_editor_points(st)
+        .into_iter()
+        .enumerate()
+        .map(|(index, (x, y))| CurvePointView {
+            x: x as f32,
+            y: y as f32,
+            index: index as i32,
+            selected: st.curve_selected_point == Some(index),
+        })
+        .collect();
+    window.set_curve_points(ModelRc::new(VecModel::from(points)));
+    window.set_curve_path(curve_path_commands(st).into());
+}
+
+/// Mixer strips in display-track order (model index kept
+/// for callbacks), levels from the decaying display map.
+fn refresh_mixer(window: &MainWindow, st: &AppState) {
+    let mut strips = Vec::new();
+    if let Ok(timeline) = st.session.project().active_timeline() {
+        for &index in &display_track_order(timeline) {
+            let track = &timeline.tracks[index];
+            let (left, right) = st.mixer_levels.get(&index).copied().unwrap_or((0.0, 0.0));
+            strips.push(MixerStripView {
+                track_index: index as i32,
+                label: i18n::track_display_name(st.lang, &track.name).into(),
+                gain_db: gain_to_db(track.gain) as f32,
+                pan: track.pan as f32,
+                muted: track.muted,
+                solo: track.solo,
+                level_left: left,
+                level_right: right,
+                has_level: left > 0.001 || right > 0.001,
+            });
+        }
+    }
+    window.set_mixer_strips(ModelRc::new(VecModel::from(strips)));
+}
+
+/// (pan, solo) of a model track, for mixer callbacks that
+/// change only the fader.
+fn track_mix_of(st: &AppState, index: usize) -> Option<(f64, bool)> {
+    let timeline = st.session.project().active_timeline().ok()?;
+    let track = timeline.tracks.get(index)?;
+    Some((track.pan, track.solo))
+}
+
+/// (gain, solo) of a model track (pan callback).
+fn track_gain_solo_of(st: &AppState, index: usize) -> Option<(f64, bool)> {
+    let timeline = st.session.project().active_timeline().ok()?;
+    let track = timeline.tracks.get(index)?;
+    Some((track.gain, track.solo))
+}
+
+/// (gain, pan, solo) of a model track (solo callback).
+fn track_mix_full_of(st: &AppState, index: usize) -> Option<(f64, f64, bool)> {
+    let timeline = st.session.project().active_timeline().ok()?;
+    let track = timeline.tracks.get(index)?;
+    Some((track.gain, track.pan, track.solo))
+}
+
+/// Easing selector state for the inspector's current
+/// keyframe property.
+fn refresh_easing(window: &MainWindow, st: &AppState) {
+    let property = property_from_index(window.get_keyframe_property_index());
+    match st.session.selected_keyframe_easing(property) {
+        Some((_, easing, handles)) => {
+            window.set_has_keyframe_easing(true);
+            window.set_easing_index(
+                Easing::ALL.iter().position(|e| *e == easing).unwrap_or(0) as i32,
+            );
+            let handles = handles.unwrap_or(BEZIER_DEFAULT_HANDLES);
+            window.set_bezier_x1(handles[0] as f32);
+            window.set_bezier_y1(handles[1] as f32);
+            window.set_bezier_x2(handles[2] as f32);
+            window.set_bezier_y2(handles[3] as f32);
+            window.set_bezier_path(bezier_path_commands(handles).into());
+        }
+        None => {
+            window.set_has_keyframe_easing(false);
+            window.set_easing_index(0);
+        }
+    }
+}
+
+/// Sampled cubic-bezier easing path (0..100 viewbox).
+fn bezier_path_commands(handles: [f64; 4]) -> String {
+    let mut path = String::new();
+    for i in 0..=48 {
+        let x = i as f64 / 48.0;
+        let y = cubic_bezier_ease(handles, x).clamp(0.0, 1.0);
+        path.push_str(&format!(
+            "{}{:.1} {:.1} ",
+            if i == 0 { "M " } else { "L " },
+            x * 100.0,
+            (1.0 - y) * 100.0
+        ));
+    }
+    path
+}
+
+/// Keyframe property by inspector picker index (shared by
+/// callbacks and the easing refresh).
+fn property_from_index(index: i32) -> KeyframeProperty {
+    match index {
+        1 => KeyframeProperty::Scale,
+        2 => KeyframeProperty::OffsetX,
+        3 => KeyframeProperty::OffsetY,
+        4 => KeyframeProperty::Volume,
+        5 => KeyframeProperty::Speed,
+        _ => KeyframeProperty::Opacity,
+    }
+}
+
+/// Scopes note for the current build/state (honest: the
+/// default build has no composited frame to measure).
+fn scopes_note(st: &AppState) -> &'static str {
+    if st.has_scopes {
+        ""
+    } else if cfg!(feature = "libav") {
+        i18n::tr(st.lang, Key::ScopesNoFrame)
+    } else {
+        i18n::tr(st.lang, Key::ScopesNoteDefaultBuild)
+    }
+}
+
+/// Cheap frame signature for scopes de-duplication.
+fn frame_signature(frame: &RgbaFrame) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let step = (frame.data.len() / 4096).max(1);
+    for byte in frame.data.iter().step_by(step) {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash ^ ((frame.width as u64) << 32) ^ frame.height as u64
+}
+
+/// Record the latest composited Program frame; in the
+/// Color workspace, queue it for scope computation
+/// (background worker, latest-wins). Only the libav build
+/// produces composited frames.
+#[cfg_attr(not(feature = "libav"), allow(dead_code))]
+fn note_program_frame(st: &mut AppState, frame: RgbaFrame) {
+    let signature = frame_signature(&frame);
+    if st.layout.current == strandcut_app::layout::WS_COLOR
+        && signature != st.scopes_frame_sig
+        && st.scopes_worker.request(frame.clone())
+    {
+        st.scopes_frame_sig = signature;
+    }
+    st.last_program_frame = Some(frame);
+}
+
+/// Poll the scopes worker; paint finished grids.
+fn poll_scopes(window: &MainWindow, st: &mut AppState) {
+    // Entering Color with a frame already on screen:
+    // request scopes for it once.
+    if st.layout.current == strandcut_app::layout::WS_COLOR && !st.has_scopes {
+        if let Some(frame) = &st.last_program_frame {
+            let signature = frame_signature(frame);
+            if signature != st.scopes_frame_sig && st.scopes_worker.request(frame.clone()) {
+                st.scopes_frame_sig = signature;
+            }
+        }
+    }
+    if let Some(result) = st.scopes_worker.poll() {
+        let to_image = |frame: &RgbaFrame| {
+            slint::Image::from_rgba8(
+                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                    &frame.data,
+                    frame.width,
+                    frame.height,
+                ),
+            )
+        };
+        window.set_scopes_histogram_image(to_image(&result.histogram));
+        window.set_scopes_waveform_image(to_image(&result.waveform));
+        window.set_has_scopes(true);
+        st.has_scopes = true;
+        window.set_scopes_sampled_label(
+            i18n::trf(
+                st.lang,
+                Key::ScopesSampled,
+                &[
+                    &result.data.sampled.to_string(),
+                    &result.data.frame_width.to_string(),
+                    &result.data.frame_height.to_string(),
+                ],
+            )
+            .into(),
+        );
+        window.set_t_scopes_note("".into());
+    }
 }
 
 fn refresh_playhead(window: &MainWindow, st: &AppState) {
@@ -2999,6 +3577,28 @@ fn update_preview_libav(window: &MainWindow, st: &mut AppState) {
                 .wrapping_mul(1099511628211)
                 .wrapping_add(effect.value.to_bits())
                 .wrapping_add(effect.enabled as u64);
+            // Full parameter state: grade sliders, curve
+            // points and LUT path all repaint the still.
+            for param in effect.all_params() {
+                key = key
+                    .wrapping_mul(1099511628211)
+                    .wrapping_add(param.to_bits());
+            }
+            if let Some(curve) = &effect.curve {
+                for channel in 0..4 {
+                    for (x, y) in curve.channel(channel) {
+                        key = key
+                            .wrapping_mul(1099511628211)
+                            .wrapping_add(x.to_bits())
+                            .wrapping_add(y.to_bits());
+                    }
+                }
+            }
+            if let Some(path) = &effect.lut_path {
+                for byte in path.bytes() {
+                    key = key.wrapping_mul(1099511628211).wrapping_add(byte as u64);
+                }
+            }
         }
     }
     if st.shown_libav_frame == Some(key) {
@@ -3075,6 +3675,14 @@ fn tick_player(window: &MainWindow, st: &mut AppState, now: Instant) {
             st.session.playhead_secs = position;
             if let Some(frame) = frame {
                 show_rgba_frame(window, &frame);
+                note_program_frame(st, frame);
+            }
+            if let Some(message) = st
+                .player
+                .as_mut()
+                .and_then(|player| player.take_effect_error())
+            {
+                set_status(window, i18n::localize_error(st.lang, &message));
             }
             follow_playhead(window, st);
             if ended {
@@ -3755,16 +4363,6 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             });
         }};
     }
-    fn property_from_index(index: i32) -> KeyframeProperty {
-        match index {
-            1 => KeyframeProperty::Scale,
-            2 => KeyframeProperty::OffsetX,
-            3 => KeyframeProperty::OffsetY,
-            4 => KeyframeProperty::Volume,
-            5 => KeyframeProperty::Speed,
-            _ => KeyframeProperty::Opacity,
-        }
-    }
     p1_callback!(
         on_set_property,
         |st: &mut AppState, index: i32, value: f32| {
@@ -3784,13 +4382,8 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 .set_selected_transition_kind(kind, (duration as f64).clamp(0.05, 10.0))
         }
     );
-    p1_callback!(
-        on_set_effect_value,
-        |st: &mut AppState, index: i32, value: f32| {
-            st.session
-                .set_effect(index.max(0) as usize, Some(value as f64), None)
-        }
-    );
+    // Generated chain-row slider: (effect, param, value)
+    // needs a 3-arg callback, wired explicitly below.
     p1_callback!(
         on_toggle_effect,
         |st: &mut AppState, index: i32, enabled: bool| {
@@ -3828,18 +4421,376 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         st.session
             .delete_keyframe_near_playhead(property_from_index(index))
     });
-    p1_callback1!(on_add_effect, |st: &mut AppState, index: i32| {
-        let kind = match index {
-            1 => EffectKind::Contrast,
-            2 => EffectKind::Saturation,
-            3 => EffectKind::Blur,
-            _ => EffectKind::Brightness,
-        };
-        st.session.add_effect(kind)
-    });
     p1_callback1!(on_remove_effect, |st: &mut AppState, index: i32| {
         st.session.remove_effect(index.max(0) as usize)
     });
+
+    // ---- Batch 6: effects browser / color / mixer / easing ----
+    macro_rules! edit_callback {
+        ($method:ident, $body:expr) => {{
+            let weak = window.as_weak();
+            let state = state.clone();
+            window.$method(move |a, b, c| {
+                let Some(window) = weak.upgrade() else { return };
+                let mut st = state.borrow_mut();
+                #[allow(clippy::redundant_closure_call)]
+                let result: Result<bool, String> = ($body)(&mut st, a, b, c);
+                match result {
+                    Ok(true) => {
+                        refresh(&window, &mut st);
+                        update_preview(&window, &mut st);
+                    }
+                    Ok(false) => {}
+                    Err(message) => {
+                        refresh(&window, &mut st);
+                        set_status(&window, i18n::localize_error(st.lang, &message));
+                    }
+                }
+            });
+        }};
+    }
+    edit_callback!(
+        on_set_effect_param,
+        |st: &mut AppState, effect: i32, param: i32, value: f32| {
+            st.session
+                .set_effect_param(effect.max(0) as usize, param.max(0) as usize, value as f64)
+        }
+    );
+    edit_callback!(
+        on_color_set_param,
+        |st: &mut AppState, section: i32, param: i32, value: f32| {
+            match color_section_kind(section) {
+                Some(kind) => st
+                    .session
+                    .set_color_param(kind, param.max(0) as usize, value as f64),
+                None => Ok(false),
+            }
+        }
+    );
+    p1_callback!(
+        on_color_set_enabled,
+        |st: &mut AppState, section: i32, enabled: bool| {
+            match color_section_kind(section) {
+                Some(kind) => st.session.set_color_enabled(kind, enabled),
+                None => Ok(false),
+            }
+        }
+    );
+    p1_callback1!(on_color_add, |st: &mut AppState, section: i32| {
+        match color_section_kind(section) {
+            Some(kind) => st.session.set_color_enabled(kind, true),
+            None => Ok(false),
+        }
+    });
+    p1_callback1!(on_color_remove, |st: &mut AppState, section: i32| {
+        match color_section_kind(section) {
+            Some(kind) => st.session.remove_color_effect(kind),
+            None => Ok(false),
+        }
+    });
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_color_toggle_section(move |section| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            if let Some(flag) = st.color_expanded.get_mut(section.max(0) as usize) {
+                *flag = !*flag;
+            }
+            refresh_color_pane(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_curve_channel_changed(move |channel| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.curve_channel = (channel.max(0) as usize).min(3);
+            st.curve_selected_point = None;
+            refresh_color_pane(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_curve_select_point(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.curve_selected_point = Some(index.max(0) as usize);
+            refresh_color_pane(&window, &st);
+        });
+    }
+    p1_callback!(on_curve_add_point, |st: &mut AppState, x: f32, y: f32| {
+        let mut points = curve_editor_points(st);
+        points.push(((x as f64).clamp(0.0, 1.0), (y as f64).clamp(0.0, 1.0)));
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        st.curve_selected_point = points
+            .iter()
+            .position(|(px, _)| (*px - x as f64).abs() < 1e-9);
+        let channel = st.curve_channel;
+        st.session.set_curve_channel(channel, points)
+    });
+    edit_callback!(
+        on_curve_move_point,
+        |st: &mut AppState, index: i32, x: f32, y: f32| {
+            let mut points = curve_editor_points(st);
+            let index = index.max(0) as usize;
+            if index >= points.len() {
+                return Ok(false);
+            }
+            // Endpoints keep x = 0/1; interior points stay
+            // between their neighbours (no reordering).
+            let (min_x, max_x) = if index == 0 {
+                (0.0, 0.0)
+            } else if index + 1 == points.len() {
+                (1.0, 1.0)
+            } else {
+                (points[index - 1].0 + 0.001, points[index + 1].0 - 0.001)
+            };
+            points[index] = ((x as f64).clamp(min_x, max_x), (y as f64).clamp(0.0, 1.0));
+            st.curve_selected_point = Some(index);
+            let channel = st.curve_channel;
+            st.session.set_curve_channel(channel, points)
+        }
+    );
+    on!(
+        on_curve_delete_point,
+        |window: &MainWindow, st: &mut AppState| {
+            let points = curve_editor_points(st);
+            match st.curve_selected_point {
+                Some(index) if index > 0 && index + 1 < points.len() => {
+                    let mut points = points;
+                    points.remove(index);
+                    st.curve_selected_point = None;
+                    let channel = st.curve_channel;
+                    match st.session.set_curve_channel(channel, points) {
+                        Ok(true) => {
+                            refresh(window, st);
+                            update_preview(window, st);
+                        }
+                        Ok(false) => {}
+                        Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+                    }
+                }
+                _ => set_status(window, i18n::tr(st.lang, Key::CurveEndpointKeep)),
+            }
+        }
+    );
+    on!(on_curve_reset, |window: &MainWindow, st: &mut AppState| {
+        st.curve_selected_point = None;
+        let channel = st.curve_channel;
+        match st.session.set_curve_channel(channel, Vec::new()) {
+            Ok(true) => {
+                refresh(window, st);
+                update_preview(window, st);
+            }
+            Ok(false) => {}
+            Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    });
+    on!(on_lut_choose, |window: &MainWindow, st: &mut AppState| {
+        let picked = rfd::FileDialog::new()
+            .set_title(i18n::tr(st.lang, Key::DialogLut))
+            .add_filter(i18n::tr(st.lang, Key::FilterCube), &["cube"])
+            .pick_file();
+        if let Some(path) = picked {
+            match st.session.set_color_lut(&path) {
+                Ok(_) => {
+                    refresh(window, st);
+                    update_preview(window, st);
+                    set_status(
+                        window,
+                        i18n::trf(st.lang, Key::LutApplied, &[&path.display().to_string()]),
+                    );
+                }
+                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+            }
+        }
+    });
+    on!(on_lut_clear, |window: &MainWindow, st: &mut AppState| {
+        match st.session.clear_color_lut() {
+            Ok(true) => {
+                refresh(window, st);
+                update_preview(window, st);
+            }
+            Ok(false) => set_status(window, i18n::tr(st.lang, Key::NothingToChange)),
+            Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    });
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_effect_search(move |query| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.effect_query = query.to_string();
+            refresh_effect_browser(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_effect_category(move |category| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.effect_category = category.clamp(0, 3);
+            refresh_effect_browser(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_browser_apply(move |def_index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(def) = effect_defs().get(def_index.max(0) as usize) else {
+                return;
+            };
+            // LUT needs a file first; cancelling adds nothing.
+            let result = if def.kind == EffectKind::Lut {
+                match rfd::FileDialog::new()
+                    .set_title(i18n::tr(st.lang, Key::DialogLut))
+                    .add_filter(i18n::tr(st.lang, Key::FilterCube), &["cube"])
+                    .pick_file()
+                {
+                    Some(path) => st.session.add_lut_effect(&path),
+                    None => return,
+                }
+            } else {
+                st.session.add_effect(def.kind)
+            };
+            match result {
+                Ok(_) => {
+                    refresh(&window, &mut st);
+                    update_preview(&window, &mut st);
+                    set_status(
+                        &window,
+                        i18n::trf(st.lang, Key::EffectApplied, &[def_label(st.lang, def)]),
+                    );
+                }
+                Err(message) => {
+                    refresh(&window, &mut st);
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+    }
+    // Mixer strips: fader/pan drags coalesce in the session
+    // (one undo step); mute reuses the track flag command.
+    p1_callback!(
+        on_mixer_set_gain_db,
+        |st: &mut AppState, track: i32, db: f32| {
+            let index = track.max(0) as usize;
+            let Some((pan, solo)) = track_mix_of(st, index) else {
+                return Ok(false);
+            };
+            st.session
+                .set_track_mix(index, db_to_gain(db as f64), pan, solo)
+        }
+    );
+    p1_callback!(
+        on_mixer_set_pan,
+        |st: &mut AppState, track: i32, pan: f32| {
+            let index = track.max(0) as usize;
+            let Some((gain, solo)) = track_gain_solo_of(st, index) else {
+                return Ok(false);
+            };
+            st.session
+                .set_track_mix(index, gain, (pan as f64).clamp(-1.0, 1.0), solo)
+        }
+    );
+    p1_callback1!(on_mixer_toggle_mute, |st: &mut AppState, track: i32| {
+        st.session
+            .toggle_track_flag(track.max(0) as usize, false)
+            .map(|_| true)
+    });
+    p1_callback1!(on_mixer_toggle_solo, |st: &mut AppState, track: i32| {
+        let index = track.max(0) as usize;
+        let Some((gain, pan, solo)) = track_mix_full_of(st, index) else {
+            return Ok(false);
+        };
+        st.session.set_track_mix(index, gain, pan, !solo)
+    });
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_keyframe_property_changed(move |_index| {
+            let Some(window) = weak.upgrade() else { return };
+            let st = state.borrow();
+            refresh_easing(&window, &st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_easing(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let property = property_from_index(window.get_keyframe_property_index());
+            let easing = Easing::ALL
+                .get(index.max(0) as usize)
+                .copied()
+                .unwrap_or(Easing::Linear);
+            // Keep existing bezier handles when switching to
+            // Bezier; seed defaults when there are none.
+            let handles = st
+                .session
+                .selected_keyframe_easing(property)
+                .and_then(|(_, _, handles)| handles);
+            let result = st.session.set_keyframe_easing(
+                property,
+                easing,
+                if easing == Easing::Bezier {
+                    Some(handles.unwrap_or(BEZIER_DEFAULT_HANDLES))
+                } else {
+                    handles
+                },
+            );
+            match result {
+                Ok(true) => {
+                    refresh(&window, &mut st);
+                    update_preview(&window, &mut st);
+                }
+                Ok(false) => refresh(&window, &mut st),
+                Err(message) => {
+                    refresh(&window, &mut st);
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_bezier_move(move |handle, x, y| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let property = property_from_index(window.get_keyframe_property_index());
+            let mut handles = st
+                .session
+                .selected_keyframe_easing(property)
+                .and_then(|(_, _, handles)| handles)
+                .unwrap_or(BEZIER_DEFAULT_HANDLES);
+            let slot = if handle == 0 { 0 } else { 2 };
+            handles[slot] = (x as f64).clamp(0.0, 1.0);
+            handles[slot + 1] = (y as f64).clamp(-1.0, 2.0);
+            match st
+                .session
+                .set_keyframe_easing(property, Easing::Bezier, Some(handles))
+            {
+                Ok(true) => {
+                    refresh(&window, &mut st);
+                    update_preview(&window, &mut st);
+                }
+                Ok(false) => {}
+                Err(message) => {
+                    refresh(&window, &mut st);
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+    }
 
     on!(on_undo, |window: &MainWindow, st: &mut AppState| {
         match st.session.undo() {
@@ -5397,6 +6348,8 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
             switch_workspace(&window, &mut st, index.max(0) as usize);
+            refresh(&window, &mut st);
+            update_preview(&window, &mut st);
         });
     }
     {
@@ -5429,6 +6382,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             window.set_inspector_section(section.clamp(0, 5));
             st.layout.active_mut().inspector_section = section.clamp(0, 5);
             persist_layout(&st);
+            refresh(&window, &mut st);
         });
     }
 
@@ -5647,6 +6601,11 @@ fn reset_view(st: &mut AppState) {
     st.selected_marker = None;
     st.shown_source_frame = None;
     st.pending_frames.clear();
+    st.last_program_frame = None;
+    st.scopes_frame_sig = 0;
+    st.has_scopes = false;
+    st.curve_selected_point = None;
+    st.mixer_levels.clear();
 }
 
 /// Zoom by `factor`, anchored on the playhead when it is visible.

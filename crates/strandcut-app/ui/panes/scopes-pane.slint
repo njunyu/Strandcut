@@ -1,0 +1,76 @@
+// Scopes pane (color workspace left, study #12):
+// histogram + waveform images rendered from count grids
+// computed on a background worker from the composited
+// Program frame. No frame / default build = explicit note,
+// never fake scope data.
+import { Theme } from "../theme.slint";
+import { Panel } from "../components/widgets.slint";
+
+export component ScopesPane inherits Panel {
+    in-out property <image> histogram-image;
+    in-out property <image> waveform-image;
+    in-out property <bool> has-scopes: false;
+    in-out property <string> sampled-label: "";
+    in-out property <string> t-scopes-title;
+    in-out property <string> t-scopes-histogram;
+    in-out property <string> t-scopes-waveform;
+    in-out property <string> t-scopes-note;
+    background: Theme.bg-pane;
+    border-radius: Theme.radius-m;
+    VerticalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-s;
+        Text {
+            text: root.t-scopes-title;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 700;
+        }
+        Text {
+            text: root.t-scopes-histogram;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+        }
+        Rectangle {
+            height: 130px;
+            background: Theme.scope-bg;
+            border-radius: Theme.radius-s;
+            clip: true;
+            if root.has-scopes: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.histogram-image;
+                image-fit: fill;
+            }
+        }
+        Text {
+            text: root.t-scopes-waveform;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+        }
+        Rectangle {
+            height: 160px;
+            background: Theme.scope-bg;
+            border-radius: Theme.radius-s;
+            clip: true;
+            if root.has-scopes: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.waveform-image;
+                image-fit: fill;
+            }
+        }
+        if root.sampled-label != "": Text {
+            text: root.sampled-label;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+        }
+        Text {
+            text: root.t-scopes-note;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

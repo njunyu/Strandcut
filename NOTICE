@@ -36,6 +36,18 @@ MIT OR Apache-2.0). No FilmCraft code, assets or text are copied;
 the implementation is original to Strandcut. The study notes are
 in docs/filmcraft-study.md.
 
+The same applies to the color/scopes/mixer/loudness/bezier work
+(docs/color-audio.md, batch 6): the six-section color panel,
+effects browser, mixer strips and scope count-grid design were
+informed by studying FilmCraft's design, but the pixel and audio
+mathematics are Strandcut's own implementations of the standard
+published formulas — Rec.709 luma weights, Fritsch–Carlson
+monotone cubic interpolation, Adobe .cube LUT trilinear sampling,
+RGB/HSL conversion, ITU-R BS.1770 K-weighting and gating, and
+cubic-bezier easing evaluation. No FilmCraft code was copied, so
+there is no FilmCraft copyright notice to retain for this work;
+this paragraph records the provenance truthfully instead.
+
 Third-party components
 ----------------------
 

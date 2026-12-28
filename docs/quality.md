@@ -177,16 +177,35 @@ e2e 覆盖，hermetic 单测不可达）与 Windows/macOS cfg
   [privacy.md](privacy.md)
 - 供应链：`cargo deny check`（deny.toml）+ `scripts/sbom.sh`
   生成 CycloneDX SBOM
+- 分层依赖（批次 6）：`scripts/check-layers.sh` 读
+  `cargo metadata` 校验 workspace crate 依赖只向下
+  （core < media/ai < export < app/mcp < cli），违规边
+  逐条打印并 exit 1；已用毒化 metadata 自测可抓
+  `strandcut-core -> strandcut-app`。CI supply-chain job
+  同步跑该脚本与 `scripts/check-ui-tokens.sh`（主题
+  token 门）——workflow 改动待用户粘贴后在 CI 生效。
+- Golden 帧对拍（批次 6）：`strandcut-media` compose
+  测试把 64×48 渐变帧过 Grade+Curves+Wheels+HSL+
+  Vignette 效果链再合成，FNV-1a 64 哈希与记录值对拍
+  （随 `cargo test` 跑）；像素数学有意变更时必须同步
+  更新哈希并在 CHANGELOG 说明。
 
-## CI 已知间歇失败（2026-12-28 记录）
+## CI 已知间歇失败（2026-12-28 记录，根因已确认）
 
 `test-libav (windows-latest)` 的 Clippy 步骤间歇失败
-（约 2–3 分钟快速 exit 1，annotation 无细节；同一代码
-在其它 runner 上同步骤成功约 4 分 41 秒）。2026-12-28
-当天多个 run 呈现此模式（成功与失败交替，与提交内容
-无关：journal 批次前后均出现，Ubuntu libav 与 Windows
-默认构建同 run 全绿）。疑似 windows-latest runner 池
-异构（VS/LLVM 版本差异影响 ffmpeg-sys bindgen）。
-处置：重跑确认；根治需 workflow 侧给 clippy 步骤加
-错误 annotation 输出并/或固定 runner 镜像与 LLVM，
-workflow 文件不在 snapshot push 权限内，待有权限者改。
+（约 2–3 分钟快速 exit 1；同一代码在其它 runner 上
+同步骤成功约 4 分 41 秒；成功与失败交替，与提交内容
+无关）。根因（2026-12-28 确认）：ffmpeg-sys-the-third
+的 build script 在 Windows 上崩溃，退出码 `0xc0000409`
+（STATUS_STACK_BUFFER_OVERRUN），发生在 bindgen/
+libclang 阶段、任何 lint 运行之前——不是代码问题，
+是 runner 上 LLVM/libclang 环境的间歇故障。
+
+处置（批次 6）：ci.yml 的 libav Clippy 步骤加定向
+重试——失败且日志含 `0xc0000409`/
+`STATUS_STACK_BUFFER_OVERRUN` 签名时最多重试 3 次，
+真实 clippy 失败立即红，不删 job、不掩盖问题。
+workflow 文件不在 snapshot push 权限内：本地
+`.github/workflows/ci.yml` 与 `your_files` 副本已同步
+改好，待用户粘贴后 CI 才带重试；粘贴前该间歇失败
+仍可能出现，重跑即可。

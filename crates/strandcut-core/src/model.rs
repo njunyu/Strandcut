@@ -364,6 +364,21 @@ pub struct Track {
     /// preserved. Same serde treatment as `locked`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sync_lock: bool,
+    /// Mixer fader gain, linear (1.0 = unity; the GUI fader
+    /// is in dB, -60..=+12). Adaptation #10. Absent in older
+    /// project files; skipped on save when unity.
+    #[serde(default = "default_true_f64", skip_serializing_if = "is_unity_f64")]
+    pub gain: f64,
+    /// Mixer pan/balance, -1 (full left) ..= 1 (full right),
+    /// 0 = center. Balance law: the opposite channel is
+    /// attenuated, center is unity (see
+    /// `strandcut-media::compose::pan_gains`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// Mixer solo: when any track is soloed, only soloed
+    /// (and unmuted) tracks are audible. Mute wins over solo.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo: bool,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
@@ -371,6 +386,17 @@ pub struct Track {
 fn default_true() -> bool {
     true
 }
+
+fn default_true_f64() -> f64 {
+    1.0
+}
+
+fn is_unity_f64(value: &f64) -> bool {
+    *value == 1.0
+}
+
+/// Mixer gain range (linear): silence .. +12 dB approx.
+pub const TRACK_GAIN_MAX: f64 = 4.0;
 
 impl Track {
     pub fn new(id: TrackId, name: impl Into<String>) -> Self {
@@ -381,6 +407,9 @@ impl Track {
             muted: false,
             locked: false,
             sync_lock: false,
+            gain: 1.0,
+            pan: 0.0,
+            solo: false,
             clips: Vec::new(),
         }
     }
@@ -391,6 +420,11 @@ impl Track {
         let mut clips: Vec<&Clip> = self.clips.iter().collect();
         clips.sort_by(|a, b| a.start_secs.total_cmp(&b.start_secs));
         clips
+    }
+
+    /// Validate mixer fields (gain/pan ranges).
+    pub fn validate_mix(&self) -> Result<()> {
+        validate_track_mix(self.gain, self.pan)
     }
 
     pub fn check_no_overlap(&self, candidate: &Clip) -> Result<()> {
@@ -405,6 +439,22 @@ impl Track {
         }
         Ok(())
     }
+}
+
+/// Validate mixer gain/pan values (shared by the command
+/// layer and session).
+pub fn validate_track_mix(gain: f64, pan: f64) -> Result<()> {
+    if !gain.is_finite() || !(0.0..=TRACK_GAIN_MAX).contains(&gain) {
+        return Err(CoreError::Invalid(format!(
+            "track gain {gain} out of range 0..={TRACK_GAIN_MAX}"
+        )));
+    }
+    if !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
+        return Err(CoreError::Invalid(format!(
+            "track pan {pan} out of range -1..=1"
+        )));
+    }
+    Ok(())
 }
 
 /// Default marker color (`#RRGGBB`), the first palette entry.
@@ -546,6 +596,20 @@ impl Timeline {
             .into_iter()
             .rev()
             .find(|m| m.time_secs < time_secs - 1e-9)
+    }
+
+    /// True when any track is soloed (mixer solo engaged).
+    pub fn any_solo(&self) -> bool {
+        self.tracks.iter().any(|t| t.solo)
+    }
+
+    /// Mixer audibility of one track: unmuted, and (no solo
+    /// engaged or this track soloed). Mute wins over solo.
+    /// Every mixing path (player, libav export) uses this;
+    /// the subprocess exporter refuses solo/mixer state
+    /// explicitly instead of approximating it.
+    pub fn track_audible(&self, track: &Track) -> bool {
+        !track.muted && (!self.any_solo() || track.solo)
     }
 
     /// End of the last clip across all tracks (0 for an empty timeline).
@@ -1126,5 +1190,49 @@ mod tests {
         assert!(marker.validate().is_ok());
         marker.duration_secs = -0.5;
         assert!(marker.validate().is_err());
+    }
+    #[test]
+    fn track_mix_fields_default_skip_and_audibility() {
+        // Old JSON without mixer fields loads neutral and
+        // round-trips without writing them.
+        let json = r#"{"id":1,"name":"Track 1","clips":[]}"#;
+        let track: Track = serde_json::from_str(json).unwrap();
+        assert_eq!((track.gain, track.pan, track.solo), (1.0, 0.0, false));
+        let saved = serde_json::to_string(&track).unwrap();
+        assert!(
+            !saved.contains("gain") && !saved.contains("solo"),
+            "{saved}"
+        );
+        // Non-neutral values persist.
+        let mut track = track;
+        track.gain = 0.5;
+        track.pan = -0.25;
+        track.solo = true;
+        let back: Track = serde_json::from_str(&serde_json::to_string(&track).unwrap()).unwrap();
+        assert_eq!(back, track);
+        // Validation ranges.
+        assert!(validate_track_mix(0.0, -1.0).is_ok());
+        assert!(validate_track_mix(TRACK_GAIN_MAX, 1.0).is_ok());
+        assert!(validate_track_mix(-0.1, 0.0).is_err());
+        assert!(validate_track_mix(5.0, 0.0).is_err());
+        assert!(validate_track_mix(1.0, 1.5).is_err());
+        assert!(validate_track_mix(f64::NAN, 0.0).is_err());
+        assert!(track.validate_mix().is_ok());
+        // Audibility: mute wins, solo isolates.
+        let mut timeline = Timeline::new(1, "T", 1920, 1080, 30.0);
+        let mut a = Track::new(2, "A");
+        let mut b = Track::new(3, "B");
+        timeline.tracks = vec![a.clone(), b.clone()];
+        assert!(timeline.track_audible(&timeline.tracks[0]));
+        b.solo = true;
+        timeline.tracks[1] = b.clone();
+        assert!(!timeline.track_audible(&timeline.tracks[0]));
+        assert!(timeline.track_audible(&timeline.tracks[1]));
+        b.muted = true;
+        timeline.tracks[1] = b;
+        assert!(!timeline.track_audible(&timeline.tracks[1])); // mute wins
+        a.muted = true;
+        timeline.tracks[0] = a;
+        assert!(!timeline.any_solo() || !timeline.track_audible(&timeline.tracks[0]));
     }
 }

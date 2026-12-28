@@ -1,0 +1,330 @@
+// Color workspace right pane (adaptation #6): six real
+// sections — basic correction, creative LUT, RGB curves,
+// color wheels (lift/gamma/gain sliders), HSL secondary,
+// vignette — generated as flat rows from Rust
+// (definition-table driven, study #16). Each section edits
+// the first effect of its kind on the selected clip; chain
+// order lives in the Effects workspace. No fake sections:
+// every slider writes a real effect parameter evaluated by
+// the same apply_effects path in preview and export.
+import { Theme } from "../theme.slint";
+import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { IconButton, Panel, SliderRow } from "../components/widgets.slint";
+import { ColorRowView, CurvePointView } from "../types.slint";
+
+// One channel chip (Master / R / G / B).
+component ChannelChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <color> chip-color;
+    callback clicked();
+    height: 22px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-s;
+    background: root.selected ? Theme.primary : Theme.bg-button;
+    accessible-role: button;
+    accessible-label: root.label;
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : root.chip-color;
+        font-size: Theme.font-small;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ColorPane inherits Panel {
+    in-out property <[ColorRowView]> rows;
+    in-out property <[CurvePointView]> curve-points;
+    // SVG path commands in a 0..100 viewbox (y flipped),
+    // sampled from the monotone-cubic evaluation in Rust.
+    in-out property <string> curve-path: "M 0 100 L 100 0";
+    // 0 master, 1 red, 2 green, 3 blue.
+    in-out property <int> curve-channel: 0;
+    in-out property <string> t-color-title;
+    in-out property <string> t-color-note;
+    in-out property <string> t-color-add;
+    in-out property <string> t-color-remove;
+    in-out property <string> t-lut-choose;
+    in-out property <string> t-lut-clear;
+    in-out property <string> t-curve-master;
+    in-out property <string> t-curve-red;
+    in-out property <string> t-curve-green;
+    in-out property <string> t-curve-blue;
+    in-out property <string> t-curve-hint;
+    in-out property <string> t-curve-delete-point;
+    in-out property <string> t-curve-reset;
+    // Section index 0..5 (see types.slint ColorRowView).
+    callback color-toggle-section(int);
+    callback color-set-enabled(int, bool);
+    callback color-add(int);
+    callback color-remove(int);
+    callback color-set-param(int, int, float);
+    callback curve-channel-changed(int);
+    callback curve-add-point(float, float);
+    callback curve-move-point(int, float, float);
+    callback curve-select-point(int);
+    callback curve-delete-point();
+    callback curve-reset();
+    callback lut-choose();
+    callback lut-clear();
+    background: Theme.bg-pane;
+    border-radius: Theme.radius-m;
+    VerticalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-s;
+        Text {
+            text: root.t-color-title;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 700;
+        }
+        if root.t-color-note != "": Text {
+            text: root.t-color-note;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.width;
+            VerticalLayout {
+                width: parent.width;
+                spacing: Theme.space-xs;
+                alignment: start;
+                for row in root.rows: VerticalLayout {
+                    spacing: 2px;
+                    // Section header: expand toggle + title +
+                    // enable checkbox / Add / Reset.
+                    if row.kind == 0: HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            width: 18px;
+                            height: 24px;
+                            accessible-role: button;
+                            accessible-label: row.label;
+                            Image {
+                                source: @image-url("../icons/chevron-down.svg");
+                                width: 14px;
+                                height: 14px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.text-secondary;
+                                transform-rotation: row.expanded ? 0deg : -90deg;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.color-toggle-section(row.section); }
+                            }
+                        }
+                        Text {
+                            text: row.label;
+                            color: Theme.accent-light;
+                            font-size: Theme.font-small;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if row.has-effect: CheckBox {
+                            checked: row.enabled;
+                            toggled => {
+                                root.color-set-enabled(row.section, self.checked);
+                            }
+                        }
+                        if !row.has-effect: Button {
+                            text: root.t-color-add;
+                            clicked => { root.color-add(row.section); }
+                        }
+                        if row.has-effect: IconButton {
+                            icon: @image-url("../icons/eraser.svg");
+                            label: root.t-color-remove;
+                            clicked => { root.color-remove(row.section); }
+                        }
+                    }
+                    // Parameter slider (definition-table row).
+                    if row.kind == 1: SliderRow {
+                        label: row.label;
+                        value-label: row.value-text;
+                        minimum: row.minimum;
+                        maximum: row.maximum;
+                        value: row.value;
+                        changed(v) => {
+                            root.color-set-param(row.section, row.param-index, v);
+                        }
+                    }
+                    // LUT file row: current path + choose/clear.
+                    if row.kind == 3: VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: row.label;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button {
+                                text: root.t-lut-choose;
+                                horizontal-stretch: 1;
+                                clicked => { root.lut-choose(); }
+                            }
+                            Button {
+                                text: root.t-lut-clear;
+                                enabled: row.has-effect;
+                                clicked => { root.lut-clear(); }
+                            }
+                        }
+                    }
+                    // Curve editor: channel chips, grid, path,
+                    // draggable control points.
+                    if row.kind == 2: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ChannelChip {
+                                label: root.t-curve-master;
+                                chip-color: Theme.curve-master;
+                                selected: root.curve-channel == 0;
+                                clicked => { root.curve-channel-changed(0); }
+                            }
+                            ChannelChip {
+                                label: root.t-curve-red;
+                                chip-color: Theme.curve-red;
+                                selected: root.curve-channel == 1;
+                                clicked => { root.curve-channel-changed(1); }
+                            }
+                            ChannelChip {
+                                label: root.t-curve-green;
+                                chip-color: Theme.curve-green;
+                                selected: root.curve-channel == 2;
+                                clicked => { root.curve-channel-changed(2); }
+                            }
+                            ChannelChip {
+                                label: root.t-curve-blue;
+                                chip-color: Theme.curve-blue;
+                                selected: root.curve-channel == 3;
+                                clicked => { root.curve-channel-changed(3); }
+                            }
+                        }
+                        editor := Rectangle {
+                            height: 190px;
+                            background: Theme.scope-bg;
+                            border-radius: Theme.radius-s;
+                            clip: true;
+                            // Quarter grid.
+                            for frac in [0.25, 0.5, 0.75]: Rectangle {
+                                x: parent.width * frac;
+                                width: 1px;
+                                height: parent.height;
+                                background: Theme.curve-grid;
+                            }
+                            for frac in [0.25, 0.5, 0.75]: Rectangle {
+                                y: parent.height * frac;
+                                height: 1px;
+                                width: parent.width;
+                                background: Theme.curve-grid;
+                            }
+                            // Identity diagonal.
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                commands: "M 0 100 L 100 0";
+                                stroke: Theme.curve-grid;
+                                stroke-width: 1px;
+                                fill: transparent;
+                            }
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                commands: root.curve-path;
+                                stroke: root.curve-channel == 1 ? Theme.curve-red
+                                    : root.curve-channel == 2 ? Theme.curve-green
+                                    : root.curve-channel == 3 ? Theme.curve-blue
+                                    : Theme.curve-master;
+                                stroke-width: 2px;
+                                fill: transparent;
+                            }
+                            // Click empty area: add a point.
+                            TouchArea {
+                                mouse-cursor: crosshair;
+                                clicked => {
+                                    root.curve-add-point(
+                                        self.mouse-x / editor.width,
+                                        1 - self.mouse-y / editor.height);
+                                }
+                            }
+                            for point in root.curve-points: Rectangle {
+                                x: point.x * editor.width - 6px;
+                                y: (1 - point.y) * editor.height - 6px;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: point.selected ? Theme.accent-warn
+                                    : root.curve-channel == 1 ? Theme.curve-red
+                                    : root.curve-channel == 2 ? Theme.curve-green
+                                    : root.curve-channel == 3 ? Theme.curve-blue
+                                    : Theme.curve-master;
+                                border-width: 1px;
+                                border-color: Theme.bg-window;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down) {
+                                            root.curve-select-point(point.index);
+                                        }
+                                    }
+                                    moved => {
+                                        root.curve-move-point(point.index,
+                                            (parent.x + self.mouse-x) / editor.width,
+                                            1 - (parent.y + self.mouse-y) / editor.height);
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.t-curve-hint;
+                            color: Theme.text-faint;
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button {
+                                text: root.t-curve-delete-point;
+                                horizontal-stretch: 1;
+                                clicked => { root.curve-delete-point(); }
+                            }
+                            Button {
+                                text: root.t-curve-reset;
+                                horizontal-stretch: 1;
+                                clicked => { root.curve-reset(); }
+                            }
+                        }
+                    }
+                    // Note row (no clip / guidance).
+                    if row.kind == 4: Text {
+                        text: row.label;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

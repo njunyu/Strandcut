@@ -13,10 +13,32 @@ use std::time::Instant;
 
 use strandcut_core::{
     even_floor_dim, load_project, save_project_atomic, Clip, ClipId, ClipKind, ClipP1, Command,
-    Editor, Effect, EffectKind, ExportPreferences, HistoryEntry, Keyframe, KeyframeProperty,
-    Marker, MarkerId, MediaId, MediaItem, MediaKind, Project, TextStyle, TimelineId, TrackId,
-    Transition, TransitionKind,
+    CurveSet, Easing, Editor, Effect, EffectKind, ExportPreferences, HistoryEntry, Keyframe,
+    KeyframeProperty, Marker, MarkerId, MediaId, MediaItem, MediaKind, Project, TextStyle,
+    TimelineId, TrackId, Transition, TransitionKind,
 };
+
+/// Mixer fader range in dB (GUI) <-> linear gain (model).
+pub const MIXER_DB_MIN: f64 = -60.0;
+pub const MIXER_DB_MAX: f64 = 12.0;
+
+/// Linear gain to fader dB (0 gain = MIXER_DB_MIN floor).
+pub fn gain_to_db(gain: f64) -> f64 {
+    if gain <= 0.0 {
+        MIXER_DB_MIN
+    } else {
+        (20.0 * gain.log10()).clamp(MIXER_DB_MIN, MIXER_DB_MAX)
+    }
+}
+
+/// Fader dB to linear gain (floor = silence).
+pub fn db_to_gain(db: f64) -> f64 {
+    if db <= MIXER_DB_MIN {
+        0.0
+    } else {
+        10f64.powf(db.clamp(MIXER_DB_MIN, MIXER_DB_MAX) / 20.0)
+    }
+}
 
 use crate::autosave;
 
@@ -117,7 +139,13 @@ pub struct PlaybackSegment {
     /// `render_end_secs`.
     pub transition_out: Option<Transition>,
     /// Muted track: video still composites, audio excluded from mix.
+    /// Effective audibility (mute + solo isolation, core
+    /// `Timeline::track_audible`): true means excluded.
     pub muted: bool,
+    /// Track mixer gain (linear) and pan (-1..=1), applied
+    /// in the mix on top of clip volume.
+    pub gain: f64,
+    pub pan: f64,
 }
 
 impl PlaybackSegment {
@@ -186,6 +214,8 @@ impl PlaybackSegment {
             transition_in: None,
             transition_out: None,
             muted,
+            gain: 1.0,
+            pan: 0.0,
         }
     }
 }
@@ -255,6 +285,9 @@ pub struct Session {
     last_p1_edit: Option<(ClipId, Instant)>,
     /// Last speed-slider edit (clip, when) for drag coalescing.
     last_speed_edit: Option<(ClipId, Instant)>,
+    /// Last mixer fader/pan edit (track, when) for drag
+    /// coalescing.
+    last_mix_edit: Option<(TrackId, Instant)>,
 }
 
 impl Session {
@@ -277,6 +310,7 @@ impl Session {
             last_opacity_edit: None,
             last_p1_edit: None,
             last_speed_edit: None,
+            last_mix_edit: None,
         };
         session.refresh_recovery();
         session
@@ -1260,7 +1294,9 @@ impl Session {
                     clip: (*clip).clone(),
                     transition_in: effective_transition_in(&sorted, clip),
                     transition_out,
-                    muted: track.muted,
+                    muted: !timeline.track_audible(track),
+                    gain: track.gain,
+                    pan: track.pan,
                 });
             }
         }
@@ -1521,19 +1557,19 @@ impl Session {
         };
         let mut state = clip.p1.clone();
         // Preserve the easing of a keyframe being replaced.
-        let easing = state
+        let existing = state
             .keyframes
             .track(property)
             .iter()
             .find(|k| (k.fraction - fraction).abs() < 1e-6)
-            .map(|k| k.easing)
-            .unwrap_or_default();
+            .copied();
         state.keyframes.upsert(
             property,
             Keyframe {
                 fraction,
                 value,
-                easing,
+                easing: existing.map(|k| k.easing).unwrap_or_default(),
+                bezier: existing.and_then(|k| k.bezier),
             },
         );
         self.update_selected_p1(state)
@@ -1595,19 +1631,19 @@ impl Session {
             _ => {
                 let fraction = self.selected_playhead_fraction(&clip);
                 let mut state = clip.p1.clone();
-                let easing = state
+                let existing = state
                     .keyframes
                     .track(property)
                     .iter()
                     .find(|k| (k.fraction - fraction).abs() < 1e-6)
-                    .map(|k| k.easing)
-                    .unwrap_or_default();
+                    .copied();
                 state.keyframes.upsert(
                     property,
                     Keyframe {
                         fraction,
                         value,
-                        easing,
+                        easing: existing.map(|k| k.easing).unwrap_or_default(),
+                        bezier: existing.and_then(|k| k.bezier),
                     },
                 );
                 self.update_selected_p1(state)
@@ -1656,12 +1692,291 @@ impl Session {
         let (min, max) = effect.kind.value_range();
         let mut state = clip.p1.clone();
         if let Some(value) = value {
-            state.effects[index].value = value.clamp(min, max);
+            state.effects[index].set_param(0, value.clamp(min, max));
         }
         if let Some(enabled) = enabled {
             state.effects[index].enabled = enabled;
         }
         self.update_selected_p1(state)
+    }
+
+    /// Set one parameter of effect `index` (definition-table
+    /// order; slider drags coalesce). Out-of-table indices
+    /// are a no-op returning false.
+    pub fn set_effect_param(
+        &mut self,
+        index: usize,
+        param_index: usize,
+        value: f64,
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let Some(effect) = clip.p1.effects.get(index) else {
+            return Ok(false);
+        };
+        let Some(def) = effect.kind.def().params.get(param_index) else {
+            return Ok(false);
+        };
+        let value = value.clamp(def.min, def.max);
+        let mut state = clip.p1.clone();
+        state.effects[index].set_param(param_index, value);
+        self.update_selected_p1(state)
+    }
+
+    /// Index of the first effect of `kind` on the selected
+    /// clip (the instance the color workspace sections edit).
+    pub fn color_effect_index(&self, kind: EffectKind) -> Option<usize> {
+        let (_, clip) = self.selected_clip()?;
+        clip.p1.effects.iter().position(|e| e.kind == kind)
+    }
+
+    /// The first effect of `kind` on the selected clip.
+    pub fn color_effect(&self, kind: EffectKind) -> Option<Effect> {
+        let (_, clip) = self.selected_clip()?;
+        clip.p1.effects.iter().find(|e| e.kind == kind).cloned()
+    }
+
+    /// Mutate the first effect of `kind` on the selected
+    /// clip, creating it (neutral) first when missing — the
+    /// color-section edit path. One undo step (coalesced
+    /// for slider drags via update_selected_p1).
+    fn update_color_effect(
+        &mut self,
+        kind: EffectKind,
+        mutate: impl FnOnce(&mut Effect),
+    ) -> Result<bool, String> {
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let mut state = clip.p1.clone();
+        let index = match state.effects.iter().position(|e| e.kind == kind) {
+            Some(index) => index,
+            None => {
+                state.effects.push(Effect::new(kind));
+                state.effects.len() - 1
+            }
+        };
+        mutate(&mut state.effects[index]);
+        self.update_selected_p1(state)
+    }
+
+    /// Set a color-section parameter (creates the effect
+    /// when the section is first touched).
+    pub fn set_color_param(
+        &mut self,
+        kind: EffectKind,
+        param_index: usize,
+        value: f64,
+    ) -> Result<bool, String> {
+        let Some(def) = kind.def().params.get(param_index) else {
+            return Ok(false);
+        };
+        let value = value.clamp(def.min, def.max);
+        self.update_color_effect(kind, |effect| effect.set_param(param_index, value))
+    }
+
+    /// Enable/disable a color section's effect (creates it
+    /// neutral when missing and enabling).
+    pub fn set_color_enabled(&mut self, kind: EffectKind, enabled: bool) -> Result<bool, String> {
+        if !enabled && self.color_effect_index(kind).is_none() {
+            return Ok(false);
+        }
+        self.update_color_effect(kind, |effect| effect.enabled = enabled)
+    }
+
+    /// Remove the first effect of `kind` (color-section
+    /// reset). False when there is none.
+    pub fn remove_color_effect(&mut self, kind: EffectKind) -> Result<bool, String> {
+        match self.color_effect_index(kind) {
+            Some(index) => self.remove_effect(index),
+            None => Ok(false),
+        }
+    }
+
+    /// Point the selected clip's LUT effect at a `.cube`
+    /// file (created when missing). The file is parsed up
+    /// front so a bad LUT fails here with an explicit
+    /// error instead of at export time.
+    pub fn set_color_lut(&mut self, path: &Path) -> Result<bool, String> {
+        strandcut_media::compose::load_cube_lut(path)?;
+        let path = path.to_string_lossy().into_owned();
+        self.update_color_effect(EffectKind::Lut, |effect| {
+            effect.lut_path = Some(path);
+            effect.enabled = true;
+        })
+    }
+
+    /// Clear the selected clip's LUT path (the effect stays
+    /// in the chain, inactive). False when there is no LUT
+    /// effect or no path to clear.
+    pub fn clear_color_lut(&mut self) -> Result<bool, String> {
+        match self.color_effect(EffectKind::Lut) {
+            Some(effect) if effect.lut_path.is_some() => {
+                self.update_color_effect(EffectKind::Lut, |effect| {
+                    effect.lut_path = None;
+                })
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Append a LUT effect for a chosen `.cube` file
+    /// (effects-browser path; always a new chain entry).
+    /// Parses the file first, like `set_color_lut`.
+    pub fn add_lut_effect(&mut self, path: &Path) -> Result<bool, String> {
+        strandcut_media::compose::load_cube_lut(path)?;
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let mut state = clip.p1.clone();
+        let mut effect = Effect::new(EffectKind::Lut);
+        effect.lut_path = Some(path.to_string_lossy().into_owned());
+        state.effects.push(effect);
+        self.update_selected_p1(state)
+    }
+
+    /// The selected clip's curve set (identity when no
+    /// Curves effect exists yet).
+    pub fn selected_curve(&self) -> CurveSet {
+        self.color_effect(EffectKind::Curves)
+            .and_then(|effect| effect.curve)
+            .unwrap_or_default()
+    }
+
+    /// Replace one curve channel's points (curve editor
+    /// drag/add/delete all funnel here). Points are sorted
+    /// and clamped; an identity channel stores empty.
+    pub fn set_curve_channel(
+        &mut self,
+        channel: usize,
+        points: Vec<(f64, f64)>,
+    ) -> Result<bool, String> {
+        let mut points: Vec<(f64, f64)> = points
+            .into_iter()
+            .map(|(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+            .collect();
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        points.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9);
+        if points.len() < 2 {
+            points = Vec::new();
+        }
+        self.update_color_effect(EffectKind::Curves, |effect| {
+            let curve = effect.curve.get_or_insert_with(CurveSet::default);
+            *curve.channel_mut(channel) = points;
+        })
+    }
+
+    /// The keyframe of `property` nearest the playhead
+    /// (within 2% of clip duration, like delete), with its
+    /// easing/handles — what the easing selector edits.
+    pub fn selected_keyframe_easing(
+        &self,
+        property: KeyframeProperty,
+    ) -> Option<(f64, Easing, Option<[f64; 4]>)> {
+        let (_, clip) = self.selected_clip()?;
+        let fraction = self.selected_playhead_fraction(&clip);
+        clip.p1
+            .keyframes
+            .track(property)
+            .iter()
+            .min_by(|a, b| {
+                (a.fraction - fraction)
+                    .abs()
+                    .total_cmp(&(b.fraction - fraction).abs())
+            })
+            .filter(|k| (k.fraction - fraction).abs() <= 0.02)
+            .map(|k| (k.fraction, k.easing, k.bezier))
+    }
+
+    /// Set easing (+ bezier handles) on the keyframe of
+    /// `property` nearest the playhead. False when there is
+    /// no keyframe near the playhead.
+    pub fn set_keyframe_easing(
+        &mut self,
+        property: KeyframeProperty,
+        easing: Easing,
+        bezier: Option<[f64; 4]>,
+    ) -> Result<bool, String> {
+        let Some((fraction, _, _)) = self.selected_keyframe_easing(property) else {
+            return Ok(false);
+        };
+        let (_, clip) = self
+            .selected_clip()
+            .ok_or_else(|| "no clip selected".to_string())?;
+        let mut state = clip.p1.clone();
+        if let Some(keyframe) = state
+            .keyframes
+            .track_mut(property)
+            .iter_mut()
+            .find(|k| (k.fraction - fraction).abs() < 1e-9)
+        {
+            keyframe.easing = easing;
+            keyframe.bezier = if easing == Easing::Bezier {
+                Some(bezier.unwrap_or(strandcut_core::BEZIER_DEFAULT_HANDLES))
+            } else {
+                bezier
+            };
+        }
+        self.update_selected_p1(state)
+    }
+
+    /// Set a track's mixer state (gain linear, pan, solo)
+    /// as one undo step; fader/pan drags coalesce like the
+    /// other sliders. Returns false when unchanged.
+    pub fn set_track_mix(
+        &mut self,
+        track_index: usize,
+        gain: f64,
+        pan: f64,
+        solo: bool,
+    ) -> Result<bool, String> {
+        let timeline_id = self.timeline_id()?;
+        let track = self
+            .editor
+            .project
+            .active_timeline()
+            .map_err(|e| e.to_string())?
+            .tracks
+            .get(track_index)
+            .ok_or_else(|| format!("no track at index {track_index}"))?;
+        let old = (track.gain, track.pan, track.solo);
+        let track_id = track.id;
+        let new = (
+            gain.clamp(0.0, strandcut_core::TRACK_GAIN_MAX),
+            pan.clamp(-1.0, 1.0),
+            solo,
+        );
+        if old == new {
+            return Ok(false);
+        }
+        let now = Instant::now();
+        let coalesce = self
+            .last_mix_edit
+            .map(|(id, at)| {
+                id == track_id && now.duration_since(at) < std::time::Duration::from_millis(1500)
+            })
+            .unwrap_or(false);
+        if coalesce
+            && self
+                .editor
+                .amend_last_set_track_mix(timeline_id, track_id, new)
+        {
+            self.last_mix_edit = Some((track_id, now));
+            self.mark_dirty();
+            return Ok(true);
+        }
+        self.last_mix_edit = Some((track_id, now));
+        self.editor
+            .execute(Command::SetTrackMix {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            })
+            .map_err(|e| e.to_string())?;
+        self.mark_dirty();
+        Ok(true)
     }
 
     /// Set or clear the selected clip's transition-in. Setting
@@ -4532,5 +4847,164 @@ mod tests {
         // Unlocked again: roll works.
         assert!(session.roll_selected(1.0).unwrap());
         assert!(session.toggle_track_lock(99, false).is_err());
+    }
+
+    #[test]
+    fn color_sections_create_edit_remove_with_undo() {
+        let mut session = session_with_clips();
+        session.selected_clip = Some(100);
+        // First slider touch creates the Grade effect.
+        assert!(session.set_color_param(EffectKind::Grade, 0, 0.5).unwrap());
+        let effect = session.color_effect(EffectKind::Grade).unwrap();
+        assert_eq!(effect.param(0), 0.5);
+        assert!(effect.is_active());
+        // Out-of-range param index is a no-op, value clamps.
+        assert!(!session.set_color_param(EffectKind::Grade, 99, 1.0).unwrap());
+        assert!(session.set_color_param(EffectKind::Grade, 0, 99.0).unwrap());
+        assert_eq!(
+            session.color_effect(EffectKind::Grade).unwrap().param(0),
+            2.0
+        );
+        // Disable, then reset removes the section effect.
+        assert!(session.set_color_enabled(EffectKind::Grade, false).unwrap());
+        assert!(!session.color_effect(EffectKind::Grade).unwrap().enabled);
+        assert!(session.remove_color_effect(EffectKind::Grade).unwrap());
+        assert!(session.color_effect(EffectKind::Grade).is_none());
+        assert!(!session.remove_color_effect(EffectKind::Grade).unwrap());
+        // Disabling a missing section does not create it.
+        assert!(!session
+            .set_color_enabled(EffectKind::Vignette, false)
+            .unwrap());
+        assert!(session.color_effect(EffectKind::Vignette).is_none());
+        // Rapid same-clip edits coalesce into one undo step
+        // (slider-drag coalescing): one undo returns to no effects.
+        assert!(session.undo().unwrap());
+        assert!(session.color_effect(EffectKind::Grade).is_none());
+        assert!(session.redo().unwrap());
+        assert!(session.color_effect(EffectKind::Grade).is_none());
+    }
+
+    #[test]
+    fn curve_channel_and_lut_paths_validate() {
+        let mut session = session_with_clips();
+        session.selected_clip = Some(100);
+        assert!(session.selected_curve().is_identity());
+        assert!(session
+            .set_curve_channel(1, vec![(1.0, 0.9), (0.0, 0.1), (0.5, 0.7)])
+            .unwrap());
+        let curve = session.selected_curve();
+        assert_eq!(curve.channel(1), &vec![(0.0, 0.1), (0.5, 0.7), (1.0, 0.9)]);
+        // Reset stores identity again.
+        assert!(session.set_curve_channel(1, Vec::new()).unwrap());
+        assert!(session.selected_curve().is_identity());
+        // Bad LUT path fails explicitly, adds nothing.
+        let missing = Path::new("/nonexistent/nope.cube");
+        assert!(session.set_color_lut(missing).is_err());
+        assert!(session.add_lut_effect(missing).is_err());
+        assert!(session.color_effect(EffectKind::Lut).is_none());
+        // Real .cube: set + clear + browser-add.
+        let dir = std::env::temp_dir().join("strandcut-session-lut-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cube = dir.join("identity.cube");
+        std::fs::write(
+            &cube,
+            "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+        )
+        .unwrap();
+        assert!(session.set_color_lut(&cube).unwrap());
+        assert!(session
+            .color_effect(EffectKind::Lut)
+            .unwrap()
+            .lut_path
+            .is_some());
+        assert!(session.clear_color_lut().unwrap());
+        assert!(!session.clear_color_lut().unwrap());
+        assert!(session.add_lut_effect(&cube).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(
+            clip.p1
+                .effects
+                .iter()
+                .filter(|e| e.kind == EffectKind::Lut)
+                .count(),
+            2
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn easing_selector_edits_nearest_keyframe() {
+        let mut session = session_with_clips();
+        session.selected_clip = Some(100);
+        session.playhead_secs = 0.0;
+        // No keyframe yet: selector reports none, set is false.
+        assert!(session
+            .selected_keyframe_easing(KeyframeProperty::Opacity)
+            .is_none());
+        assert!(!session
+            .set_keyframe_easing(KeyframeProperty::Opacity, Easing::Bezier, None)
+            .unwrap());
+        assert!(session
+            .add_keyframe_at_playhead(KeyframeProperty::Opacity)
+            .unwrap());
+        let (_, easing, _) = session
+            .selected_keyframe_easing(KeyframeProperty::Opacity)
+            .unwrap();
+        assert_eq!(easing, Easing::Linear);
+        assert!(session
+            .set_keyframe_easing(
+                KeyframeProperty::Opacity,
+                Easing::Bezier,
+                Some([0.1, 0.2, 0.3, 1.4]),
+            )
+            .unwrap());
+        let (_, easing, handles) = session
+            .selected_keyframe_easing(KeyframeProperty::Opacity)
+            .unwrap();
+        assert_eq!(easing, Easing::Bezier);
+        assert_eq!(handles, Some([0.1, 0.2, 0.3, 1.4]));
+        // Add + easing edit coalesce (same clip, rapid):
+        // one undo removes the keyframe entirely.
+        assert!(session.undo().unwrap());
+        assert!(session
+            .selected_keyframe_easing(KeyframeProperty::Opacity)
+            .is_none());
+    }
+
+    #[test]
+    fn track_mix_commands_and_playback_audibility() {
+        // dB conversion round-trip + silence floor.
+        assert_eq!(db_to_gain(MIXER_DB_MIN), 0.0);
+        assert_eq!(gain_to_db(0.0), MIXER_DB_MIN);
+        assert!((gain_to_db(1.0)).abs() < 1e-9);
+        assert!((db_to_gain(gain_to_db(0.5)) - 0.5).abs() < 1e-9);
+        assert!((gain_to_db(db_to_gain(12.0)) - 12.0).abs() < 1e-9);
+
+        let mut session = session_with_clips();
+        // Unchanged mix is a no-op; bad index errors.
+        assert!(!session.set_track_mix(0, 1.0, 0.0, false).unwrap());
+        assert!(session.set_track_mix(99, 1.0, 0.0, false).is_err());
+        // Solo track 1 (index 1): track 0 segments go inaudible,
+        // gain/pan ride along on the segment snapshot.
+        assert!(session.set_track_mix(1, 0.5, -0.5, true).unwrap());
+        let segments = session.playback_segments();
+        let solo_seg = segments.iter().find(|s| s.track_index == 1).unwrap();
+        assert!(!solo_seg.muted);
+        assert_eq!((solo_seg.gain, solo_seg.pan), (0.5, -0.5));
+        assert!(segments
+            .iter()
+            .filter(|s| s.track_index == 0)
+            .all(|s| s.muted));
+        // Drag coalescing: rapid second edit amends one undo step.
+        assert!(session.set_track_mix(1, 0.25, -0.5, true).unwrap());
+        assert!(session.undo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(
+            (timeline.tracks[1].gain, timeline.tracks[1].solo),
+            (1.0, false)
+        );
+        assert!(session.redo().unwrap());
+        let timeline = session.project().active_timeline().unwrap();
+        assert_eq!(timeline.tracks[1].gain, 0.25);
     }
 }

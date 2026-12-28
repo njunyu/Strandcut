@@ -4,8 +4,13 @@
 //! all share this single path (spec sections 3 and 4.8).
 
 use crate::model::{
-    Clip, ClipId, ClipKind, Marker, MediaId, Project, TextStyle, TimelineId, TrackId,
+    validate_track_mix, Clip, ClipId, ClipKind, Marker, MediaId, Project, TextStyle, TimelineId,
+    TrackId,
 };
+
+/// Mixer state triple swapped by [`Command::SetTrackMix`]:
+/// (gain linear, pan -1..=1, solo).
+pub type TrackMix = (f64, f64, bool);
 use crate::p1::{ClipP1, SPEED_MAX, SPEED_MIN};
 
 /// A clip's full P1 state (volume/keyframes/effects/transition),
@@ -352,6 +357,16 @@ pub enum Command {
         track_id: TrackId,
         old: (bool, bool),
         new: (bool, bool),
+    },
+    /// Set a track's mixer state (gain/pan/solo, adaptation
+    /// #10) as one undo step. Like the visible/muted flags
+    /// this is a view/mix switch, not a clip edit, so it is
+    /// allowed on a locked track. Validated before mutating.
+    SetTrackMix {
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        old: TrackMix,
+        new: TrackMix,
     },
 }
 
@@ -973,6 +988,7 @@ impl Command {
             Command::SlideClip { .. } => "slide_clip",
             Command::RateStretchClip { .. } => "rate_stretch_clip",
             Command::SetTrackLock { .. } => "set_track_lock",
+            Command::SetTrackMix { .. } => "set_track_mix",
         }
     }
 
@@ -1737,6 +1753,25 @@ impl Command {
                 track.locked = new.0;
                 track.sync_lock = new.1;
                 Ok(Command::SetTrackLock {
+                    timeline_id: *timeline_id,
+                    track_id: *track_id,
+                    old: *new,
+                    new: *old,
+                })
+            }
+            Command::SetTrackMix {
+                timeline_id,
+                track_id,
+                old,
+                new,
+            } => {
+                validate_track_mix(new.0, new.1)?;
+                let timeline = project.timeline_mut(*timeline_id)?;
+                let track = timeline.track_mut(*track_id)?;
+                track.gain = new.0;
+                track.pan = new.1;
+                track.solo = new.2;
+                Ok(Command::SetTrackMix {
                     timeline_id: *timeline_id,
                     track_id: *track_id,
                     old: *new,
@@ -2513,6 +2548,43 @@ impl Editor {
             }
         }
         false
+    }
+
+    /// Amend the top undo step if it is a single SetTrackMix
+    /// for `track_id` (mixer fader/pan drag coalescing, same
+    /// pattern as the opacity/P1 amends).
+    pub fn amend_last_set_track_mix(
+        &mut self,
+        timeline_id: TimelineId,
+        track_id: TrackId,
+        mix: TrackMix,
+    ) -> bool {
+        let matches_top = matches!(
+            self.undo_stack.last(),
+            Some(step) if step.commands.len() == 1 && matches!(
+                &step.commands[0],
+                Command::SetTrackMix { timeline_id: tl, track_id: id, .. }
+                    if *tl == timeline_id && *id == track_id
+            )
+        );
+        if !matches_top || validate_track_mix(mix.0, mix.1).is_err() {
+            return false;
+        }
+        let Ok(timeline) = self.project.timeline_mut(timeline_id) else {
+            return false;
+        };
+        let Ok(track) = timeline.track_mut(track_id) else {
+            return false;
+        };
+        track.gain = mix.0;
+        track.pan = mix.1;
+        track.solo = mix.2;
+        if let Some(step) = self.undo_stack.last_mut() {
+            if let Command::SetTrackMix { old, .. } = &mut step.commands[0] {
+                *old = mix;
+            }
+        }
+        true
     }
 
     fn clip_exists(&self, timeline_id: TimelineId, clip_id: ClipId) -> bool {
@@ -4045,5 +4117,55 @@ mod tests {
         };
         assert!(editor.execute(roll).is_err());
         assert_eq!(editor.project, before);
+    }
+    #[test]
+    fn set_track_mix_validates_amends_and_undoes() {
+        let (mut editor, tl, track, _track2) = editor_with_two_tracks();
+        let mix_of = |editor: &Editor| {
+            let t = editor.project.timeline(tl).unwrap().track(track).unwrap();
+            (t.gain, t.pan, t.solo)
+        };
+        assert_eq!(mix_of(&editor), (1.0, 0.0, false));
+        // Invalid values rejected, no undo step.
+        let depth = editor.history_position();
+        assert!(editor
+            .execute(Command::SetTrackMix {
+                timeline_id: tl,
+                track_id: track,
+                old: (1.0, 0.0, false),
+                new: (9.0, 0.0, false),
+            })
+            .is_err());
+        assert_eq!(editor.history_position(), depth);
+        editor
+            .execute(Command::SetTrackMix {
+                timeline_id: tl,
+                track_id: track,
+                old: (1.0, 0.0, false),
+                new: (0.5, -0.5, true),
+            })
+            .unwrap();
+        assert_eq!(mix_of(&editor), (0.5, -0.5, true));
+        assert_eq!(
+            Command::SetTrackMix {
+                timeline_id: tl,
+                track_id: track,
+                old: (1.0, 0.0, false),
+                new: (0.5, -0.5, true),
+            }
+            .label(),
+            "set_track_mix"
+        );
+        // Fader drag amends the same undo step.
+        assert!(editor.amend_last_set_track_mix(tl, track, (0.25, -0.5, true)));
+        assert_eq!(mix_of(&editor), (0.25, -0.5, true));
+        // Amend rejects invalid values and wrong tracks.
+        assert!(!editor.amend_last_set_track_mix(tl, track, (99.0, 0.0, false)));
+        assert!(!editor.amend_last_set_track_mix(tl, 9999, (1.0, 0.0, false)));
+        // One undo returns to the pre-drag state.
+        assert!(editor.undo().unwrap());
+        assert_eq!(mix_of(&editor), (1.0, 0.0, false));
+        assert!(editor.redo().unwrap());
+        assert_eq!(mix_of(&editor), (0.25, -0.5, true));
     }
 }

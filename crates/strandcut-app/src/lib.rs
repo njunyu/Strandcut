@@ -11,12 +11,14 @@
 
 pub mod autosave;
 pub mod drag;
+pub mod effect_browser;
 pub mod frame_queue;
 pub mod geometry;
 pub mod i18n;
 pub mod layout;
 pub mod playback;
 pub mod preview;
+pub mod scopes_worker;
 pub mod session;
 pub mod settings;
 pub mod timeline_media;

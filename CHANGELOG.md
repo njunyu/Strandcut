@@ -23,6 +23,25 @@
 
 ### 新增（Added）
 
+- **调色 / 示波器 / 混音台 / 响度 / 贝塞尔 / 效果浏览器**
+  （FilmCraft 第二档 #10–#14、#16、#18 + 适配 #6–#12，
+  批次6，见 docs/color-audio.md）：效果定义表（10 效果）
+  驱动 inspector 生成行、调色六段与效果浏览器（搜索/
+  分类/点选）；基础校正（曝光/对比/高光/阴影/白/黑/
+  色温/色调/饱和）+ RGB 曲线（单调三次，拖拽编辑）+
+  `.cube` LUT（1D/3D/domain，坏文件明确报错）+ 色轮
+  lift/gamma/gain 滑杆 + HSL 二级 + 暗角，预览/导出同
+  评估，子进程构建明确拒绝；直方图+波形示波器（计数
+  网格后台计算，调色左面板）；音频混音台 strip（推子
+  -60..+12 dB/pan/M/S/电平，core 轨道 gain/pan/solo +
+  命令，播放与 libav 导出真实生效，子进程拒绝混音
+  状态）；BS.1770 momentary/integrated/true-peak 简化
+  读数（ffmpeg ebur128 交叉验证）；关键帧 Hold/贝塞尔
+  easing + 选择器 + 手柄拖拽；分层依赖校验脚本 +
+  golden 帧对拍（CI 步骤待 workflow 粘贴）；Windows
+  libav clippy 的 ffmpeg-sys build script 崩溃
+  （0xc0000409）加定向重试（同上待粘贴）。
+
 - **双监视器 + 三点编辑 + 修剪工具组 + 轨道锁定**
   （FilmCraft 布局适配 #2/#3/#4/#5/#13，见
   docs/editing.md）：剪辑/组装/效果工作区 Source|Program

@@ -63,7 +63,7 @@ use strandcut_core::{
     Transition, TransitionKind,
 };
 use strandcut_media::compose::{
-    apply_effects, composite, mix_into_with_gain, soft_clip_in_place, Layer,
+    apply_effects, composite, mix_into_with_stereo_gain, pan_gains, soft_clip_in_place, Layer,
 };
 use strandcut_media::decode::{AudioChunk, RgbaFrame};
 use strandcut_media::timestretch::TimeStretcher;
@@ -85,7 +85,11 @@ struct RenderClip {
     track_index: usize,
     clip: Clip,
     path: PathBuf,
+    /// Effective audibility (mute + solo isolation).
     muted: bool,
+    /// Track mixer gain/pan (adaptation #10).
+    gain: f64,
+    pan: f64,
     /// Effective transition into this clip / out into the next
     /// (ghost window past the clip end; see core p1 docs).
     transition_in: Option<Transition>,
@@ -400,6 +404,7 @@ impl RenderClip {
         let channels = AUDIO_CHANNELS as usize;
         let render_end = self.render_end_secs();
         let clip = self.clip.clone();
+        let (track_gain, track_pan) = (self.gain, self.pan);
         let transition_in = self.transition_in;
         let transition_out = self.transition_out;
         let clip_end = self.clip.end_secs();
@@ -444,9 +449,11 @@ impl RenderClip {
                     }
                     1.0
                 };
-                mix_into_with_gain(bus, src, dst_offset * channels, channels, |frame| {
+                let (pan_left, pan_right) = pan_gains(track_pan);
+                mix_into_with_stereo_gain(bus, src, dst_offset * channels, channels, |frame| {
                     let t = start + frame as f64 / AUDIO_RATE as f64;
-                    clip.evaluated_at(t).volume * weight_at(t)
+                    let gain = clip.evaluated_at(t).volume * weight_at(t) * track_gain;
+                    (gain * pan_left, gain * pan_right)
                 });
             }
             if chunk_end <= end {
@@ -646,7 +653,9 @@ fn run_export_libav_inner(
                 track_index,
                 clip: clip.clone(),
                 path,
-                muted: track.muted,
+                muted: !timeline.track_audible(track),
+                gain: track.gain,
+                pan: track.pan,
                 transition_in: effective_transition(&sorted, clip),
                 transition_out,
                 video: None,
@@ -956,7 +965,11 @@ fn encode_timeline(
                 .as_ref()
                 .or(clips[i].title_overlay.as_ref());
             let Some(frame) = frame else { continue };
-            owned.push(apply_effects(frame, &clips[i].clip.p1.effects).into_owned());
+            owned.push(
+                apply_effects(frame, &clips[i].clip.p1.effects)
+                    .map_err(|e| render_err("apply effects", e))?
+                    .into_owned(),
+            );
             specs.push((
                 clips[i].clip.evaluated_at(t),
                 clips[i].transition_weight_at(t),
