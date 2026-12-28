@@ -46,7 +46,7 @@ Third-party components
   libswresample) when built with the `libav` Cargo feature. FFmpeg
   is licensed under the LGPL and/or GPL depending on build
   configuration: the Windows BtbN win64-gpl-shared build
-  (https://github.com/BtbN/FFmpeg-Builds) is a GPL build, so
+  (https://github.com/FFmpeg-Builds/FFmpeg-Builds) is a GPL build, so
   distributing Strandcut with those DLLs requires complying with
   the GPL for the FFmpeg components, including making the
   corresponding FFmpeg source available and preserving its
@@ -62,10 +62,10 @@ Third-party components
   (https://packages.ubuntu.com/source/noble/ffmpeg) and from
   https://ffmpeg.org/releases/. The Windows zip
   (docs/packaging-windows.md) bundles the BtbN
-  ffmpeg-n8.1-latest-win64-gpl-shared-8.1 DLLs plus ffmpeg.exe /
+  ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-shared-8.1 DLLs (pinned autobuild-2026-12-26-12-40) plus ffmpeg.exe /
   ffprobe.exe and its LICENSE.txt (as LICENSE-ffmpeg.txt);
   corresponding source: the BtbN build scripts and pinned
-  sources at https://github.com/BtbN/FFmpeg-Builds and FFmpeg
+  sources at https://github.com/FFmpeg-Builds/FFmpeg-Builds and FFmpeg
   8.1 source at https://ffmpeg.org/download.html.
 - ffmpeg-the-third and ffmpeg-sys-the-third (the Rust bindings used
   by the `libav` feature) are WTFPL licensed.

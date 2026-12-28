@@ -35,6 +35,11 @@ export component MainWindow inherits Window {
     min-width: 1024px;
     min-height: 560px;
     background: Theme.bg-window;
+    // Empty = system default. STRANDCUT_FONT_FAMILY overrides
+    // (visual regression pins DejaVu Sans on local + CI so the
+    // baseline does not depend on installed Latin fonts).
+    in-out property <string> font-family: "";
+    default-font-family: root.font-family;
 
     in-out property <[ClipView]> clips;
     in-out property <[ThumbView]> thumbs;

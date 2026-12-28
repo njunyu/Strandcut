@@ -326,6 +326,11 @@ fn main() -> Result<(), slint::PlatformError> {
         &format!("strandcut-app {} starting", env!("CARGO_PKG_VERSION")),
     );
     let window = MainWindow::new()?;
+    if let Ok(family) = std::env::var("STRANDCUT_FONT_FAMILY") {
+        if !family.trim().is_empty() {
+            window.set_font_family(family.into());
+        }
+    }
     // UI language: persisted preference, default follow system.
     let lang_pref = i18n::load_language_preference();
     let lang = lang_pref.resolve();

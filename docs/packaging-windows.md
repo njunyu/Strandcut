@@ -67,7 +67,7 @@ libvidstab 等 GPL 组件）。分发本 zip 时须履行 GPL：
 随包附 GPL 文本（LICENSE-ffmpeg.txt）与 NOTICE 中的
 声明，并提供对应 FFmpeg 源码获取方式——BtbN 构建脚本与
 所用源码版本公开于
-<https://github.com/BtbN/FFmpeg-Builds>，FFmpeg 源码于
+<https://github.com/FFmpeg-Builds/FFmpeg-Builds>（原 BtbN/FFmpeg-Builds；CI 固定 autobuild-2026-12-26-12-40，`latest` 已下架 8.1 资产），FFmpeg 源码于
 <https://ffmpeg.org/download.html>；正式发布时应在发布页
 同步给出源码链接或源码包。Strandcut 本体 AGPL-3.0-or-later，
 与 GPL 组件组合分发兼容。
@@ -84,7 +84,7 @@ SBOM、上传 artifact。发布到 GitHub Releases 暂不自动化
 
 ```powershell
 # FFMPEG_DIR 指向解包的 BtbN win64-gpl-shared 根目录
-$env:FFMPEG_DIR = "C:\ffmpeg-n8.1-latest-win64-gpl-shared-8.1"
+$env:FFMPEG_DIR = "C:\ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-shared-8.1"
 .\scripts\package-windows.ps1
 # 产物：dist\strandcut-<version>-windows-x86_64.zip + SHA256SUMS
 ```

@@ -7,13 +7,19 @@
 #   scripts/visual-regression.sh --update   # regenerate baselines
 #
 # Tolerance: a pixel counts as different when any channel differs by
-# >16. zh fails above 0.5% differing pixels; en above 4%: measured on
-# GitHub's ubuntu runner (2026-12-28) the en shot differs 3.51% from
-# the locally generated baseline purely from Latin font rendering
-# (zh matched 0.0000%, same layout/colors), while a blank/broken GUI
-# differs ~57%. 4% therefore still catches layout/blank regressions
-# without flagging cross-machine font drift. Revisit if baselines are
-# regenerated on the runner image.
+# >16; both languages fail above 0.5% differing pixels (a blank or
+# broken GUI differs ~57%). The font is pinned via
+# STRANDCUT_FONT_FAMILY="DejaVu Sans" (installed in CI via
+# fonts-dejavu-core; CJK falls back to Noto Sans CJK) for both
+# local and CI runs. Root cause of the 2026-12-28 en failure:
+# unpinned, the local baseline rendered the locally installed
+# Latin font while the ubuntu runner rendered DejaVu Sans —
+# 3.51% differing pixels, rising to 4.2825% (43853 px) once
+# batch 5 added more English UI text, while zh matched 0.0000%
+# (CJK glyphs came from Noto CJK on both sides). Reproduced
+# locally by hiding the local Latin fonts: exactly 43853 px.
+# Pinning removes the drift instead of widening the tolerance.
+# (FONTCONFIG_FILE does not work: Slint/fontdb ignores it.)
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -32,7 +38,7 @@ shoot() {
   Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
   local xvfb_pid=$!
   sleep 1
-  DISPLAY=:99 LC_ALL="$lc" LANG="$lc" XDG_CONFIG_HOME=/tmp/strandcut-visual/config \
+  DISPLAY=:99 LC_ALL="$lc" LANG="$lc" STRANDCUT_FONT_FAMILY="DejaVu Sans" XDG_CONFIG_HOME=/tmp/strandcut-visual/config \
     XDG_DATA_HOME=/tmp/strandcut-visual/data \
     "$APP" /tmp/strandcut-visual/scene.strandcut.json >"/tmp/strandcut-visual/app-$lang.log" 2>&1 &
   local app_pid=$!
@@ -94,7 +100,7 @@ ratio = diff / (shot.width * shot.height)
 px = list(shot.getdata())
 mean = tuple(sum(c[i] for c in px[::997]) // len(px[::997]) for i in range(3))
 nonblack = sum(1 for c in px[::101] if max(c) > 16) / len(px[::101])
-tol = 0.04 if lang == "en" else 0.005
+tol = 0.005
 print(f"{lang}: differing pixels {diff} ({ratio:.4%}), tolerance {tol:.1%} shot_mean={mean} nonblack={nonblack:.3f} corners={sp[0,0]},{sp[shot.width-1,0]},{sp[0,shot.height-1]}")
 sys.exit(1 if ratio > tol else 0)
 PY
