@@ -1,5 +1,6 @@
 // Preview monitor + transport tray (timecode leading,
-// play controls centre, duration + zoom trailing).
+// play controls centre, duration trailing). Timeline zoom
+// lives only in the editing tray (single-entry plan #5).
 import { Theme } from "../theme.slint";
 import { IconButton } from "../components/widgets.slint";
 
@@ -26,18 +27,11 @@ export component PreviewPane inherits VerticalLayout {
     in-out property <length> subtitle-overlay-font-size;
     in-out property <string> t-play;
     in-out property <string> t-pause;
-    in-out property <string> t-fit;
     in-out property <string> t-jump-start;
     in-out property <string> t-jump-end;
-    in property <length> timeline-width;
-    in-out property <string> t-zoom-in;
-    in-out property <string> t-zoom-out;
     callback activate();
     callback toggle-source();
     callback play-pause();
-    callback zoom-in();
-    callback zoom-out();
-    callback fit-zoom(length);
     callback jump-to-start();
     callback jump-to-end();
     horizontal-stretch: 1;
@@ -129,7 +123,7 @@ export component PreviewPane inherits VerticalLayout {
         }
     }
     // Transport: timecode leading, play controls
-    // centre, duration + zoom trailing.
+    // centre, duration trailing.
     HorizontalLayout {
         spacing: 6px;
         Text {
@@ -149,7 +143,7 @@ export component PreviewPane inherits VerticalLayout {
             icon: root.playing
                 ? @image-url("../icons/pause.svg")
                 : @image-url("../icons/play.svg");
-            tooltip: (root.playing ? root.t-pause : root.t-play) + " (Space)";
+            tooltip: root.playing ? root.t-pause : root.t-play;
             primary: true;
             clicked => { root.play-pause(); }
         }
@@ -165,21 +159,6 @@ export component PreviewPane inherits VerticalLayout {
             color: Theme.text-dim;
             font-size: 13px;
             vertical-alignment: center;
-        }
-        IconButton {
-            icon: @image-url("../icons/zoom-out.svg");
-            label: "";
-            clicked => { root.zoom-out(); }
-        }
-        IconButton {
-            icon: @image-url("../icons/zoom-in.svg");
-            label: "";
-            clicked => { root.zoom-in(); }
-        }
-        IconButton {
-            icon: @image-url("../icons/maximize-2.svg");
-            tooltip: root.t-fit;
-            clicked => { root.fit-zoom(root.timeline-width); }
         }
     }
 }

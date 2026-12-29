@@ -317,9 +317,11 @@ export component SettingsPage inherits Rectangle {
     // Owned by Rust (persisted across restarts).
     in-out property <int> category: 0;
     in-out property <int> language-index;
-    in-out property <bool> pref-snap;
     in-out property <bool> pref-click-seek;
     in-out property <bool> pref-proxy;
+    // Proxy cache usage line (single-entry #8: toggle +
+    // cleanup + usage all live here, nowhere else).
+    in-out property <string> proxy-cache-label;
     in-out property <int> pref-log-level;
     in-out property <int> pref-accent;
     in-out property <int> pref-autosave-interval;
@@ -412,9 +414,9 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> t-about;
     in-out property <string> t-language;
     in-out property <string> t-lang-system;
-    in-out property <string> t-snap;
     in-out property <string> t-click-seek;
     in-out property <string> t-proxy;
+    in-out property <string> t-clear-proxies;
     in-out property <string> t-log-level;
     in-out property <string> t-autosave-interval;
     in-out property <string> t-autosave-versions;
@@ -446,8 +448,10 @@ export component SettingsPage inherits Rectangle {
     callback close-settings();
     callback set-category(int);
     callback set-language(int);
-    // key: 0 snap, 1 click-seek, 2 proxy (bool as int 0/1)
+    // key: 0 click-seek, 1 proxy (bool as int 0/1;
+    // snapping lives only in the editing tray)
     callback set-pref-bool(int, bool);
+    callback clear-proxies();
     callback set-log-level(int);
     // key: 0 interval choice index, 1 versions choice index
     callback set-autosave-pref(int, int);
@@ -576,19 +580,28 @@ export component SettingsPage inherits Rectangle {
                                     }
                                 }
                                 Switch {
-                                    text: root.t-snap;
-                                    checked <=> root.pref-snap;
-                                    toggled => { root.set-pref-bool(0, self.checked); }
-                                }
-                                Switch {
                                     text: root.t-click-seek;
                                     checked <=> root.pref-click-seek;
-                                    toggled => { root.set-pref-bool(1, self.checked); }
+                                    toggled => { root.set-pref-bool(0, self.checked); }
                                 }
                                 Switch {
                                     text: root.t-proxy;
                                     checked <=> root.pref-proxy;
-                                    toggled => { root.set-pref-bool(2, self.checked); }
+                                    toggled => { root.set-pref-bool(1, self.checked); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.proxy-cache-label;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Button {
+                                        text: root.t-clear-proxies;
+                                        clicked => { root.clear-proxies(); }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;

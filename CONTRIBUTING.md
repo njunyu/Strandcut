@@ -75,6 +75,11 @@ scripts/check-ui-tokens.sh
 - 改了 UI（`.slint` 文件）必须跑 `scripts/check-ui-tokens.sh`：
   颜色字面量只许出现在 `ui/theme.slint`（规范见
   [docs/ui-components.md](docs/ui-components.md)）。
+- 新增 GUI 入口先查 docs/command-registry.md 入口归属表：
+  每项功能只有一个归属地，同动作不再加第二个按钮；
+  改了 UI 绑定跑 `scripts/check-single-entry.sh`（同一
+  回调在 ui/ 多处绑定即报错，Rust 守卫测试同规则随
+  `cargo test` 在 CI 跑）。
 - 测试数以本地 `cargo test` / CI 输出为准，本文不写死数字，
   避免过期。
 - 新功能要带测试：core 命令、几何/约束计算等纯函数优先无头单测；

@@ -27,7 +27,6 @@ export component TimelinePane inherits Rectangle {
     callback timeline-scroll(length, length, bool, length);
     callback timeline-resized(length);
     callback toggle-track-visible(int);
-    callback toggle-track-muted(int);
     callback toggle-track-lock(int);
     callback toggle-track-sync-lock(int);
     in-out property <string> t-track-visible;
@@ -298,9 +297,11 @@ export component TimelinePane inherits Rectangle {
         }
     }
 
-    // Track-header eye / speaker toggles (flat icons; dimmed
-    // when the track is hidden/muted). Above the scrub surface
-    // so clicks land here, not on scrubbing.
+    // Track-header eye toggle (flat icon; dimmed when the
+    // track is hidden). Above the scrub surface so clicks land
+    // here, not on scrubbing. Mute has no track-header button
+    // (single-entry #10): toggling lives in the mixer; the
+    // header only shows a read-only muted indicator below.
     for track in root.tracks: Rectangle {
         x: 48px;
         y: track.y + 11px;
@@ -325,28 +326,23 @@ export component TimelinePane inherits Rectangle {
             clicked => { root.toggle-track-visible(track.index); }
         }
     }
+    // Read-only muted indicator: shown only while the track
+    // is muted, no touch area (state display in place; the
+    // toggle itself is the mixer's M button).
     for track in root.tracks: Rectangle {
         x: 69px;
         y: track.y + 11px;
         width: 22px;
         height: 22px;
-        border-radius: Theme.radius-s;
-        background: mute-touch.has-hover ? Theme.bg-hover : transparent;
-        accessible-role: button;
+        accessible-role: text;
         accessible-label: root.t-track-muted;
-        Image {
+        if track.muted: Image {
             x: 3px;
             y: 3px;
             width: 16px;
             height: 16px;
-            source: track.muted
-                ? @image-url("../icons/volume-x.svg")
-                : @image-url("../icons/volume-2.svg");
-            colorize: track.muted ? Theme.text-faint : Theme.text-secondary;
-        }
-        mute-touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.toggle-track-muted(track.index); }
+            source: @image-url("../icons/volume-x.svg");
+            colorize: Theme.mute-on;
         }
     }
     // Track lock / sync-lock toggles (adaptation #13). Locked

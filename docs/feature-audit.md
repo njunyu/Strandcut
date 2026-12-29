@@ -4,6 +4,14 @@
 （app.slint 60 个 callback 全部在 main.rs 接线）；缺失集中在
 Windows 打包层与已知未做项。
 
+2026-12-29 入口去重批4 复核：app.slint callback 已增至
+152 个，逐个核对全部在 main.rs 有 `on_<name>` 接线（无
+死回调），且已固化为守卫测试
+`crates/strandcut-app/tests/single_entry_guard.rs`（同
+测试另断言同一回调不在 ui/ 多处绑定、入口归属表覆盖
+全部 84 条注册表命令）；MCP 工具已增至 35 个。下表为
+2026-12-28 审计原文，状态以各行更新为准。
+
 | 项 | 现状 | 根因 | 修法 | 优先级 |
 |---|---|---|---|---|
 | GUI 终端窗口 | 已修待复测 | exe 为 console 子系统 | `windows_subsystem="windows"`（release） | P0 |

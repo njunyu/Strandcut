@@ -1,17 +1,20 @@
 // Library pane with category tabs (media / audio / text /
-// subtitles / transition / effects — only categories with real
-// function; no sticker/filter placeholders). AI entries live in
-// their category: captions under subtitles, TTS/denoise under
-// audio, matte/upscale/stabilize under effects. Transition and
-// effects categories act on the selected clip and open the
-// matching inspector section. The body scrolls as one column so
-// entries never inflate the window minimum height.
+// subtitles / effects — only categories with real function; no
+// sticker/filter placeholders). AI entries live in their
+// category: captions under subtitles, TTS/denoise under audio,
+// matte/upscale/stabilize under effects. Transitions have no
+// library category (single-entry #6): type + duration live in
+// the inspector's transition section. The effects category acts
+// on the selected clip and opens the matching inspector
+// section. The body scrolls as one column so entries never
+// inflate the window minimum height.
 import { Theme } from "../theme.slint";
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { IconButton, Panel } from "../components/widgets.slint";
 import { AssetView, BrowserRowView } from "../types.slint";
 
-// One effects-browser category chip (All/Color/Creative/Blur).
+// One effects-browser category chip (All/Creative/Blur;
+// color effects live in the Color workspace, #14).
 component BrowserChip inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
@@ -79,10 +82,10 @@ export component LibraryPane inherits Panel {
     in-out property <[AssetView]> assets;
     in-out property <int> audio-count;
     in-out property <string> proxy-label;
-    in-out property <float> transition-duration;
-    // 0 media, 1 audio, 2 text, 3 subtitles, 4 transition,
-    // 5 effects. Controlled by the workspace layout state in
-    // Rust (remembered per workspace).
+    // 0 media, 1 audio, 2 text, 3 subtitles, 4 effects.
+    // Controlled by the workspace layout state in Rust
+    // (remembered per workspace; old category 4 transition /
+    // 5 effects prefs migrate to 4 in layout.rs).
     in-out property <int> category: 0;
     callback category-changed(int);
     in-out property <string> t-import-media;
@@ -99,7 +102,6 @@ export component LibraryPane inherits Panel {
     in-out property <string> t-ai-matte;
     in-out property <string> t-ai-upscale;
     in-out property <string> t-ai-stabilize;
-    in-out property <string> t-clear-proxies;
     in-out property <string> t-export;
     in-out property <string> t-media-library;
     in-out property <string> t-library-empty;
@@ -108,24 +110,18 @@ export component LibraryPane inherits Panel {
     in-out property <string> t-cat-audio;
     in-out property <string> t-cat-text;
     in-out property <string> t-cat-subtitles;
-    in-out property <string> t-cat-transition;
     in-out property <string> t-cat-effects;
     in-out property <string> t-audio-empty;
     in-out property <string> t-text-hint;
-    in-out property <string> t-transition-hint;
     in-out property <string> t-effects-hint;
-    in-out property <string> t-transition-none;
-    in-out property <string> t-transition-crossfade;
-    in-out property <string> t-transition-dip;
     // Effects browser (adaptation #9): definition-table rows
     // filtered by query + category in Rust; click applies.
     in-out property <[BrowserRowView]> browser-rows;
     in-out property <string> effect-query: "";
-    // 0 all, 1 color, 2 creative, 3 blur.
+    // 0 all, 1 creative, 2 blur.
     in-out property <int> effect-category-index: 0;
     in-out property <string> t-effect-search-hint;
     in-out property <string> t-effect-cat-all;
-    in-out property <string> t-effect-cat-color;
     in-out property <string> t-effect-cat-creative;
     in-out property <string> t-effect-cat-blur;
     in-out property <string> t-effect-browser-empty;
@@ -137,10 +133,7 @@ export component LibraryPane inherits Panel {
     callback export-subtitles();
     callback open-ai-captions();
     callback open-ai-tool(int);
-    callback toggle-proxy();
-    callback clear-proxies();
     callback select-section(int);
-    callback set-transition(int, float);
     callback effect-search(string);
     callback effect-category(int);
     // Definition-table index of the clicked effect.
@@ -156,8 +149,7 @@ export component LibraryPane inherits Panel {
             CategoryTab { icon: @image-url("../icons/music.svg"); label: root.t-cat-audio; selected: root.category == 1; clicked => { root.category = 1; root.category-changed(1); } }
             CategoryTab { icon: @image-url("../icons/type.svg"); label: root.t-cat-text; selected: root.category == 2; clicked => { root.category = 2; root.category-changed(2); } }
             CategoryTab { icon: @image-url("../icons/captions.svg"); label: root.t-cat-subtitles; selected: root.category == 3; clicked => { root.category = 3; root.category-changed(3); } }
-            CategoryTab { icon: @image-url("../icons/blend.svg"); label: root.t-cat-transition; selected: root.category == 4; clicked => { root.category = 4; root.category-changed(4); } }
-            CategoryTab { icon: @image-url("../icons/sparkles.svg"); label: root.t-cat-effects; selected: root.category == 5; clicked => { root.category = 5; root.category-changed(5); } }
+            CategoryTab { icon: @image-url("../icons/sparkles.svg"); label: root.t-cat-effects; selected: root.category == 4; clicked => { root.category = 4; root.category-changed(4); } }
         }
         scroll := ScrollView {
             vertical-scrollbar-policy: always-off;
@@ -237,18 +229,13 @@ export component LibraryPane inherits Panel {
                     font-size: 11px;
                     wrap: word-wrap;
                 }
-                if root.category == 0: HorizontalLayout {
-                    spacing: 6px;
-                    IconButton {
-                        icon: @image-url("../icons/zap.svg");
-                        label: root.proxy-label;
-                        clicked => { root.toggle-proxy(); }
-                    }
-                    IconButton {
-                        icon: @image-url("../icons/eraser.svg");
-                        label: root.t-clear-proxies;
-                        clicked => { root.clear-proxies(); }
-                    }
+                // Proxy status only (single-entry #8): the
+                // toggle + cache cleanup live in Settings >
+                // General; this line is read-only.
+                if root.category == 0: Text {
+                    text: root.proxy-label;
+                    color: Theme.text-faint;
+                    font-size: 11px;
                 }
                 if root.category == 1: IconButton {
                     icon: @image-url("../icons/mic.svg");
@@ -301,41 +288,17 @@ export component LibraryPane inherits Panel {
                     clicked => { root.open-ai-captions(); }
                 }
                 if root.category == 4: Text {
-                    text: root.t-transition-hint;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/blend.svg");
-                    label: root.t-transition-crossfade;
-                    btn-width: root.width - 16px;
-                    clicked => { root.set-transition(1, root.transition-duration); root.select-section(3); }
-                }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/blend.svg");
-                    label: root.t-transition-dip;
-                    btn-width: root.width - 16px;
-                    clicked => { root.set-transition(2, root.transition-duration); root.select-section(3); }
-                }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/x.svg");
-                    label: root.t-transition-none;
-                    btn-width: root.width - 16px;
-                    clicked => { root.set-transition(0, root.transition-duration); root.select-section(3); }
-                }
-                if root.category == 5: Text {
                     text: root.t-effects-hint;
                     color: Theme.text-muted;
                     font-size: 12px;
                     wrap: word-wrap;
                 }
-                if root.category == 5: LineEdit {
+                if root.category == 4: LineEdit {
                     text <=> root.effect-query;
                     placeholder-text: root.t-effect-search-hint;
                     edited(text) => { root.effect-search(text); }
                 }
-                if root.category == 5: HorizontalLayout {
+                if root.category == 4: HorizontalLayout {
                     spacing: 4px;
                     BrowserChip {
                         label: root.t-effect-cat-all;
@@ -343,28 +306,23 @@ export component LibraryPane inherits Panel {
                         clicked => { root.effect-category(0); }
                     }
                     BrowserChip {
-                        label: root.t-effect-cat-color;
+                        label: root.t-effect-cat-creative;
                         selected: root.effect-category-index == 1;
                         clicked => { root.effect-category(1); }
                     }
                     BrowserChip {
-                        label: root.t-effect-cat-creative;
+                        label: root.t-effect-cat-blur;
                         selected: root.effect-category-index == 2;
                         clicked => { root.effect-category(2); }
                     }
-                    BrowserChip {
-                        label: root.t-effect-cat-blur;
-                        selected: root.effect-category-index == 3;
-                        clicked => { root.effect-category(3); }
-                    }
                 }
-                if root.category == 5 && root.browser-rows.length == 0: Text {
+                if root.category == 4 && root.browser-rows.length == 0: Text {
                     text: root.t-effect-browser-empty;
                     color: Theme.text-muted;
                     font-size: 12px;
                     wrap: word-wrap;
                 }
-                if root.category == 5: VerticalLayout {
+                if root.category == 4: VerticalLayout {
                     spacing: 4px;
                     for row in root.browser-rows: Rectangle {
                         height: 36px;
@@ -409,19 +367,19 @@ export component LibraryPane inherits Panel {
                         }
                     }
                 }
-                if root.category == 5: IconButton {
+                if root.category == 4: IconButton {
                     icon: @image-url("../icons/scan-face.svg");
                     label: root.t-ai-matte;
                     btn-width: root.width - 16px;
                     clicked => { root.open-ai-tool(2); }
                 }
-                if root.category == 5: IconButton {
+                if root.category == 4: IconButton {
                     icon: @image-url("../icons/scaling.svg");
                     label: root.t-ai-upscale;
                     btn-width: root.width - 16px;
                     clicked => { root.open-ai-tool(3); }
                 }
-                if root.category == 5: IconButton {
+                if root.category == 4: IconButton {
                     icon: @image-url("../icons/activity.svg");
                     label: root.t-ai-stabilize;
                     btn-width: root.width - 16px;

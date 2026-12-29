@@ -506,7 +506,7 @@ string_table! {
     AiEngineMissing => "whisper-cli engine not found beside the app or on PATH; auto captions unavailable.", "未找到 whisper-cli 引擎（应用旁或 PATH），自动字幕不可用。";
     AiDownloadAndGenerate => "Download & generate", "下载并生成";
     AiGenerate => "Generate captions", "生成字幕";
-    AiDeleteModel => "Delete model", "删除模型";
+    AiGoSettingsDownload => "Download in Settings…", "去设置下载…";
     AiDownloading => "Downloading model… {0}%", "正在下载模型… {0}%";
     AiVerifying => "Verifying model SHA-256…", "正在校验模型 SHA-256…";
     AiExtracting => "Extracting audio…", "正在提取音频…";
@@ -514,7 +514,6 @@ string_table! {
     AiDone => "Auto captions: added {0} subtitle cue(s), skipped {1} overlapping. One undo removes them.", "自动字幕：已添加 {0} 条字幕，跳过 {1} 条重叠。一次撤销可全部移除。";
     AiFailed => "Auto captions failed: {0}", "自动字幕失败：{0}";
     AiNoClipSelected => "Select a media clip first, or choose whole-timeline scope.", "请先选中一个媒体片段，或选择整条时间线范围。";
-    AiModelDeleted => "Model deleted. It can be downloaded again anytime.", "模型已删除，可随时重新下载。";
     // Local AI tools panel (TTS / denoise / background removal)
     AiTts => "Voiceover (AI)…", "AI 配音…";
     AiDenoise => "Denoise clip (AI)…", "AI 降噪…";
@@ -575,14 +574,17 @@ string_table! {
     LangSystem => "System", "跟随系统";
     RecoverAutosave => "Recover autosave", "恢复自动保存";
     Dismiss => "Dismiss", "忽略";
-    Play => "Play", "播放";
-    Pause => "Pause", "暂停";
+    Play => "Play program", "节目播放";
+    Pause => "Pause program", "节目暂停";
+    SourcePlay => "Play source", "源播放";
+    SourcePause => "Pause source", "源暂停";
     Split => "Split (S)", "分割 (S)";
     Delete => "Delete", "删除";
     RippleDelete => "Ripple delete", "波纹删除";
     ProxyOn => "Proxy: On", "代理：开";
     ProxyOff => "Proxy: Off", "代理：关";
     ClearProxies => "Clear proxies", "清理代理";
+    ProxyCacheUsage => "Proxy cache: {0} MB", "代理缓存占用：{0} MB";
     Opacity => "Opacity", "不透明度";
     Fit => "Fit", "适应";
     Snap => "Snapping", "吸附";
@@ -599,14 +601,12 @@ string_table! {
     CatAudio => "Audio", "音频";
     CatText => "Text", "文本";
     CatSubtitles => "Subtitles", "字幕";
-    CatTransition => "Transition", "转场";
     CatEffects => "Effects", "效果";
     BasicProps => "Basic", "基本";
     TrackVisible => "Track visible", "轨道可见";
     TrackMuted => "Track muted", "轨道静音";
     AudioEmpty => "No audio yet. Import an audio file.", "暂无音频，导入音频文件。";
     TextHint => "Add a title at the playhead; edit it in the inspector.", "在播放头添加标题，在属性栏编辑。";
-    TransitionHint => "Select a clip, then pick the transition into it. Duration lives in the inspector.", "选中片段后选择进入它的转场，时长在属性栏调整。";
     EffectsHint => "Select a clip, then add an effect. Values live in the inspector.", "选中片段后添加效果，参数在属性栏调整。";
     Settings => "Settings", "设置";
     SetGeneral => "General", "通用";
@@ -646,7 +646,6 @@ string_table! {
     SetUpdateLastChecked => "Last checked: {0}", "上次检查：{0}";
     SetOpenDownloadPage => "Open download page", "打开下载页";
     SetAbout => "About", "关于";
-    SetSnap => "Timeline snapping", "时间线吸附";
     SetClickSeek => "Clicking a clip moves the playhead", "点击片段移动播放头";
     SetProxy => "Preview proxies for large media", "大素材预览代理";
     SetLogLevel => "Log level", "日志级别";
@@ -743,7 +742,7 @@ string_table! {
     AddKeyframe => "◆ Add at playhead", "◆ 在播放头添加";
     DeleteKeyframe => "Delete ◆", "删除 ◆";
     Scale => "Scale", "缩放";
-    Volume => "Volume", "音量";
+    Volume => "Clip volume", "片段音量";
     Transition => "Transition", "转场";
     TransitionNone => "None", "无";
     TransitionCrossfade => "Crossfade", "交叉淡化";
@@ -1086,6 +1085,7 @@ string_table! {
     MixerMute => "M", "M";
     MixerSolo => "S", "S";
     MixerPan => "Pan", "声像";
+    MixerGain => "Track gain", "轨道增益";
     LoudnessTitle => "Loudness (BS.1770, simplified)", "响度（BS.1770 简化版）";
     LoudnessMomentary => "Momentary", "瞬时";
     LoudnessIntegrated => "Integrated (this playback)", "综合（本次播放）";

@@ -316,21 +316,6 @@ export component HomePane inherits Rectangle {
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: Theme.space-m;
-                    IconButton {
-                        icon: @image-url("../icons/file-plus.svg");
-                        label: root.t-new-project;
-                        primary: true;
-                        clicked => { root.new-project(); }
-                    }
-                    IconButton {
-                        icon: @image-url("../icons/folder-open.svg");
-                        label: root.t-open-project;
-                        clicked => { root.open-project(); }
-                    }
-                }
             }
             if root.cards.length > 0: ScrollView {
                 vertical-stretch: 1;

@@ -1,5 +1,5 @@
 // Title bar: pure-icon file actions left, workspace tabs
-// centre, language / canvas / export pure icons at the right
+// centre, canvas / settings / export pure icons at the right
 // edge (export distinguished by the primary-button color).
 // Brand and project name appear exactly once — in the native
 // window title — so this bar carries neither; its background
@@ -48,13 +48,9 @@ export component TitleBar inherits Rectangle {
     in-out property <string> t-ws-subtitles;
     callback set-workspace(int);
     in-out property <bool> exporting;
-    in-out property <int> language-index;
     in-out property <string> t-new;
     in-out property <string> t-open;
     in-out property <string> t-save;
-    in-out property <string> t-import-media;
-    in-out property <string> t-language;
-    in-out property <string> t-lang-system;
     in-out property <string> t-canvas;
     in-out property <string> t-export-mp4;
     in-out property <string> t-cancel-export;
@@ -64,8 +60,6 @@ export component TitleBar inherits Rectangle {
     callback new-project();
     callback open-project();
     callback save-project();
-    callback import-media();
-    callback set-language(int);
     callback open-canvas-settings();
     callback open-export-settings();
     callback cancel-export();
@@ -94,11 +88,6 @@ export component TitleBar inherits Rectangle {
         tooltip: root.t-save;
         clicked => { root.save-project(); }
     }
-    ToolButton {
-        icon: @image-url("../icons/import.svg");
-        tooltip: root.t-import-media;
-        clicked => { root.import-media(); }
-    }
     Rectangle { horizontal-stretch: 1; }
     for label[index] in [root.t-ws-editing, root.t-ws-assembly,
             root.t-ws-color, root.t-ws-effects, root.t-ws-audio,
@@ -108,59 +97,6 @@ export component TitleBar inherits Rectangle {
         clicked => { root.set-workspace(index); }
     }
     Rectangle { horizontal-stretch: 1; }
-    ToolButton {
-        icon: @image-url("../icons/languages.svg");
-        tooltip: root.t-language;
-        clicked => { lang-menu.show(); }
-        lang-menu := PopupWindow {
-            x: 0px;
-            y: root.height + 6px;
-            width: 160px;
-            height: 108px;
-            Rectangle {
-                background: Theme.bg-panel;
-                border-radius: Theme.radius-m;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: Theme.space-xs;
-                    spacing: 2px;
-                    for item[index] in [root.t-lang-system, "中文", "English"]: Rectangle {
-                        height: 30px;
-                        border-radius: Theme.radius-s;
-                        background: item-touch.has-hover
-                            ? Theme.bg-hover-strong : transparent;
-                        accessible-role: button;
-                        accessible-label: item;
-                        HorizontalLayout {
-                            padding-left: Theme.space-m;
-                            spacing: Theme.space-s;
-                            Text {
-                                text: root.language-index == index ? "✓" : "";
-                                color: Theme.accent-light;
-                                width: 14px;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: item;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-body;
-                                vertical-alignment: center;
-                            }
-                        }
-                        item-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.language-index = index;
-                                root.set-language(index);
-                                lang-menu.close();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
     ToolButton {
         icon: @image-url("../icons/frame.svg");
         tooltip: root.t-canvas + " " + root.canvas-label + "…";

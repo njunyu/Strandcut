@@ -43,10 +43,27 @@ pub const LEFT_WIDTH_MAX: i32 = 560;
 pub const RIGHT_WIDTH_MIN: i32 = 220;
 pub const RIGHT_WIDTH_MAX: i32 = 560;
 
+/// Library category indices (left-pane tabs). The transition
+/// category was removed in single-entry batch 2 (#6:
+/// transition type + duration live in the inspector), so
+/// effects moved 5 -> 4; see `migrate_library_category`.
+pub const LIBRARY_CATEGORY_EFFECTS: i32 = 4;
+
+/// Map a persisted library category to the current numbering:
+/// old 4 (transition, removed) and old 5 (effects) both land
+/// on effects (4) — a workspace that was showing transitions
+/// opens on the nearest remaining category instead of a blank
+/// pane, and transition parameters stay adjustable in the
+/// inspector's transition section. Idempotent for current
+/// values (4 stays 4), out-of-range values clamp.
+pub fn migrate_library_category(category: i32) -> i32 {
+    category.clamp(0, LIBRARY_CATEGORY_EFFECTS)
+}
+
 /// One workspace's remembered side-pane arrangement.
 /// `library_category`: 0 media, 1 audio, 2 text, 3 subtitles,
-/// 4 transition, 5 effects. `inspector_section`: 0 basic,
-/// 1 speed, 2 keyframes, 3 transition, 4 effects, 5 text.
+/// 4 effects. `inspector_section`: 0 basic, 1 speed,
+/// 2 keyframes, 3 transition, 4 effects, 5 text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceLayout {
     pub left_width: i32,
@@ -62,7 +79,7 @@ impl WorkspaceLayout {
     pub fn clamped(mut self) -> WorkspaceLayout {
         self.left_width = self.left_width.clamp(LEFT_WIDTH_MIN, LEFT_WIDTH_MAX);
         self.right_width = self.right_width.clamp(RIGHT_WIDTH_MIN, RIGHT_WIDTH_MAX);
-        self.library_category = self.library_category.clamp(0, 5);
+        self.library_category = migrate_library_category(self.library_category);
         self.inspector_section = self.inspector_section.clamp(0, 5);
         self
     }
@@ -93,14 +110,14 @@ pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
     WorkspaceLayout {
         left_width: 300,
         right_width: 340,
-        library_category: 5,
+        library_category: LIBRARY_CATEGORY_EFFECTS,
         inspector_section: 4,
         source_visible: false,
     },
     WorkspaceLayout {
         left_width: 280,
         right_width: 320,
-        library_category: 5,
+        library_category: LIBRARY_CATEGORY_EFFECTS,
         inspector_section: 2,
         source_visible: true,
     },
@@ -204,7 +221,7 @@ impl LayoutState {
                 state.layouts[index] = WorkspaceLayout {
                     left_width: fields[0],
                     right_width: fields[1],
-                    library_category: fields[2],
+                    library_category: migrate_library_category(fields[2]),
                     inspector_section: fields[3],
                     source_visible,
                 }
@@ -228,6 +245,14 @@ mod tests {
         assert_eq!(DEFAULT_LAYOUTS[WS_COLOR].inspector_section, 4);
         assert_eq!(DEFAULT_LAYOUTS[WS_EFFECTS].inspector_section, 2);
         assert_eq!(DEFAULT_LAYOUTS[WS_AUDIO].library_category, 1);
+        assert_eq!(
+            DEFAULT_LAYOUTS[WS_COLOR].library_category,
+            LIBRARY_CATEGORY_EFFECTS
+        );
+        assert_eq!(
+            DEFAULT_LAYOUTS[WS_EFFECTS].library_category,
+            LIBRARY_CATEGORY_EFFECTS
+        );
         assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].library_category, 3);
         assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].inspector_section, 5);
         assert!(DEFAULT_LAYOUTS[WS_ASSEMBLY].left_width > DEFAULT_LAYOUTS[WS_EDITING].left_width);
@@ -242,7 +267,7 @@ mod tests {
         let mut state = LayoutState::default();
         state.active_mut().left_width = 300;
         let color = state.switch(WS_COLOR);
-        assert_eq!(color.library_category, 5);
+        assert_eq!(color.library_category, LIBRARY_CATEGORY_EFFECTS);
         state.active_mut().right_width = 400;
         assert_eq!(state.switch(WS_EDITING).left_width, 300);
         assert_eq!(state.switch(WS_COLOR).right_width, 400);
@@ -271,7 +296,10 @@ mod tests {
         assert_eq!(loaded.layouts[WS_ASSEMBLY], DEFAULT_LAYOUTS[WS_ASSEMBLY]);
         assert_eq!(loaded.layouts[WS_COLOR].left_width, LEFT_WIDTH_MIN);
         assert_eq!(loaded.layouts[WS_COLOR].right_width, RIGHT_WIDTH_MAX);
-        assert_eq!(loaded.layouts[WS_COLOR].library_category, 5);
+        assert_eq!(
+            loaded.layouts[WS_COLOR].library_category,
+            LIBRARY_CATEGORY_EFFECTS
+        );
         assert_eq!(loaded.layouts[WS_COLOR].inspector_section, 0);
     }
     #[test]
@@ -301,5 +329,39 @@ mod tests {
         let loaded = LayoutState::from_pref_text("layout.0=228,284,0,0\nlayout.4=340,300,1,0\n");
         assert!(loaded.layouts[WS_EDITING].source_visible);
         assert!(!loaded.layouts[WS_AUDIO].source_visible);
+    }
+
+    #[test]
+    fn old_transition_category_migrates_to_effects() {
+        // Pre-batch-2 prefs: category 4 was the transition
+        // library tab, 5 was effects. Both must open on the
+        // effects category (4) now; current values are
+        // unchanged (idempotent), out-of-range clamps.
+        for old in [4, 5, 9] {
+            assert_eq!(migrate_library_category(old), LIBRARY_CATEGORY_EFFECTS);
+        }
+        for current in 0..=LIBRARY_CATEGORY_EFFECTS {
+            assert_eq!(migrate_library_category(current), current);
+        }
+        assert_eq!(migrate_library_category(-1), 0);
+        let loaded =
+            LayoutState::from_pref_text("layout.0=228,284,4,3,1\nlayout.3=280,320,5,2,1\n");
+        assert_eq!(
+            loaded.layouts[WS_EDITING].library_category,
+            LIBRARY_CATEGORY_EFFECTS
+        );
+        // The remembered inspector section is untouched, so a
+        // workspace left on the transition section still opens
+        // there with its parameters adjustable.
+        assert_eq!(loaded.layouts[WS_EDITING].inspector_section, 3);
+        assert_eq!(
+            loaded.layouts[WS_EFFECTS].library_category,
+            LIBRARY_CATEGORY_EFFECTS
+        );
+        // Re-saving writes the new numbering.
+        assert!(loaded
+            .to_pref_lines()
+            .iter()
+            .any(|line| line == "layout.0=228,284,4,3,1"));
     }
 }

@@ -62,6 +62,7 @@ export component MixerPane inherits Panel {
     in-out property <string> t-mixer-mute;
     in-out property <string> t-mixer-solo;
     in-out property <string> t-mixer-pan;
+    in-out property <string> t-mixer-gain;
     in-out property <string> t-loudness-title;
     in-out property <string> t-loudness-momentary;
     in-out property <string> t-loudness-integrated;
@@ -128,6 +129,12 @@ export component MixerPane inherits Panel {
                             on-color: Theme.solo-on;
                             clicked => { root.mixer-toggle-solo(strip.track-index); }
                         }
+                    }
+                    Text {
+                        text: root.t-mixer-gain;
+                        color: Theme.text-faint;
+                        font-size: Theme.font-caption;
+                        horizontal-alignment: center;
                     }
                     HorizontalLayout {
                         alignment: center;

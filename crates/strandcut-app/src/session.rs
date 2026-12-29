@@ -3657,6 +3657,59 @@ mod tests {
     }
 
     #[test]
+    fn legacy_color_effects_stay_adjustable_after_browser_removal() {
+        // Single-entry #14 compatibility: a project saved
+        // when the effects browser still offered color
+        // entries carries brightness/grade in the clip
+        // chain. The browser no longer offers them, but
+        // loading must not drop them and the inspector
+        // chain operations (adjust / toggle / remove, the
+        // session methods behind its callbacks) must keep
+        // working on them.
+        let mut session = session_with_clips();
+        {
+            let clip = &mut session.editor.project.timelines[0].tracks[0].clips[0];
+            let mut brightness = Effect::new(EffectKind::Brightness);
+            brightness.set_param(0, 0.2);
+            let mut grade = Effect::new(EffectKind::Grade);
+            grade.set_param(0, 0.5); // exposure EV
+            grade.set_param(1, 0.25); // contrast
+            clip.p1.effects = vec![brightness, grade];
+        }
+        // Round-trip through project JSON, as opening the
+        // old file would.
+        let json = serde_json::to_string(&session.editor.project).unwrap();
+        assert!(json.contains("\"brightness\""));
+        assert!(json.contains("\"grade\""));
+        let loaded: Project = serde_json::from_str(&json).unwrap();
+        session.editor.project = loaded;
+        session.selected_clip = Some(100);
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.p1.effects.len(), 2);
+        assert_eq!(clip.p1.effects[0].kind, EffectKind::Brightness);
+        assert!((clip.p1.effects[0].param(0) - 0.2).abs() < 1e-9);
+        assert_eq!(clip.p1.effects[1].kind, EffectKind::Grade);
+        assert!((clip.p1.effects[1].param(1) - 0.25).abs() < 1e-9);
+        // Inspector chain: adjust a parameter, toggle
+        // enabled, remove — none of it silently dropped.
+        assert!(session.set_effect_param(0, 0, -0.3).unwrap());
+        assert!(session.set_effect_param(1, 8, 0.4).unwrap()); // saturation
+        assert!(session.set_effect(0, None, Some(false)).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert!((clip.p1.effects[0].param(0) + 0.3).abs() < 1e-9);
+        assert!(!clip.p1.effects[0].enabled);
+        assert!((clip.p1.effects[1].param(8) - 0.4).abs() < 1e-9);
+        assert!(session.remove_effect(1).unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.p1.effects.len(), 1);
+        assert_eq!(clip.p1.effects[0].kind, EffectKind::Brightness);
+        // Undo restores the removed grade effect.
+        assert!(session.undo().unwrap());
+        let (_, clip) = session.selected_clip().unwrap();
+        assert_eq!(clip.p1.effects.len(), 2);
+    }
+
+    #[test]
     fn library_items_and_append_media_clip() {
         let mut session = session_with_clips();
         let items = session.library_items();

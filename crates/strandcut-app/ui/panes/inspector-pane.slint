@@ -5,6 +5,35 @@ import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, SpinBox } fro
 import { IconButton, SliderRow, Panel } from "../components/widgets.slint";
 import { EffectRowView } from "../types.slint";
 
+// One inspector section text tab (single-entry #13: the
+// section switcher moved here from the editing tray; text
+// tabs, selected = brand-primary background like the library
+// category tabs).
+component SectionTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: 24px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-s;
+    background: root.selected ? Theme.primary
+        : touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+    accessible-role: button;
+    accessible-label: root.label;
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-caption;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component InspectorPane inherits Panel {
     // Definition-table generated rows (header + params).
     in-out property <[EffectRowView]> effect-rows;
@@ -21,10 +50,12 @@ export component InspectorPane inherits Panel {
     in-out property <float> bezier-y2: 1;
     in-out property <string> bezier-path: "M 0 100 L 100 0";
     // Context section: 0 basic, 1 speed, 2 keyframes,
-    // 3 transition, 4 effects, 5 text. Set from the editing
-    // tray / library categories; default basic.
+    // 3 transition, 4 effects, 5 text. Switched by the text
+    // tabs in this pane's header; library actions and
+    // workspace defaults may also preset it.
     in-out property <int> section;
     in-out property <string> t-basic;
+    in-out property <string> t-text;
     in-out property <string> selected-label;
     in-out property <bool> title-editor-visible;
     in-out property <bool> title-editor-is-subtitle;
@@ -92,6 +123,7 @@ export component InspectorPane inherits Panel {
     in-out property <string> t-bezier-hint;
     in-out property <string> t-inspector;
     in-out property <string> t-inspector-empty;
+    callback select-section(int);
     callback set-opacity(float);
     callback set-property(int, float);
     callback add-keyframe(int);
@@ -136,17 +168,23 @@ export component InspectorPane inherits Panel {
             font-size: 12px;
             wrap: word-wrap;
         }
-        Text {
-            text: root.section == 1 ? root.t-speed
-                : root.section == 2 ? root.t-keyframes
-                : root.section == 3 ? root.t-transition
-                : root.section == 4 ? root.t-effects
-                : root.section == 5 ? (root.title-editor-is-subtitle
-                    ? root.t-subtitle-label : root.t-title-label)
-                : root.t-basic;
-            color: Theme.accent-light;
-            font-size: 12px;
-            font-weight: 700;
+        // Section text tabs, two rows of three so the English
+        // labels (Keyframes/Transition) stay readable at the
+        // default pane width.
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                SectionTab { label: root.t-basic; selected: root.section == 0; clicked => { root.select-section(0); } }
+                SectionTab { label: root.t-speed; selected: root.section == 1; clicked => { root.select-section(1); } }
+                SectionTab { label: root.t-keyframes; selected: root.section == 2; clicked => { root.select-section(2); } }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                SectionTab { label: root.t-transition; selected: root.section == 3; clicked => { root.select-section(3); } }
+                SectionTab { label: root.t-effects; selected: root.section == 4; clicked => { root.select-section(4); } }
+                SectionTab { label: root.t-text; selected: root.section == 5; clicked => { root.select-section(5); } }
+            }
         }
         if !root.p1-visible && !root.title-editor-visible: Text {
             text: root.t-inspector-empty;

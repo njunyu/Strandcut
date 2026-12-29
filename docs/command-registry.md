@@ -111,3 +111,124 @@ Windows 上经 DWM 把原生 caption/边框/文字色染成同色
 一体。**Windows 真机标题栏效果未验证**（本机为 Linux
 Xvfb 截图验证顶栏单名称；DWM 代码仅编译级核对，
 待 Windows 重打包真机复测）。
+
+## 入口归属表（单一入口，2026-12-29 批4 落表）
+
+每条命令只有一个规范归属地（canonical home），方案与
+裁决见 docs/single-entry-plan.md。快捷键是系统层入口、
+MCP 是独立界面，均不计入 GUI 入口数；下表「唯一 GUI
+入口」只列按钮/控件所在处。「键盘」= 无按钮、只有
+快捷键；「无 GUI」= 只有 MCP（或列表呈现本身）。
+新增 GUI 入口先查本表：同动作已有归属地的，不再加
+第二个按钮。守卫：`scripts/check-single-entry.sh` 与
+`crates/strandcut-app/tests/single_entry_guard.rs`（CI
+随 cargo test 跑）——同一回调在 ui/ 多个文件绑定即
+报错，白名单仅 app.slint 转发层与表中注明的不同
+页面/不同对象/导航预置；本表覆盖全部注册表命令 id
+亦由该测试断言，注册表加命令必须同步加行。
+
+| 命令 | 唯一 GUI 入口 |
+|---|---|
+| `file.new` | 编辑器顶栏新建；首页左栏新建（不同页面） |
+| `file.open` | 编辑器顶栏打开；首页左栏打开（不同页面） |
+| `file.save` | 顶栏保存 |
+| `file.home` | 顶栏首页图标 |
+| `file.import_media` | 左栏媒体/音频分类导入按钮（分类感知，同一归属地） |
+| `file.export_video` | 顶栏导出（开导出面板，参数与确认在面板内） |
+| `file.canvas` | 顶栏画布设置（项目属性；导出分辨率在导出面板，含「跟随画布」） |
+| `app.settings` | 编辑器顶栏设置；首页左栏设置（不同页面） |
+| `app.language` | 设置 > 通用（顶栏语言菜单已删） |
+| `edit.undo` | 编辑条撤销 |
+| `edit.redo` | 编辑条重做 |
+| `edit.split` | 编辑条分割 |
+| `edit.delete` | 编辑条删除 |
+| `edit.ripple_delete` | 编辑条波纹删除 |
+| `edit.add_title` | 左栏文本分类 |
+| `edit.add_subtitle` | 左栏字幕分类 |
+| `edit.import_subtitles` | 左栏字幕分类 |
+| `edit.export_subtitles` | 左栏字幕分类 |
+| `edit.cancel` | 键盘 Esc（关面板/取消拖拽，系统层） |
+| `edit.ripple_trim_head` | 键盘 Q |
+| `edit.ripple_trim_tail` | 键盘 W |
+| `edit.nudge_left` | 键盘 , |
+| `edit.nudge_right` | 键盘 . |
+| `edit.insert` | 源监视器插入按钮 |
+| `edit.overwrite` | 源监视器覆盖按钮 |
+| `edit.lift` | 键盘 ; |
+| `edit.extract` | 键盘 ' |
+| `edit.mark_in` | 键盘 Shift+I（节目入点，无按钮） |
+| `edit.mark_out` | 键盘 Shift+O（节目出点，无按钮） |
+| `edit.clear_marks` | 键盘 Ctrl+Shift+O |
+| `source.mark_in` | 源监视器入点按钮 |
+| `source.mark_out` | 源监视器出点按钮 |
+| `source.clear_marks` | 源监视器清除标记按钮 |
+| `source.play_pause` | 源监视器播放（tooltip「源播放 (Shift+Space)」） |
+| `source.append` | 源监视器追加按钮 |
+| `source.patch_video` | 源监视器视频目标轨道切换 |
+| `source.patch_audio` | 源监视器音频目标轨道切换 |
+| `tool.selection` | 编辑条工具组 |
+| `tool.roll` | 编辑条工具组 |
+| `tool.slip` | 编辑条工具组 |
+| `tool.slide` | 编辑条工具组 |
+| `tool.rate_stretch` | 编辑条工具组 |
+| `track.toggle_lock` | 轨道头锁定 |
+| `track.toggle_sync_lock` | 轨道头 sync-lock |
+| `playback.play_pause` | 节目监视器播放（tooltip「节目播放 (Space)」） |
+| `playback.shuttle_reverse` | 键盘 J |
+| `playback.shuttle_stop` | 键盘 K |
+| `playback.shuttle_forward` | 键盘 L |
+| `playback.jump_start` | 节目监视器跳首 |
+| `playback.jump_end` | 节目监视器跳尾 |
+| `marker.add` | 标记面板添加（编辑条标记图标只开面板） |
+| `marker.next` | 标记面板下一个 |
+| `marker.prev` | 标记面板上一个 |
+| `marker.list` | 编辑条标记图标 |
+| `marker.update` | 标记面板应用 |
+| `marker.delete` | 标记面板删除 |
+| `history.panel` | 编辑条历史图标 |
+| `view.toggle_snap` | 编辑条磁铁（设置页吸附行已删） |
+| `view.zoom_in` | 编辑条右端缩放组 |
+| `view.zoom_out` | 编辑条右端缩放组 |
+| `view.fit` | 编辑条右端缩放组 |
+| `workspace.editing` | 顶栏工作区页签 |
+| `workspace.assembly` | 顶栏工作区页签 |
+| `workspace.color` | 顶栏工作区页签 |
+| `workspace.effects` | 顶栏工作区页签 |
+| `workspace.audio` | 顶栏工作区页签 |
+| `workspace.subtitles` | 顶栏工作区页签 |
+| `project.info` | 无 GUI（MCP） |
+| `media.list` | 无 GUI 按钮（左栏素材列表即呈现；MCP 查询） |
+| `media.add_clip` | 左栏素材行添加 |
+| `timeline.snapshot` | 无 GUI（MCP） |
+| `track.add` | 无 GUI 按钮（MCP） |
+| `clip.move` | 时间线拖拽片段 |
+| `clip.trim` | 时间线拖拽片段边缘（工具组决定模式） |
+| `clip.set_opacity` | 属性基本分区不透明度 |
+| `clip.set_speed` | 属性变速分区 |
+| `text.update` | 属性文本分区（标题/字幕文本与样式） |
+| `ai.models_status` | 设置模型分类卡片状态（下载/删除同处） |
+| `ai.auto_captions` | 左栏字幕分类自动字幕（开 AI 面板执行） |
+| `ai.tts_voiceover` | 左栏音频分类 AI 配音 |
+| `ai.denoise_clip` | 左栏音频分类 AI 降噪 |
+| `ai.remove_background` | 左栏效果分类 AI 抠图 |
+| `ai.upscale_clip` | 左栏效果分类 AI 超分 |
+| `ai.stabilize_clip` | 左栏效果分类视频稳定 |
+
+注册表外的 GUI 功能同样只有一个归属地：
+
+| 功能 | 唯一 GUI 入口 |
+|---|---|
+| 代理开关/缓存占用/清理 | 设置 > 通用（左栏媒体分类只读「代理：开/关」状态行） |
+| AI 模型下载/删除 | 设置模型分类卡片（AI 面板只给「去设置下载」导航） |
+| 转场类型/时长 | 属性转场分区（左栏转场分类已删） |
+| 效果添加 | 左栏效果浏览器（应用） |
+| 效果调参/启停/删除 | 属性效果链（调参，与添加分工） |
+| 基础调色 | 调色工作区六段（效果浏览器不再提供重叠的基础校正） |
+| 轨道静音/独奏/增益/声像 | 混音台（轨道头只留可见/锁定/sync-lock + 只读静音指示；推子标注「轨道增益」，与属性「片段音量」区分作用域） |
+| 属性分区切换 | 属性面板分区头（基本/变速/关键帧/转场/效果/文本文字页签；左栏添加动作只预置分区作导航） |
+| 左栏分类切换 | 左栏分类页签（媒体/音频/文本/字幕/效果） |
+| 源监视器开关 | 节目监视器标题行眼睛（源监视器 × 已删） |
+| 导出参数 | 导出面板（分辨率/帧率含「跟随画布」） |
+| 快捷键编辑 | 设置 > 快捷键 |
+| MCP HTTP 服务器 | 设置 > 自动化 |
+| 崩溃恢复 | 恢复横幅（首页/编辑器同一组件，当前页显示） |

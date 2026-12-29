@@ -19,7 +19,7 @@ export component AiToolPanel inherits Rectangle {
     in-out property <string> ai-tool-model-state;
     in-out property <string> ai-tool-progress;
     in-out property <string> ai-tool-start-label;
-    in-out property <string> t-ai-delete-model;
+    in-out property <string> t-ai-go-settings-download;
     in-out property <string> t-ai-tts;
     in-out property <string> t-ai-upscale;
     in-out property <string> t-ai-stabilize;
@@ -48,7 +48,10 @@ export component AiToolPanel inherits Rectangle {
     in-out property <string> t-ai-stabilize-hint;
     callback ai-tool-start();
     callback ai-tool-cancel();
-    callback ai-tool-delete-model();
+    // Navigation only (single-entry #9): model download/
+    // delete live in Settings; the panel keeps status.
+    // Stabilize (index 4) has no model and shows no jump.
+    callback ai-tool-open-model-settings();
     background: Theme.scrim;
     TouchArea {
         clicked => { root.ai-tool-panel-visible = false; }
@@ -278,9 +281,9 @@ export component AiToolPanel inherits Rectangle {
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
-                if root.ai-tool-model-ready && !root.ai-tool-busy: Button {
-                    text: root.t-ai-delete-model;
-                    clicked => { root.ai-tool-delete-model(); }
+                if !root.ai-tool-model-ready && !root.ai-tool-busy && root.ai-tool-index != 4: Button {
+                    text: root.t-ai-go-settings-download;
+                    clicked => { root.ai-tool-open-model-settings(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 StandardButton {

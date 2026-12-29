@@ -220,6 +220,18 @@ pub fn model_settings_category(category: usize) -> i32 {
     3 + category.min(MODEL_CATEGORY_ENHANCE) as i32
 }
 
+/// Settings-page category for an AI tool's model
+/// (single-entry #9 jump target): TTS (0) -> Voice,
+/// denoise/matte/upscale (1..3) -> Enhance. Stabilize (4)
+/// has no downloadable model, so it has no jump target.
+pub fn ai_tool_settings_category(tool: i32) -> Option<i32> {
+    match tool {
+        0 => Some(model_settings_category(MODEL_CATEGORY_VOICE)),
+        1..=3 => Some(model_settings_category(MODEL_CATEGORY_ENHANCE)),
+        _ => None,
+    }
+}
+
 /// Card category for a global model index, or `None` when
 /// the index is outside the 8-model catalog.
 pub fn model_card_category(global_index: usize) -> Option<usize> {
@@ -560,6 +572,23 @@ pub fn system_info_text(info: &SystemInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_tool_settings_category_jump_targets() {
+        // Single-entry #9: panel jump lands on the model
+        // category that owns the tool's model.
+        assert_eq!(ai_tool_settings_category(0), Some(4)); // voice
+        assert_eq!(ai_tool_settings_category(1), Some(5)); // enhance
+        assert_eq!(ai_tool_settings_category(2), Some(5));
+        assert_eq!(ai_tool_settings_category(3), Some(5));
+        assert_eq!(ai_tool_settings_category(4), None); // stabilize
+        assert_eq!(ai_tool_settings_category(99), None);
+        assert_eq!(
+            model_settings_category(MODEL_CATEGORY_TRANSCRIBER),
+            3,
+            "captions jump to transcriber"
+        );
+    }
 
     #[test]
     fn mcp_port_parsing_and_endpoint() {

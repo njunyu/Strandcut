@@ -37,7 +37,6 @@ export component SourceMonitor inherits VerticalLayout {
     in-out property <string> t-patch-video;
     in-out property <string> t-patch-audio;
     callback activate();
-    callback close();
     callback play-pause();
     callback scrub(float);
     callback mark-in();
@@ -66,12 +65,6 @@ export component SourceMonitor inherits VerticalLayout {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
-        }
-        IconButton {
-            icon: @image-url("../icons/x.svg");
-            label: "";
-            tooltip: root.title;
-            clicked => { root.close(); }
         }
     }
     Rectangle {

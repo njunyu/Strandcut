@@ -22,11 +22,13 @@ export component AiCaptionsPanel inherits Rectangle {
     in-out property <string> t-ai-scope;
     in-out property <string> t-ai-scope-timeline;
     in-out property <string> t-ai-scope-clip;
-    in-out property <string> t-ai-delete-model;
+    in-out property <string> t-ai-go-settings-download;
     callback ai-settings-changed(int, int, int);
     callback ai-start();
     callback ai-cancel();
-    callback ai-delete-model();
+    // Navigation only (single-entry #9): model download/
+    // delete live in Settings; the panel keeps status.
+    callback ai-open-model-settings();
     background: Theme.scrim;
     TouchArea {
         clicked => { root.ai-panel-visible = false; }
@@ -151,9 +153,9 @@ export component AiCaptionsPanel inherits Rectangle {
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
-                if root.ai-model-ready && !root.ai-busy: Button {
-                    text: root.t-ai-delete-model;
-                    clicked => { root.ai-delete-model(); }
+                if !root.ai-model-ready && !root.ai-busy: Button {
+                    text: root.t-ai-go-settings-download;
+                    clicked => { root.ai-open-model-settings(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 StandardButton {

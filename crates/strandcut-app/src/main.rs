@@ -1167,7 +1167,7 @@ fn refresh_ai_tool_panel(window: &MainWindow, st: &AppState) {
     window.set_ai_tool_title(i18n::tr(st.lang, title_key).into());
     // Stabilize has no downloadable model: the state line
     // reports vidstab availability instead, and the
-    // delete-model button stays hidden (ready = false).
+    // settings-download jump stays hidden (tool index 4).
     let Some(model) = ai_tool_model(tool) else {
         window.set_ai_tool_model_ready(false);
         let available = strandcut_ai::vidstab_available();
@@ -1876,7 +1876,7 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ai_scope(t(Key::AiScope));
     window.set_t_ai_scope_timeline(t(Key::AiScopeTimeline));
     window.set_t_ai_scope_clip(t(Key::AiScopeClip));
-    window.set_t_ai_delete_model(t(Key::AiDeleteModel));
+    window.set_t_ai_go_settings_download(t(Key::AiGoSettingsDownload));
     window.set_t_ai_tts(t(Key::AiTts));
     window.set_t_ai_denoise(t(Key::AiDenoise));
     window.set_t_ai_matte(t(Key::AiMatte));
@@ -1917,6 +1917,8 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_dismiss(t(Key::Dismiss));
     window.set_t_play(t(Key::Play));
     window.set_t_pause(t(Key::Pause));
+    window.set_t_source_play(t(Key::SourcePlay));
+    window.set_t_source_pause(t(Key::SourcePause));
     window.set_t_split(t(Key::Split));
     window.set_t_delete(t(Key::Delete));
     window.set_t_ripple_delete(t(Key::RippleDelete));
@@ -1930,14 +1932,12 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_cat_audio(t(Key::CatAudio));
     window.set_t_cat_text(t(Key::CatText));
     window.set_t_cat_subtitles(t(Key::CatSubtitles));
-    window.set_t_cat_transition(t(Key::CatTransition));
     window.set_t_cat_effects(t(Key::CatEffects));
     window.set_t_basic(t(Key::BasicProps));
     window.set_t_track_visible(t(Key::TrackVisible));
     window.set_t_track_muted(t(Key::TrackMuted));
     window.set_t_audio_empty(t(Key::AudioEmpty));
     window.set_t_text_hint(t(Key::TextHint));
-    window.set_t_transition_hint(t(Key::TransitionHint));
     window.set_t_effects_hint(t(Key::EffectsHint));
     window.set_t_settings_title(t(Key::Settings));
     window.set_t_set_general(t(Key::SetGeneral));
@@ -1969,7 +1969,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_set_open_config_folder(t(Key::SetOpenConfigFolder));
     window.set_t_set_sys_probe_note(t(Key::SetSysProbeNote));
     window.set_t_set_about(t(Key::SetAbout));
-    window.set_t_set_snap(t(Key::SetSnap));
     window.set_t_set_click_seek(t(Key::SetClickSeek));
     window.set_t_set_proxy(t(Key::SetProxy));
     window.set_t_set_log_level(t(Key::SetLogLevel));
@@ -2029,7 +2028,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_effect_chain_hint(t(Key::EffectChainHint));
     window.set_t_effect_search_hint(t(Key::EffectSearchHint));
     window.set_t_effect_cat_all(t(Key::EffectCatAll));
-    window.set_t_effect_cat_color(t(Key::EffectCatColor));
     window.set_t_effect_cat_creative(t(Key::EffectCatCreative));
     window.set_t_effect_cat_blur(t(Key::EffectCatBlur));
     window.set_t_effect_browser_empty(t(Key::EffectBrowserEmpty));
@@ -2061,6 +2059,7 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_mixer_mute(t(Key::MixerMute));
     window.set_t_mixer_solo(t(Key::MixerSolo));
     window.set_t_mixer_pan(t(Key::MixerPan));
+    window.set_t_mixer_gain(t(Key::MixerGain));
     window.set_t_loudness_title(t(Key::LoudnessTitle));
     window.set_t_loudness_momentary(t(Key::LoudnessMomentary));
     window.set_t_loudness_integrated(t(Key::LoudnessIntegrated));
@@ -2142,6 +2141,7 @@ fn apply_language(window: &MainWindow, st: &AppState) {
         )
         .into(),
     );
+    refresh_proxy_cache_label(window, st);
     window.set_t_sc_hint(t(Key::ScEditHint));
     window.set_t_sc_unbind(t(Key::ScUnbind));
     window.set_t_sc_capturing(t(Key::ScCapturing));
@@ -2268,7 +2268,10 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
     window.set_t_jump_start(tip("playback.jump_start"));
     window.set_t_jump_end(tip("playback.jump_end"));
     // Play/pause keep their state labels, with the registry
-    // shortcut appended.
+    // shortcut appended. Program and source are different
+    // objects with different keys (Space vs Shift+Space), so
+    // each monitor gets its own label + effective shortcut
+    // (single-entry plan: not a duplicate, label the object).
     let play_keys = st
         .keymap
         .effective("playback.play_pause")
@@ -2276,6 +2279,17 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
         .unwrap_or_default();
     window.set_t_play(format!("{}{play_keys}", i18n::tr(st.lang, Key::Play)).into());
     window.set_t_pause(format!("{}{play_keys}", i18n::tr(st.lang, Key::Pause)).into());
+    let source_play_keys = st
+        .keymap
+        .effective("source.play_pause")
+        .map(|shortcut| format!(" ({shortcut})"))
+        .unwrap_or_default();
+    window.set_t_source_play(
+        format!("{}{source_play_keys}", i18n::tr(st.lang, Key::SourcePlay)).into(),
+    );
+    window.set_t_source_pause(
+        format!("{}{source_play_keys}", i18n::tr(st.lang, Key::SourcePause)).into(),
+    );
 }
 
 /// Settings > Shortcuts rows from the registry + keymap.
@@ -4798,6 +4812,30 @@ fn enter_editor(window: &MainWindow, st: &mut AppState) {
     after_edit(window, st);
 }
 
+/// Proxy cache usage line for Settings > General
+/// (single-entry #8). Walks the cache dir, so callers are
+/// entry points (settings entry, language switch, after a
+/// clear), never the per-frame refresh.
+fn refresh_proxy_cache_label(window: &MainWindow, st: &AppState) {
+    let mb = st.proxies.cache_size_bytes() as f64 / 1_000_000.0;
+    window.set_proxy_cache_label(
+        i18n::trf(st.lang, Key::ProxyCacheUsage, &[&format!("{mb:.1}")]).into(),
+    );
+}
+
+/// Jump from an AI panel to the settings category owning
+/// its model (single-entry #9): navigation only, the
+/// download/delete actions live on the model cards. The
+/// panel closes; reopening it after the download refreshes
+/// its status line from disk.
+fn open_model_settings(window: &MainWindow, st: &mut AppState, category: i32) {
+    window.set_ai_panel_visible(false);
+    window.set_ai_tool_panel_visible(false);
+    st.settings_category = category.clamp(0, 8);
+    let _ = i18n::save_pref("settings_category", &st.settings_category.to_string());
+    enter_settings(window, st);
+}
+
 /// Enter the settings full page (page 2) from home or the
 /// editor, remembering where to return to. Playback pauses;
 /// the editor session state lives in Rust and is untouched.
@@ -4813,6 +4851,7 @@ fn enter_settings(window: &MainWindow, st: &mut AppState) {
     // its editing flag must not stay stuck and block keys.
     window.set_title_editing(false);
     window.set_settings_category(st.settings_category);
+    refresh_proxy_cache_label(window, st);
     refresh_model_cards(window, st);
     refresh_shortcut_rows(window, st);
     // Automation state + port field reset to the applied
@@ -5714,7 +5753,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         window.on_effect_category(move |category| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            st.effect_category = category.clamp(0, 3);
+            st.effect_category = category.clamp(0, 2);
             refresh_effect_browser(&window, &st);
         });
     }
@@ -6401,19 +6440,12 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     });
 
     on!(
-        on_ai_delete_model,
+        on_ai_open_model_settings,
         |window: &MainWindow, st: &mut AppState| {
-            let index = window.get_ai_model_index().clamp(0, 3) as usize;
-            let model = &strandcut_ai::SPEECH_MODELS[index];
-            match strandcut_ai::models_dir() {
-                Some(dir) => match strandcut_ai::delete_model(&dir, model) {
-                    Ok(()) => set_status(window, i18n::tr(st.lang, Key::AiModelDeleted)),
-                    Err(message) => set_status(window, message),
-                },
-                None => set_status(window, i18n::tr(st.lang, Key::AiEngineMissing)),
-            }
-            refresh_ai_panel(window, st);
-            refresh_model_cards(window, st);
+            let category = strandcut_app::settings::model_settings_category(
+                strandcut_app::settings::MODEL_CATEGORY_TRANSCRIBER,
+            );
+            open_model_settings(window, st, category);
         }
     );
 
@@ -6541,20 +6573,16 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     );
 
     on!(
-        on_ai_tool_delete_model,
+        on_ai_tool_open_model_settings,
         |window: &MainWindow, st: &mut AppState| {
-            let Some(model) = ai_tool_model(window.get_ai_tool_index()) else {
-                return; // stabilize has no model to delete
-            };
-            match strandcut_ai::models_dir() {
-                Some(dir) => match strandcut_ai::delete_ai_model(&dir, model) {
-                    Ok(()) => set_status(window, i18n::tr(st.lang, Key::AiModelDeleted)),
-                    Err(message) => set_status(window, message),
-                },
-                None => set_status(window, i18n::tr(st.lang, Key::AiSherpaMissing)),
+            // Stabilize has no model and shows no jump;
+            // guard anyway so a stale click cannot land
+            // on an unrelated category.
+            if let Some(category) =
+                strandcut_app::settings::ai_tool_settings_category(window.get_ai_tool_index())
+            {
+                open_model_settings(window, st, category);
             }
-            refresh_ai_tool_panel(window, st);
-            refresh_model_cards(window, st);
         }
     );
 
@@ -6900,36 +6928,6 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         }
     );
 
-    on!(on_toggle_proxy, |window: &MainWindow, st: &mut AppState| {
-        let enabled = !st.proxies.is_enabled();
-        st.proxies.set_enabled(enabled);
-        window.set_pref_proxy(enabled);
-        let _ = i18n::save_pref("proxy", if enabled { "1" } else { "0" });
-        if enabled {
-            request_proxies(st);
-        }
-        st.proxy_summary = String::new(); // force poll refresh
-        st.shown_frame = None;
-        st.frame_cache.clear();
-        #[cfg(feature = "libav")]
-        {
-            st.shown_libav_frame = None;
-        }
-        refresh(window, st);
-        update_preview(window, st);
-        set_status(
-            window,
-            i18n::tr(
-                st.lang,
-                if enabled {
-                    Key::ProxiesOnMsg
-                } else {
-                    Key::ProxiesOffMsg
-                },
-            ),
-        );
-    });
-
     on!(
         on_clear_proxies,
         |window: &MainWindow, st: &mut AppState| {
@@ -6942,7 +6940,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 st.shown_libav_frame = None;
             }
             refresh(window, st);
-            update_preview(window, st);
+            refresh_proxy_cache_label(window, st);
             set_status(
                 window,
                 i18n::trf(
@@ -7047,23 +7045,20 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         let _ = i18n::save_pref("snap", if st.snap_enabled { "1" } else { "0" });
     });
 
-    // Track-header eye / speaker toggles (undoable command).
-    for visible in [true, false] {
+    // Track-header eye toggle (undoable command). Mute
+    // toggling lives in the mixer only (single-entry #10);
+    // the track header shows a read-only muted indicator.
+    {
         let weak = window.as_weak();
         let state = state.clone();
-        let handler = move |index: i32| {
+        window.on_toggle_track_visible(move |index: i32| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            match st.session.toggle_track_flag(index.max(0) as usize, visible) {
+            match st.session.toggle_track_flag(index.max(0) as usize, true) {
                 Ok(()) => after_edit(&window, &mut st),
                 Err(message) => set_status(&window, i18n::localize_error(st.lang, &message)),
             }
-        };
-        if visible {
-            window.on_toggle_track_visible(handler);
-        } else {
-            window.on_toggle_track_muted(handler);
-        }
+        });
     }
 
     on!(
@@ -7305,27 +7300,50 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         window.on_set_pref_bool(move |key, value| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
+            // Keys: 0 click-seek, 1 proxy (snapping is
+            // toggled only from the editing tray).
             let name = match key {
                 0 => {
-                    st.snap_enabled = value;
-                    window.set_snap_enabled(value);
-                    "snap"
-                }
-                1 => {
                     st.click_seek = value;
                     "click_seek"
                 }
                 _ => {
+                    // The settings switch is the only proxy
+                    // toggle (single-entry #8); it carries
+                    // the full side effects the old library
+                    // button had: re-request on enable,
+                    // drop cached preview frames so the
+                    // editor re-decodes from the right
+                    // source on return.
                     st.proxies.set_enabled(value);
                     if value {
                         request_proxies(&mut st);
                     }
                     st.proxy_summary = String::new();
+                    st.shown_frame = None;
+                    st.frame_cache.clear();
+                    #[cfg(feature = "libav")]
+                    {
+                        st.shown_libav_frame = None;
+                    }
                     "proxy"
                 }
             };
             let _ = i18n::save_pref(name, if value { "1" } else { "0" });
             refresh(&window, &mut st);
+            if key != 0 {
+                set_status(
+                    &window,
+                    i18n::tr(
+                        st.lang,
+                        if value {
+                            Key::ProxiesOnMsg
+                        } else {
+                            Key::ProxiesOffMsg
+                        },
+                    ),
+                );
+            }
         });
     }
 
@@ -7733,7 +7751,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         window.on_library_category_changed(move |category| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            st.layout.active_mut().library_category = category.clamp(0, 5);
+            st.layout.active_mut().library_category = category.clamp(0, 4);
             persist_layout(&st);
             let _ = &window;
         });
