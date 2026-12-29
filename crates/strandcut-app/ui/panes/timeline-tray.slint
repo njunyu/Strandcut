@@ -202,6 +202,7 @@ export component TimelineTray inherits HorizontalLayout {
         icon: @image-url("../icons/magnet.svg");
         tooltip: root.t-snap;
         checked: root.snap-enabled;
+        toggle: true;
         clicked => { root.toggle-snap(); }
     }
     ToolButton {

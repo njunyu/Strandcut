@@ -21,15 +21,15 @@ WHITELIST = {
     # pane-local name, program vs source monitor
     "activate": {"panes/preview-pane.slint", "panes/source-monitor.slint"},
     # generic sub-component callback (buttons/rows)
+    # color/inspector/title-bar tabs moved to shared TabButton
+    # (component engineering batch), so their pane-local
+    # `clicked` bindings are gone.
     "clicked": {
         "components/widgets.slint",
-        "panes/color-pane.slint",
         "panes/home-pane.slint",
-        "panes/inspector-pane.slint",
         "panes/library-pane.slint",
         "panes/mixer-pane.slint",
         "panes/settings-page.slint",
-        "panes/title-bar.slint",
     },
     # shared RecoveryBanner forwarded by the home page
     "dismiss-recovery": {"panes/home-pane.slint", "panes/recovery-banner.slint"},

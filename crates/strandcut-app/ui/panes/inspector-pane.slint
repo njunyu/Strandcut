@@ -2,37 +2,8 @@
 // editor, opacity, speed, keyframes, transition, effects).
 import { Theme } from "../theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
-import { IconButton, SliderRow, Panel } from "../components/widgets.slint";
+import { IconButton, SliderRow, Panel, TabButton } from "../components/widgets.slint";
 import { EffectRowView } from "../types.slint";
-
-// One inspector section text tab (single-entry #13: the
-// section switcher moved here from the editing tray; text
-// tabs, selected = brand-primary background like the library
-// category tabs).
-component SectionTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    callback clicked();
-    height: 24px;
-    horizontal-stretch: 1;
-    border-radius: Theme.radius-s;
-    background: root.selected ? Theme.primary
-        : touch.has-hover ? Theme.bg-hover : Theme.bg-button;
-    accessible-role: button;
-    accessible-label: root.label;
-    Text {
-        text: root.label;
-        color: root.selected ? Theme.text-primary : Theme.text-secondary;
-        font-size: Theme.font-caption;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
 
 export component InspectorPane inherits Panel {
     // Definition-table generated rows (header + params).
@@ -139,7 +110,7 @@ export component InspectorPane inherits Panel {
     callback set-speed(float);
     callback apply-title(string, int, int, int);
     background: Theme.bg-pane;
-    border-radius: 6px;
+    border-radius: Theme.radius-m;
     VerticalLayout {
         padding: 8px;
         spacing: 6px;
@@ -157,7 +128,7 @@ export component InspectorPane inherits Panel {
             Text {
                 text: root.t-inspector;
                 color: Theme.text-primary;
-                font-size: 13px;
+                font-size: Theme.font-body;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -165,7 +136,7 @@ export component InspectorPane inherits Panel {
         Text {
             text: root.selected-label;
             color: Theme.text-dim;
-            font-size: 12px;
+            font-size: Theme.font-small;
             wrap: word-wrap;
         }
         // Section text tabs, two rows of three so the English
@@ -175,21 +146,21 @@ export component InspectorPane inherits Panel {
             spacing: 4px;
             HorizontalLayout {
                 spacing: 4px;
-                SectionTab { label: root.t-basic; selected: root.section == 0; clicked => { root.select-section(0); } }
-                SectionTab { label: root.t-speed; selected: root.section == 1; clicked => { root.select-section(1); } }
-                SectionTab { label: root.t-keyframes; selected: root.section == 2; clicked => { root.select-section(2); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-basic; selected: root.section == 0; clicked => { root.select-section(0); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-speed; selected: root.section == 1; clicked => { root.select-section(1); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-keyframes; selected: root.section == 2; clicked => { root.select-section(2); } }
             }
             HorizontalLayout {
                 spacing: 4px;
-                SectionTab { label: root.t-transition; selected: root.section == 3; clicked => { root.select-section(3); } }
-                SectionTab { label: root.t-effects; selected: root.section == 4; clicked => { root.select-section(4); } }
-                SectionTab { label: root.t-text; selected: root.section == 5; clicked => { root.select-section(5); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-transition; selected: root.section == 3; clicked => { root.select-section(3); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-effects; selected: root.section == 4; clicked => { root.select-section(4); } }
+                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-text; selected: root.section == 5; clicked => { root.select-section(5); } }
             }
         }
         if !root.p1-visible && !root.title-editor-visible: Text {
             text: root.t-inspector-empty;
             color: Theme.text-faint;
-            font-size: 12px;
+            font-size: Theme.font-small;
             wrap: word-wrap;
         }
         ScrollView {
@@ -208,7 +179,7 @@ export component InspectorPane inherits Panel {
                         text: root.title-editor-is-subtitle
                             ? root.t-subtitle-label : root.t-title-label;
                         color: Theme.text-secondary;
-                        font-size: 12px;
+                        font-size: Theme.font-small;
                     }
                     title-input := LineEdit {
                         text <=> root.title-text;
@@ -294,7 +265,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-speed;
                             color: Theme.text-primary;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             font-weight: 700;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -302,7 +273,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.speed-value.to-fixed(2) + "x";
                             color: Theme.text-secondary;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             vertical-alignment: center;
                         }
                     }
@@ -334,7 +305,7 @@ export component InspectorPane inherits Panel {
                     Text {
                         text: root.t-speed-note;
                         color: Theme.text-muted;
-                        font-size: 11px;
+                        font-size: Theme.font-caption;
                         wrap: word-wrap;
                     }
                 }
@@ -357,7 +328,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-keyframes;
                             color: Theme.text-primary;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
@@ -388,12 +359,12 @@ export component InspectorPane inherits Panel {
                     if root.section == 2: Text {
                         text: root.t-easing-label;
                         color: Theme.text-secondary;
-                        font-size: 12px;
+                        font-size: Theme.font-small;
                     }
                     if root.section == 2 && !root.has-keyframe-easing: Text {
                         text: root.t-easing-no-keyframe;
                         color: Theme.text-faint;
-                        font-size: 11px;
+                        font-size: Theme.font-caption;
                         wrap: word-wrap;
                     }
                     if root.section == 2: ComboBox {
@@ -440,7 +411,7 @@ export component InspectorPane inherits Panel {
                                 y: (1 - max(0, min(1, root.bezier-y1))) * bezier-editor.height - 6px;
                                 width: 12px;
                                 height: 12px;
-                                border-radius: 6px;
+                                border-radius: Theme.radius-m;
                                 background: Theme.curve-red;
                                 border-width: 1px;
                                 border-color: Theme.bg-window;
@@ -459,7 +430,7 @@ export component InspectorPane inherits Panel {
                                 y: (1 - max(0, min(1, root.bezier-y2))) * bezier-editor.height - 6px;
                                 width: 12px;
                                 height: 12px;
-                                border-radius: 6px;
+                                border-radius: Theme.radius-m;
                                 background: Theme.curve-blue;
                                 border-width: 1px;
                                 border-color: Theme.bg-window;
@@ -476,7 +447,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-bezier-hint;
                             color: Theme.text-faint;
-                            font-size: 11px;
+                            font-size: Theme.font-caption;
                             wrap: word-wrap;
                         }
                     }
@@ -515,8 +486,8 @@ export component InspectorPane inherits Panel {
                                 colorize: Theme.text-secondary;
                             }
                         }
-                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: 12px; horizontal-stretch: 1; }
-                        Text { text: round(root.volume-value * 100) + "%"; color: Theme.text-secondary; font-size: 12px; }
+                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: Theme.font-small; horizontal-stretch: 1; }
+                        Text { text: round(root.volume-value * 100) + "%"; color: Theme.text-secondary; font-size: Theme.font-small; }
                     }
                     if root.section == 0: Slider {
                         minimum: 0;
@@ -543,7 +514,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-transition;
                             color: Theme.text-primary;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
@@ -594,7 +565,7 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-effects;
                             color: Theme.text-primary;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
@@ -602,7 +573,7 @@ export component InspectorPane inherits Panel {
                     Text {
                         text: root.t-effect-chain-hint;
                         color: Theme.text-faint;
-                        font-size: 11px;
+                        font-size: Theme.font-caption;
                         wrap: word-wrap;
                     }
                     // Generated rows: header (enable + remove)

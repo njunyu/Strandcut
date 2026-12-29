@@ -39,7 +39,7 @@ export component AiCaptionsPanel inherits Rectangle {
         width: 520px;
         height: 420px;
         background: Theme.bg-panel;
-        border-radius: 8px;
+        border-radius: Theme.radius-l;
         border-width: 1px;
         border-color: Theme.border;
         TouchArea { }
@@ -57,7 +57,7 @@ export component AiCaptionsPanel inherits Rectangle {
                 Text {
                     text: root.t-ai-captions-title;
                     color: Theme.text-primary;
-                    font-size: 17px;
+                    font-size: Theme.font-heading;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -140,13 +140,13 @@ export component AiCaptionsPanel inherits Rectangle {
             Text {
                 text: root.ai-model-state;
                 color: Theme.accent-warn;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 wrap: word-wrap;
             }
             if root.ai-progress != "": Text {
                 text: root.ai-progress;
                 color: Theme.accent-light;
-                font-size: 13px;
+                font-size: Theme.font-body;
                 wrap: word-wrap;
             }
             if root.ai-busy: ProgressIndicator { indeterminate: true; }

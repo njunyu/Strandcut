@@ -16,9 +16,16 @@ component ToggleButton inherits Rectangle {
     width: 24px;
     height: 22px;
     border-radius: Theme.radius-s;
-    background: root.on ? root.on-color : Theme.bg-button;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.accent-light;
+    background: root.on ? root.on-color
+        : touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-hover : Theme.bg-button;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
     Text {
         text: root.label;
         color: root.on ? Theme.bg-window : Theme.text-secondary;
@@ -27,9 +34,20 @@ component ToggleButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    TouchArea {
+    touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
     }
 }
 

@@ -9,34 +9,8 @@
 // the same apply_effects path in preview and export.
 import { Theme } from "../theme.slint";
 import { Button, CheckBox, ScrollView } from "std-widgets.slint";
-import { IconButton, Panel, SliderRow } from "../components/widgets.slint";
+import { IconButton, Panel, SliderRow, TabButton } from "../components/widgets.slint";
 import { ColorRowView, CurvePointView } from "../types.slint";
-
-// One channel chip (Master / R / G / B).
-component ChannelChip inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    in property <color> chip-color;
-    callback clicked();
-    height: 22px;
-    horizontal-stretch: 1;
-    border-radius: Theme.radius-s;
-    background: root.selected ? Theme.primary : Theme.bg-button;
-    accessible-role: button;
-    accessible-label: root.label;
-    Text {
-        text: root.label;
-        color: root.selected ? Theme.text-primary : root.chip-color;
-        font-size: Theme.font-small;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
 
 export component ColorPane inherits Panel {
     in-out property <[ColorRowView]> rows;
@@ -189,27 +163,51 @@ export component ColorPane inherits Panel {
                         spacing: 4px;
                         HorizontalLayout {
                             spacing: 4px;
-                            ChannelChip {
+                            TabButton {
+                                height: 22px;
+                                horizontal-stretch: 1;
+                                radius: Theme.radius-s;
+                                rest-background: Theme.bg-button;
+                                font-size: Theme.font-small;
+                                font-weight: 700;
                                 label: root.t-curve-master;
-                                chip-color: Theme.curve-master;
+                                text-color: Theme.curve-master;
                                 selected: root.curve-channel == 0;
                                 clicked => { root.curve-channel-changed(0); }
                             }
-                            ChannelChip {
+                            TabButton {
+                                height: 22px;
+                                horizontal-stretch: 1;
+                                radius: Theme.radius-s;
+                                rest-background: Theme.bg-button;
+                                font-size: Theme.font-small;
+                                font-weight: 700;
                                 label: root.t-curve-red;
-                                chip-color: Theme.curve-red;
+                                text-color: Theme.curve-red;
                                 selected: root.curve-channel == 1;
                                 clicked => { root.curve-channel-changed(1); }
                             }
-                            ChannelChip {
+                            TabButton {
+                                height: 22px;
+                                horizontal-stretch: 1;
+                                radius: Theme.radius-s;
+                                rest-background: Theme.bg-button;
+                                font-size: Theme.font-small;
+                                font-weight: 700;
                                 label: root.t-curve-green;
-                                chip-color: Theme.curve-green;
+                                text-color: Theme.curve-green;
                                 selected: root.curve-channel == 2;
                                 clicked => { root.curve-channel-changed(2); }
                             }
-                            ChannelChip {
+                            TabButton {
+                                height: 22px;
+                                horizontal-stretch: 1;
+                                radius: Theme.radius-s;
+                                rest-background: Theme.bg-button;
+                                font-size: Theme.font-small;
+                                font-weight: 700;
                                 label: root.t-curve-blue;
-                                chip-color: Theme.curve-blue;
+                                text-color: Theme.curve-blue;
                                 selected: root.curve-channel == 3;
                                 clicked => { root.curve-channel-changed(3); }
                             }
@@ -274,7 +272,7 @@ export component ColorPane inherits Panel {
                                 y: (1 - point.y) * editor.height - 6px;
                                 width: 12px;
                                 height: 12px;
-                                border-radius: 6px;
+                                border-radius: Theme.radius-m;
                                 background: point.selected ? Theme.accent-warn
                                     : root.curve-channel == 1 ? Theme.curve-red
                                     : root.curve-channel == 2 ? Theme.curve-green

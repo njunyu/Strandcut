@@ -2108,6 +2108,8 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_export(t(Key::Export));
     window.set_t_exporting(t(Key::Exporting));
     window.set_t_media_library(t(Key::MediaLibrary));
+    window.set_t_resize_library(t(Key::ResizeLibraryPane));
+    window.set_t_resize_inspector(t(Key::ResizeInspectorPane));
     window.set_t_inspector(t(Key::Inspector));
     window.set_t_library_empty(t(Key::LibraryEmpty));
     window.set_t_library_hint(t(Key::LibraryHint));
@@ -3202,7 +3204,8 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     let assets: Vec<AssetView> = session
         .library_items()
         .into_iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let detail = match (item.width, item.height, item.duration_secs) {
                 (Some(w), Some(h), Some(d)) => {
                     format!("{w}×{h} · {}", geometry::format_clock(d))
@@ -3219,10 +3222,15 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                     MediaKind::Audio => 1,
                     MediaKind::Image => 2,
                 },
+                index: i32::try_from(index).unwrap_or(-1),
             }
         })
         .collect();
-    window.set_audio_count(assets.iter().filter(|a| a.kind == 1).count() as i32);
+    // Audio category binds this filtered model (rows keep
+    // their library index); the ListView cannot zero-height
+    // hide non-audio rows (component plan batch 2).
+    let audio_assets: Vec<AssetView> = assets.iter().filter(|a| a.kind == 1).cloned().collect();
+    window.set_audio_assets(ModelRc::new(VecModel::from(audio_assets)));
     window.set_assets(ModelRc::new(VecModel::from(assets)));
     window.set_clips(ModelRc::new(VecModel::from(clips)));
     window.set_thumbs(ModelRc::new(VecModel::from(thumbs)));

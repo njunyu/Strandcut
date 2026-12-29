@@ -18,9 +18,13 @@ component LinkRow inherits Rectangle {
     callback clicked();
     height: Theme.button-height;
     border-radius: Theme.radius-m;
-    background: touch.has-hover ? Theme.bg-hover : transparent;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.accent-light;
+    background: touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
     Text {
         x: Theme.space-m;
         width: parent.width - 2 * Theme.space-m;
@@ -34,6 +38,17 @@ component LinkRow inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
     }
 }
 
@@ -49,7 +64,8 @@ component ProjectCard inherits Rectangle {
     width: 264px;
     height: 202px;
     border-radius: Theme.radius-l;
-    background: touch.has-hover && !root.card.missing
+    background: touch.pressed && !root.card.missing ? Theme.bg-pressed
+        : touch.has-hover && !root.card.missing
         ? Theme.bg-hover : Theme.bg-panel;
     border-width: 1px;
     border-color: Theme.border;

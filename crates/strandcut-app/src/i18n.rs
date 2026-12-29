@@ -592,6 +592,8 @@ string_table! {
     ZoomOut => "Zoom out", "缩小";
     // Layout panes (library / preview / inspector / timeline)
     MediaLibrary => "Media library", "素材库";
+    ResizeLibraryPane => "Resize library pane", "调整素材库面板宽度";
+    ResizeInspectorPane => "Resize inspector pane", "调整属性面板宽度";
     Inspector => "Inspector", "属性";
     LibraryEmpty => "No media yet. Import a file to start.", "暂无素材，导入文件开始剪辑。";
     LibraryHint => "Click an item to load it in the Source monitor.", "点击素材将其载入源监视器。";

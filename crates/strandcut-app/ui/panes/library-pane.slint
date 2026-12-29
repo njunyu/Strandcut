@@ -6,41 +6,27 @@
 // library category (single-entry #6): type + duration live in
 // the inspector's transition section. The effects category acts
 // on the selected clip and opens the matching inspector
-// section. The body scrolls as one column so entries never
-// inflate the window minimum height.
+// section.
+//
+// Media/audio categories (component plan batch 2): the asset
+// rows are a virtualized ListView — only visible rows are
+// instantiated, so a multi-thousand-item library scrolls and
+// opens like a small one (measured in
+// docs/component-engineering.md). The audio category binds a
+// Rust-filtered model (`audio-assets`, each row carrying its
+// library `index`) instead of zero-height hiding, which
+// ListView's height estimation cannot do. Import button and
+// the hint/proxy/AI footer stay pinned outside the list.
+// Text/subtitles/effects keep the plain ScrollView column:
+// their row counts are bounded by construction.
 import { Theme } from "../theme.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
-import { IconButton, Panel } from "../components/widgets.slint";
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { IconButton, Panel, TabButton } from "../components/widgets.slint";
 import { AssetView, BrowserRowView } from "../types.slint";
 
-// One effects-browser category chip (All/Creative/Blur;
-// color effects live in the Color workspace, #14).
-component BrowserChip inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    callback clicked();
-    height: 22px;
-    horizontal-stretch: 1;
-    border-radius: Theme.radius-s;
-    background: root.selected ? Theme.primary : Theme.bg-button;
-    accessible-role: button;
-    accessible-label: root.label;
-    Text {
-        text: root.label;
-        color: root.selected ? Theme.text-primary : Theme.text-secondary;
-        font-size: Theme.font-caption;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
 // One category tab: icon over label, flat until selected
-// (brand-primary background), hover wash.
+// (brand-primary background), hover wash, pressed state,
+// Tab-reachable with a focus ring (click never steals focus).
 component CategoryTab inherits Rectangle {
     in property <image> icon;
     in property <string> label;
@@ -49,10 +35,17 @@ component CategoryTab inherits Rectangle {
     width: 34px;
     height: 46px;
     border-radius: Theme.radius-m;
-    background: root.selected ? Theme.primary
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.accent-light;
+    background: root.selected
+        ? (touch.pressed ? Theme.primary-pressed
+            : touch.has-hover ? Theme.primary-hover : Theme.primary)
+        : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? Theme.bg-hover : transparent;
-    accessible-role: button;
+    accessible-role: tab;
     accessible-label: root.label;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
     VerticalLayout {
         alignment: center;
         spacing: 2px;
@@ -76,11 +69,75 @@ component CategoryTab inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// One asset row in the virtualized list. Fixed height
+// (38px card + 4px gap) so ListView height estimation is
+// exact. Click loads the asset into the Source monitor.
+component AssetRow inherits Rectangle {
+    in property <AssetView> asset;
+    callback clicked();
+    height: 42px;
+    Rectangle {
+        height: 38px;
+        border-radius: 5px;
+        background: touch.pressed ? Theme.bg-pressed
+            : touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+        accessible-role: button;
+        accessible-label: root.asset.name;
+        accessible-action-default => { root.clicked(); }
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.asset.kind == 1 ? @image-url("../icons/audio-lines.svg")
+                        : root.asset.kind == 2 ? @image-url("../icons/image.svg")
+                        : @image-url("../icons/video.svg");
+                    width: Theme.icon-l;
+                    height: Theme.icon-l;
+                    colorize: Theme.accent-light;
+                }
+            }
+            VerticalLayout {
+                spacing: 1px;
+                Text { text: root.asset.name; color: Theme.text-primary; font-size: Theme.font-small; overflow: elide; }
+                Text { text: root.asset.detail; color: Theme.text-dim; font-size: Theme.font-caption; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../icons/plus.svg");
+                    width: Theme.icon-s;
+                    height: Theme.icon-s;
+                    colorize: Theme.text-muted;
+                }
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
 }
 
 export component LibraryPane inherits Panel {
     in-out property <[AssetView]> assets;
-    in-out property <int> audio-count;
+    // Audio-only view of `assets` (kind == 1), filtered in
+    // Rust; rows keep their library index for add-media-clip.
+    in-out property <[AssetView]> audio-assets;
     in-out property <string> proxy-label;
     // 0 media, 1 audio, 2 text, 3 subtitles, 4 effects.
     // Controlled by the workspace layout state in Rust
@@ -139,7 +196,7 @@ export component LibraryPane inherits Panel {
     // Definition-table index of the clicked effect.
     callback browser-apply(int);
     background: Theme.bg-pane;
-    border-radius: 6px;
+    border-radius: Theme.radius-m;
     VerticalLayout {
         padding: 8px;
         spacing: 6px;
@@ -151,7 +208,66 @@ export component LibraryPane inherits Panel {
             CategoryTab { icon: @image-url("../icons/captions.svg"); label: root.t-cat-subtitles; selected: root.category == 3; clicked => { root.category = 3; root.category-changed(3); } }
             CategoryTab { icon: @image-url("../icons/sparkles.svg"); label: root.t-cat-effects; selected: root.category == 4; clicked => { root.category = 4; root.category-changed(4); } }
         }
-        scroll := ScrollView {
+        // Media / audio: pinned import, virtualized rows,
+        // pinned footer. The list only stretches when it has
+        // rows, so the empty state keeps the footer directly
+        // under the empty text (visual baseline unchanged).
+        if root.category <= 1: IconButton {
+            icon: @image-url("../icons/import.svg");
+            label: root.t-import-media;
+            tooltip: root.t-import-media-tip;
+            btn-width: root.width - 16px;
+            clicked => { root.import-media(); }
+        }
+        if root.category == 0 && root.assets.length == 0: Text {
+            text: root.t-library-empty;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.category == 1 && root.audio-assets.length == 0: Text {
+            text: root.t-audio-empty;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.category <= 1: ListView {
+            vertical-stretch: (root.category == 1 ? root.audio-assets.length : root.assets.length) > 0 ? 1 : 0;
+            horizontal-scrollbar-policy: always-off;
+            for asset in (root.category == 1 ? root.audio-assets : root.assets): AssetRow {
+                asset: asset;
+                clicked => { root.add-media-clip(asset.index); }
+            }
+        }
+        if root.category <= 1 && root.assets.length > 0: Text {
+            text: root.t-library-hint;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        // Proxy status only (single-entry #8): the toggle +
+        // cache cleanup live in Settings > General; this line
+        // is read-only.
+        if root.category == 0: Text {
+            text: root.proxy-label;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+        }
+        if root.category == 1: IconButton {
+            icon: @image-url("../icons/mic.svg");
+            label: root.t-ai-tts;
+            btn-width: root.width - 16px;
+            clicked => { root.open-ai-tool(0); }
+        }
+        if root.category == 1: IconButton {
+            icon: @image-url("../icons/audio-lines.svg");
+            label: root.t-ai-denoise;
+            btn-width: root.width - 16px;
+            clicked => { root.open-ai-tool(1); }
+        }
+        // Text / subtitles / effects: bounded row counts,
+        // plain scrolling column.
+        if root.category >= 2: scroll := ScrollView {
             vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
             vertical-stretch: 1;
@@ -160,231 +276,158 @@ export component LibraryPane inherits Panel {
                 width: parent.width;
                 height: max(scroll.content-height, self.preferred-height);
                 spacing: 6px;
-                if root.category <= 1: IconButton {
-                    icon: @image-url("../icons/import.svg");
-                    label: root.t-import-media;
-                    tooltip: root.t-import-media-tip;
-                    btn-width: root.width - 16px;
-                    clicked => { root.import-media(); }
+            if root.category == 2: Text {
+                text: root.t-text-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.category == 2: IconButton {
+                icon: @image-url("../icons/type.svg");
+                label: root.t-add-title;
+                tooltip: root.t-add-title-tip;
+                btn-width: root.width - 16px;
+                clicked => { root.add-title(); root.select-section(5); }
+            }
+            if root.category == 3: IconButton {
+                icon: @image-url("../icons/captions.svg");
+                label: root.t-add-subtitle;
+                tooltip: root.t-add-subtitle-tip;
+                btn-width: root.width - 16px;
+                clicked => { root.add-subtitle(); root.select-section(5); }
+            }
+            if root.category == 3: IconButton {
+                icon: @image-url("../icons/import.svg");
+                label: root.t-import-subtitles;
+                btn-width: root.width - 16px;
+                clicked => { root.import-subtitles(); }
+            }
+            if root.category == 3: IconButton {
+                icon: @image-url("../icons/captions.svg");
+                label: root.t-export-subtitles;
+                btn-width: root.width - 16px;
+                clicked => { root.export-subtitles(); }
+            }
+            if root.category == 3: IconButton {
+                icon: @image-url("../icons/sparkles.svg");
+                label: root.t-ai-captions;
+                btn-width: root.width - 16px;
+                clicked => { root.open-ai-captions(); }
+            }
+            if root.category == 4: Text {
+                text: root.t-effects-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.category == 4: LineEdit {
+                text <=> root.effect-query;
+                placeholder-text: root.t-effect-search-hint;
+                edited(text) => { root.effect-search(text); }
+            }
+            if root.category == 4: HorizontalLayout {
+                spacing: 4px;
+                TabButton {
+                    height: 22px;
+                    horizontal-stretch: 1;
+                    radius: Theme.radius-s;
+                    rest-background: Theme.bg-button;
+                    font-size: Theme.font-caption;
+                    label: root.t-effect-cat-all;
+                    selected: root.effect-category-index == 0;
+                    clicked => { root.effect-category(0); }
                 }
-                if root.category == 0 && root.assets.length == 0: Text {
-                    text: root.t-library-empty;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
+                TabButton {
+                    height: 22px;
+                    horizontal-stretch: 1;
+                    radius: Theme.radius-s;
+                    rest-background: Theme.bg-button;
+                    font-size: Theme.font-caption;
+                    label: root.t-effect-cat-creative;
+                    selected: root.effect-category-index == 1;
+                    clicked => { root.effect-category(1); }
                 }
-                if root.category == 1 && root.audio-count == 0: Text {
-                    text: root.t-audio-empty;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
+                TabButton {
+                    height: 22px;
+                    horizontal-stretch: 1;
+                    radius: Theme.radius-s;
+                    rest-background: Theme.bg-button;
+                    font-size: Theme.font-caption;
+                    label: root.t-effect-cat-blur;
+                    selected: root.effect-category-index == 2;
+                    clicked => { root.effect-category(2); }
                 }
-                if root.category <= 1: VerticalLayout {
-                    spacing: 4px;
-                    for asset[index] in root.assets: Rectangle {
-                        height: root.category == 1 && asset.kind != 1 ? 0px : 38px;
-                        visible: root.category == 0 || asset.kind == 1;
-                        border-radius: 5px;
-                        background: asset-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
-                        accessible-role: button;
-                        accessible-label: asset.name;
-                        HorizontalLayout {
-                            padding: 6px;
-                            spacing: 7px;
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: asset.kind == 1 ? @image-url("../icons/audio-lines.svg")
-                                        : asset.kind == 2 ? @image-url("../icons/image.svg")
-                                        : @image-url("../icons/video.svg");
-                                    width: 18px;
-                                    height: 18px;
-                                    colorize: Theme.accent-light;
-                                }
-                            }
-                            VerticalLayout {
-                                spacing: 1px;
-                                Text { text: asset.name; color: Theme.text-primary; font-size: 12px; overflow: elide; }
-                                Text { text: asset.detail; color: Theme.text-dim; font-size: 11px; overflow: elide; }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: @image-url("../icons/plus.svg");
-                                    width: 14px;
-                                    height: 14px;
-                                    colorize: Theme.text-muted;
-                                }
-                            }
-                        }
-                        asset-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.add-media-clip(index); }
-                        }
-                    }
-                }
-                if root.category <= 1 && root.assets.length > 0: Text {
-                    text: root.t-library-hint;
-                    color: Theme.text-faint;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-                // Proxy status only (single-entry #8): the
-                // toggle + cache cleanup live in Settings >
-                // General; this line is read-only.
-                if root.category == 0: Text {
-                    text: root.proxy-label;
-                    color: Theme.text-faint;
-                    font-size: 11px;
-                }
-                if root.category == 1: IconButton {
-                    icon: @image-url("../icons/mic.svg");
-                    label: root.t-ai-tts;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-tool(0); }
-                }
-                if root.category == 1: IconButton {
-                    icon: @image-url("../icons/audio-lines.svg");
-                    label: root.t-ai-denoise;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-tool(1); }
-                }
-                if root.category == 2: Text {
-                    text: root.t-text-hint;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if root.category == 2: IconButton {
-                    icon: @image-url("../icons/type.svg");
-                    label: root.t-add-title;
-                    tooltip: root.t-add-title-tip;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-title(); root.select-section(5); }
-                }
-                if root.category == 3: IconButton {
-                    icon: @image-url("../icons/captions.svg");
-                    label: root.t-add-subtitle;
-                    tooltip: root.t-add-subtitle-tip;
-                    btn-width: root.width - 16px;
-                    clicked => { root.add-subtitle(); root.select-section(5); }
-                }
-                if root.category == 3: IconButton {
-                    icon: @image-url("../icons/import.svg");
-                    label: root.t-import-subtitles;
-                    btn-width: root.width - 16px;
-                    clicked => { root.import-subtitles(); }
-                }
-                if root.category == 3: IconButton {
-                    icon: @image-url("../icons/captions.svg");
-                    label: root.t-export-subtitles;
-                    btn-width: root.width - 16px;
-                    clicked => { root.export-subtitles(); }
-                }
-                if root.category == 3: IconButton {
-                    icon: @image-url("../icons/sparkles.svg");
-                    label: root.t-ai-captions;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-captions(); }
-                }
-                if root.category == 4: Text {
-                    text: root.t-effects-hint;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if root.category == 4: LineEdit {
-                    text <=> root.effect-query;
-                    placeholder-text: root.t-effect-search-hint;
-                    edited(text) => { root.effect-search(text); }
-                }
-                if root.category == 4: HorizontalLayout {
-                    spacing: 4px;
-                    BrowserChip {
-                        label: root.t-effect-cat-all;
-                        selected: root.effect-category-index == 0;
-                        clicked => { root.effect-category(0); }
-                    }
-                    BrowserChip {
-                        label: root.t-effect-cat-creative;
-                        selected: root.effect-category-index == 1;
-                        clicked => { root.effect-category(1); }
-                    }
-                    BrowserChip {
-                        label: root.t-effect-cat-blur;
-                        selected: root.effect-category-index == 2;
-                        clicked => { root.effect-category(2); }
-                    }
-                }
-                if root.category == 4 && root.browser-rows.length == 0: Text {
-                    text: root.t-effect-browser-empty;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if root.category == 4: VerticalLayout {
-                    spacing: 4px;
-                    for row in root.browser-rows: Rectangle {
-                        height: 36px;
-                        border-radius: 5px;
-                        background: browser-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
-                        accessible-role: button;
-                        accessible-label: row.label;
-                        HorizontalLayout {
-                            padding: 6px;
-                            spacing: 7px;
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: @image-url("../icons/sparkles.svg");
-                                    width: 16px;
-                                    height: 16px;
-                                    colorize: Theme.accent-light;
-                                }
-                            }
-                            VerticalLayout {
-                                spacing: 1px;
-                                horizontal-stretch: 1;
-                                Text { text: row.label; color: Theme.text-primary; font-size: 12px; overflow: elide; }
-                                Text { text: row.category; color: Theme.text-dim; font-size: 11px; overflow: elide; }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: @image-url("../icons/plus.svg");
-                                    width: 14px;
-                                    height: 14px;
-                                    colorize: Theme.text-muted;
-                                }
+            }
+            if root.category == 4 && root.browser-rows.length == 0: Text {
+                text: root.t-effect-browser-empty;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.category == 4: VerticalLayout {
+                spacing: 4px;
+                for row in root.browser-rows: Rectangle {
+                    height: 36px;
+                    border-radius: 5px;
+                    background: browser-touch.pressed ? Theme.bg-pressed
+                        : browser-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                    accessible-role: button;
+                    accessible-label: row.label;
+                    HorizontalLayout {
+                        padding: 6px;
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/sparkles.svg");
+                                width: 16px;
+                                height: 16px;
+                                colorize: Theme.accent-light;
                             }
                         }
-                        browser-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.browser-apply(row.def-index);
-                                root.select-section(4);
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            Text { text: row.label; color: Theme.text-primary; font-size: Theme.font-small; overflow: elide; }
+                            Text { text: row.category; color: Theme.text-dim; font-size: Theme.font-caption; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../icons/plus.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-muted;
                             }
                         }
                     }
+                    browser-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.browser-apply(row.def-index);
+                            root.select-section(4);
+                        }
+                    }
                 }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/scan-face.svg");
-                    label: root.t-ai-matte;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-tool(2); }
-                }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/scaling.svg");
-                    label: root.t-ai-upscale;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-tool(3); }
-                }
-                if root.category == 4: IconButton {
-                    icon: @image-url("../icons/activity.svg");
-                    label: root.t-ai-stabilize;
-                    btn-width: root.width - 16px;
-                    clicked => { root.open-ai-tool(4); }
-                }
+            }
+            if root.category == 4: IconButton {
+                icon: @image-url("../icons/scan-face.svg");
+                label: root.t-ai-matte;
+                btn-width: root.width - 16px;
+                clicked => { root.open-ai-tool(2); }
+            }
+            if root.category == 4: IconButton {
+                icon: @image-url("../icons/scaling.svg");
+                label: root.t-ai-upscale;
+                btn-width: root.width - 16px;
+                clicked => { root.open-ai-tool(3); }
+            }
+            if root.category == 4: IconButton {
+                icon: @image-url("../icons/activity.svg");
+                label: root.t-ai-stabilize;
+                btn-width: root.width - 16px;
+                clicked => { root.open-ai-tool(4); }
+            }
                 Rectangle { vertical-stretch: 1; }
             }
         }

@@ -10,13 +10,13 @@ export component StatusBar inherits HorizontalLayout {
     Text {
         text: root.selected-label;
         color: Theme.text-dim;
-        font-size: 12px;
+        font-size: Theme.font-small;
     }
     Rectangle { horizontal-stretch: 1; }
     Text {
         text: root.status;
         color: Theme.text-status;
-        font-size: 12px;
+        font-size: Theme.font-small;
         overflow: elide;
     }
 }

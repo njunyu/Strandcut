@@ -55,6 +55,7 @@ export component MainWindow inherits Window {
     in-out property <[ThumbView]> thumbs;
     in-out property <[WaveView]> waves;
     in-out property <[AssetView]> assets;
+    in-out property <[AssetView]> audio-assets;
     in-out property <[MarkerView]> keyframe-markers;
     in-out property <[SeqMarkerView]> seq-markers;
     // Marker panel (study #3) + history panel (study #7).
@@ -135,7 +136,6 @@ export component MainWindow inherits Window {
     // Inspector context section (inspector header tabs;
     // library actions / workspace defaults may preset it).
     in-out property <int> inspector-section: 0;
-    in-out property <int> audio-count: 0;
     // Settings page (page 2) + preferences. The category is
     // owned by Rust and persisted across restarts.
     in-out property <int> settings-category: 0;
@@ -495,6 +495,8 @@ export component MainWindow inherits Window {
     in-out property <string> t-export: "Export…";
     in-out property <string> t-exporting: "Exporting…";
     in-out property <string> t-media-library: "Media library";
+    in-out property <string> t-resize-library: "Resize library pane";
+    in-out property <string> t-resize-inspector: "Resize inspector pane";
     in-out property <string> t-inspector: "Inspector";
     in-out property <string> t-library-empty: "No media yet. Import a file to start.";
     in-out property <string> t-library-hint: "Click an item to append it to the timeline.";
@@ -1008,7 +1010,7 @@ export component MainWindow inherits Window {
                         category <=> root.library-category;
                         category-changed(a) => { root.library-category-changed(a); }
                         assets <=> root.assets;
-                        audio-count <=> root.audio-count;
+                        audio-assets <=> root.audio-assets;
                         proxy-label <=> root.proxy-label;
                         t-import-media <=> root.t-import-media;
                         t-import-media-tip <=> root.t-import-media-tip;
@@ -1058,6 +1060,7 @@ export component MainWindow inherits Window {
                         select-section(a) => { root.select-section(a); }
                     }
                     Splitter {
+                        label: root.t-resize-library;
                         target-width <=> root.left-pane-width;
                         min-target: 180px;
                         max-target: 560px;
@@ -1138,6 +1141,7 @@ export component MainWindow inherits Window {
                     }
                     }
                     Splitter {
+                        label: root.t-resize-inspector;
                         target-width <=> root.right-pane-width;
                         min-target: 220px;
                         max-target: 560px;

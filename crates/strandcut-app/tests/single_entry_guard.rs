@@ -107,13 +107,10 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
             entry(
                 &[
                     "components/widgets.slint",
-                    "panes/color-pane.slint",
                     "panes/home-pane.slint",
-                    "panes/inspector-pane.slint",
                     "panes/library-pane.slint",
                     "panes/mixer-pane.slint",
                     "panes/settings-page.slint",
-                    "panes/title-bar.slint",
                 ],
                 "generic sub-component callback (buttons/rows), not one action",
             ),

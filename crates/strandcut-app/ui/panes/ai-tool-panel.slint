@@ -62,7 +62,7 @@ export component AiToolPanel inherits Rectangle {
         width: 540px;
         height: 440px;
         background: Theme.bg-panel;
-        border-radius: 8px;
+        border-radius: Theme.radius-l;
         border-width: 1px;
         border-color: Theme.border;
         TouchArea { }
@@ -88,7 +88,7 @@ export component AiToolPanel inherits Rectangle {
                 Text {
                     text: root.ai-tool-title;
                     color: Theme.text-primary;
-                    font-size: 17px;
+                    font-size: Theme.font-heading;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -215,7 +215,7 @@ export component AiToolPanel inherits Rectangle {
                 Text {
                     text: root.t-ai-upscale-hint;
                     color: Theme.text-dim;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
             }
@@ -261,20 +261,20 @@ export component AiToolPanel inherits Rectangle {
                 Text {
                     text: root.t-ai-stabilize-hint;
                     color: Theme.text-dim;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
             }
             Text {
                 text: root.ai-tool-model-state;
                 color: Theme.accent-warn;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 wrap: word-wrap;
             }
             if root.ai-tool-progress != "": Text {
                 text: root.ai-tool-progress;
                 color: Theme.accent-light;
-                font-size: 13px;
+                font-size: Theme.font-body;
                 wrap: word-wrap;
             }
             if root.ai-tool-busy: ProgressIndicator { indeterminate: true; }

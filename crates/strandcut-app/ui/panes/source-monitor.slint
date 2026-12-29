@@ -70,7 +70,7 @@ export component SourceMonitor inherits VerticalLayout {
     Rectangle {
         vertical-stretch: 1;
         background: Theme.preview-bg;
-        border-radius: 6px;
+        border-radius: Theme.radius-m;
         border-width: root.active ? 2px : 1px;
         border-color: root.active ? Theme.primary : Theme.border;
         clip: true;
@@ -133,7 +133,7 @@ export component SourceMonitor inherits VerticalLayout {
         Text {
             text: root.timecode;
             color: Theme.text-secondary;
-            font-size: 13px;
+            font-size: Theme.font-body;
             vertical-alignment: center;
         }
         IconButton {
@@ -170,7 +170,7 @@ export component SourceMonitor inherits VerticalLayout {
         Text {
             text: root.duration-label;
             color: Theme.text-dim;
-            font-size: 13px;
+            font-size: Theme.font-body;
             vertical-alignment: center;
         }
     }

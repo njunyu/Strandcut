@@ -8,31 +8,7 @@
 // name, no color seam). Icons are Lucide; tooltips come from
 // the command registry (label + effective shortcut).
 import { Theme } from "../theme.slint";
-import { Separator, ToolButton } from "../components/widgets.slint";
-
-component WorkspaceTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    callback clicked();
-    height: Theme.tool-button-size;
-    width: tab-text.preferred-width + 20px;
-    border-radius: Theme.radius-m;
-    background: root.selected ? Theme.primary
-        : touch.has-hover ? Theme.bg-hover : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    tab-text := Text {
-        text: root.label;
-        color: root.selected ? Theme.text-primary : Theme.text-secondary;
-        font-size: Theme.font-body;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { Separator, TabButton, ToolButton } from "../components/widgets.slint";
 
 export component TitleBar inherits Rectangle {
     background: Theme.bg-window;
@@ -91,7 +67,8 @@ export component TitleBar inherits Rectangle {
     Rectangle { horizontal-stretch: 1; }
     for label[index] in [root.t-ws-editing, root.t-ws-assembly,
             root.t-ws-color, root.t-ws-effects, root.t-ws-audio,
-            root.t-ws-subtitles]: WorkspaceTab {
+            root.t-ws-subtitles]: TabButton {
+        height: Theme.tool-button-size;
         label: label;
         selected: root.workspace == index;
         clicked => { root.set-workspace(index); }

@@ -54,7 +54,7 @@ export component TimelinePane inherits Rectangle {
         width: 40px;
         text: track.label;
         color: track.is-target ? Theme.accent-light : Theme.text-track;
-        font-size: 12px;
+        font-size: Theme.font-small;
         font-weight: track.is-target ? 700 : 400;
         overflow: elide;
     }
@@ -72,7 +72,7 @@ export component TimelinePane inherits Rectangle {
         y: 2px;
         text: tick.label;
         color: Theme.text-muted;
-        font-size: 11px;
+        font-size: Theme.font-caption;
     }
 
     // Sequence markers on the ruler (study #3): colored flag
@@ -102,7 +102,7 @@ export component TimelinePane inherits Rectangle {
         width: 140px;
         text: marker.label;
         color: Theme.text-secondary;
-        font-size: 11px;
+        font-size: Theme.font-caption;
         overflow: elide;
     }
 
@@ -123,7 +123,7 @@ export component TimelinePane inherits Rectangle {
         border-color: clip.dragging
             ? Theme.accent-warn
             : clip.selected ? Theme.accent-light : Theme.clip-border;
-        border-radius: 4px;
+        border-radius: Theme.radius-s;
         clip: true;
         // Waveform band background (geometry mirrors
         // timeline_media::wave_band in Rust).
@@ -178,7 +178,7 @@ export component TimelinePane inherits Rectangle {
             width: clip.transition-width;
             height: 100%;
             background: Theme.transition-band;
-            border-radius: 4px;
+            border-radius: Theme.radius-s;
         }
         if clip.width > 36px: Rectangle {
             x: 3px;
@@ -194,7 +194,7 @@ export component TimelinePane inherits Rectangle {
                 height: 100%;
                 text: clip.label;
                 color: Theme.text-primary;
-                font-size: 11px;
+                font-size: Theme.font-caption;
                 vertical-alignment: center;
                 overflow: elide;
             }

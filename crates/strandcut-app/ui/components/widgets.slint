@@ -1,6 +1,14 @@
 // Base components. Interface convention (docs/ui-components.md):
 // properties in, callbacks out; components never read window
 // state directly. Colors/sizes come from Theme tokens only.
+// State matrix + accessibility contract: every interactive
+// base component implements hover / pressed / keyboard-focus
+// (Tab-reachable, Space/Return activates, click never steals
+// focus — the editor's Space=play shortcut must survive a
+// mouse click) / disabled / selected where applicable, and
+// exposes accessible-role + label (+ checked/enabled/action
+// where applicable). Guarded by tests/component_guard.rs;
+// catalogue in docs/component-engineering.md.
 import { ComboBox, Slider } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 
@@ -25,8 +33,10 @@ export component IconButton inherits Rectangle {
     // Toggle/selected state (snapping, active tool/category):
     // brand-primary background, the ONLY resting background an
     // icon button gets — unselected buttons are flat
-    // (transparent), hover shows a faint wash.
+    // (transparent), hover shows a faint wash. Set `toggle`
+    // too so assistive tech reports it as checkable.
     in property <bool> checked: false;
+    in property <bool> toggle: false;
     // 0 = fit content; otherwise fixed width (library pane).
     in property <length> btn-width: 0px;
     callback clicked();
@@ -36,7 +46,8 @@ export component IconButton inherits Rectangle {
         : root.label == "" ? Theme.tool-button-size
         : content.preferred-width;
     border-radius: Theme.radius-m;
-    border-width: 0px;
+    border-width: focus.has-focus && root.enabled ? 1px : 0px;
+    border-color: Theme.accent-light;
     background: root.primary || root.checked
         ? (touch.pressed ? Theme.primary-pressed
             : touch.has-hover ? Theme.primary-hover : Theme.primary)
@@ -46,6 +57,10 @@ export component IconButton inherits Rectangle {
     opacity: root.enabled ? 1.0 : 0.45;
     accessible-role: button;
     accessible-label: root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.toggle;
+    accessible-checked: root.checked;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
 
     content := HorizontalLayout {
         padding-left: root.label == "" ? 0px : 9px;
@@ -72,6 +87,22 @@ export component IconButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    // Keyboard focus without click-focus (std-widgets Button
+    // pattern): width 0 so clicks never land here; Tab still
+    // reaches it, Space/Return activates, other keys reject
+    // and bubble to the window shortcut handler.
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
     }
     // Built-in tooltip: input-transparent overlay anchored at
     // the pointer, internal dwell delay, hides on hover-out.
@@ -102,6 +133,71 @@ export component ToolButton inherits IconButton {
     label: "";
 }
 
+// Text tab / chip: the one shared implementation behind the
+// workspace tabs, inspector section tabs, effects-browser
+// category chips and curve channel chips (previously four
+// pane-local copies with no pressed/disabled/focus state).
+// Selected = brand-primary background; unselected rests on
+// `rest-background` (transparent for title-bar tabs,
+// bg-button for in-pane chips) with a hover wash. Callers
+// set height and either width (fit-content default) or
+// horizontal-stretch: 1 (equal-width chip rows).
+export component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    in property <length> font-size: Theme.font-body;
+    in property <int> font-weight: 400;
+    in property <color> rest-background: transparent;
+    in property <color> text-color: Theme.text-secondary;
+    in property <length> padding-inline: 10px;
+    in property <length> radius: Theme.radius-m;
+    callback clicked();
+
+    preferred-width: tab-text.preferred-width + 2 * root.padding-inline;
+    border-radius: root.radius;
+    border-width: focus.has-focus && root.enabled ? 1px : 0px;
+    border-color: Theme.accent-light;
+    background: root.selected
+        ? (touch.pressed ? Theme.primary-pressed
+            : touch.has-hover ? Theme.primary-hover : Theme.primary)
+        : touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-hover
+        : root.rest-background;
+    opacity: root.enabled ? 1.0 : 0.45;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    tab-text := Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : root.text-color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
 // Pane surface (library / inspector columns).
 export component Panel inherits Rectangle {
     background: Theme.bg-pane;
@@ -118,7 +214,9 @@ export component Separator inherits Rectangle {
     background: Theme.border;
 }
 
-// Label + slider row (inspector properties).
+// Label + slider row (inspector properties). Interaction
+// states (hover/pressed/focus/disabled) are the std Slider's;
+// the row label is forwarded as its accessible label.
 export component SliderRow inherits VerticalLayout {
     in property <string> label;
     in property <string> value-label;
@@ -144,11 +242,13 @@ export component SliderRow inherits VerticalLayout {
         minimum: root.minimum;
         maximum: root.maximum;
         value <=> root.value;
+        accessible-label: root.label;
         changed value => { root.changed(self.value); }
     }
 }
 
-// String-list dropdown (std ComboBox behind our interface).
+// String-list dropdown (std ComboBox behind our interface;
+// states/accessibility are the std widget's).
 export component Dropdown inherits ComboBox {
     callback picked(int);
     selected => { root.picked(self.current-index); }
@@ -159,16 +259,33 @@ export component Dropdown inherits ComboBox {
 // left = wider). Pointer position is tracked in absolute
 // coordinates because the splitter itself moves as the pane
 // resizes. `resized` fires on release (persist layout then).
+// Accessible as a slider: value is the pane width in px,
+// increment/decrement step it by 8px and fire `resized`.
 export component Splitter inherits Rectangle {
     in-out property <length> target-width;
     in property <length> min-target: 180px;
     in property <length> max-target: 560px;
     in property <bool> invert: false;
+    in property <string> label;
     callback resized();
     width: 6px;
     background: touch.pressed ? Theme.primary
         : touch.has-hover ? Theme.bg-hover-strong : transparent;
     border-radius: Theme.radius-s;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: "\{round(root.target-width / 1px)}";
+    accessible-value-minimum: root.min-target / 1px;
+    accessible-value-maximum: root.max-target / 1px;
+    accessible-value-step: 8;
+    accessible-action-increment => {
+        root.target-width = min(root.max-target, root.target-width + 8px);
+        root.resized();
+    }
+    accessible-action-decrement => {
+        root.target-width = max(root.min-target, root.target-width - 8px);
+        root.resized();
+    }
     touch := TouchArea {
         mouse-cursor: ew-resize;
         property <length> start-width;

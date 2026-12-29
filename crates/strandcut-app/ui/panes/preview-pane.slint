@@ -53,13 +53,14 @@ export component PreviewPane inherits VerticalLayout {
             label: "";
             tooltip: root.t-toggle-source;
             checked: root.source-visible;
+            toggle: true;
             clicked => { root.toggle-source(); }
         }
     }
     Rectangle {
         vertical-stretch: 1;
         background: Theme.preview-bg;
-        border-radius: 6px;
+        border-radius: Theme.radius-m;
         border-width: root.active ? 2px : 1px;
         border-color: root.active ? Theme.primary : Theme.border;
         clip: true;
@@ -105,7 +106,7 @@ export component PreviewPane inherits VerticalLayout {
             y: parent.height - self.height - 18px;
             height: subtitle-text.height + 12px;
             background: Theme.badge-bg;
-            border-radius: 4px;
+            border-radius: Theme.radius-s;
             subtitle-text := Text {
                 x: 8px;
                 y: 6px;
@@ -129,7 +130,7 @@ export component PreviewPane inherits VerticalLayout {
         Text {
             text: root.timecode;
             color: Theme.text-secondary;
-            font-size: 13px;
+            font-size: Theme.font-body;
             vertical-alignment: center;
         }
         Rectangle { horizontal-stretch: 1; }
@@ -157,7 +158,7 @@ export component PreviewPane inherits VerticalLayout {
         Text {
             text: root.duration-label;
             color: Theme.text-dim;
-            font-size: 13px;
+            font-size: Theme.font-body;
             vertical-alignment: center;
         }
     }

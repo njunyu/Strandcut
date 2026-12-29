@@ -36,7 +36,7 @@ export component CanvasPanel inherits Rectangle {
         width: 480px;
         height: 360px;
         background: Theme.bg-panel;
-        border-radius: 8px;
+        border-radius: Theme.radius-l;
         border-width: 1px;
         border-color: Theme.border;
         // Swallow clicks so the backdrop does not close.
@@ -47,7 +47,7 @@ export component CanvasPanel inherits Rectangle {
             Text {
                 text: root.t-canvas-settings;
                 color: Theme.text-primary;
-                font-size: 17px;
+                font-size: Theme.font-heading;
                 font-weight: 700;
             }
             HorizontalLayout {
@@ -150,13 +150,13 @@ export component CanvasPanel inherits Rectangle {
             Text {
                 text: root.t-canvas-note;
                 color: Theme.text-dim;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 wrap: word-wrap;
             }
             if root.canvas-error != "": Text {
                 text: root.canvas-error;
                 color: Theme.error;
-                font-size: 13px;
+                font-size: Theme.font-body;
                 wrap: word-wrap;
             }
             Rectangle { vertical-stretch: 1; }

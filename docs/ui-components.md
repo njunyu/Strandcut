@@ -13,7 +13,7 @@ every color/size decision lives in theme tokens.
 | `ui/app.slint` | `MainWindow` assembly + Rust API surface (properties/callbacks). No layout markup beyond pane placement. |
 | `ui/theme.slint` | `Theme` global: color, spacing, radius, font-size and icon-size tokens. The only file allowed to contain color literals. |
 | `ui/types.slint` | View-model structs (`ClipView`, `AssetView`, …) pushed from Rust. |
-| `ui/components/widgets.slint` | Base components: `IconButton`, `ToolButton`, `Panel`, `Separator`, `SliderRow`, `Dropdown`. |
+| `ui/components/widgets.slint` | Base components: `IconButton`, `ToolButton`, `TabButton`, `Panel`, `Separator`, `SliderRow`, `Dropdown`, `Splitter`. Catalogue + state matrix: docs/component-engineering.md. |
 | `ui/panes/*.slint` | One file per workspace region: title bar, recovery banner, library, preview+transport, inspector, timeline tray (editing toolbar), timeline, status bar, the overlay panels (canvas, export, AI captions, AI tools), the home page, and the settings full page (`settings-page.slint`, page 2). |
 | `ui/icons/` | Vendored Lucide SVGs (ISC/MIT, see LICENSE + NOTICE). Only icons actually used. |
 
@@ -35,9 +35,18 @@ markup.
   instantiated under `if` in `app.slint`, never hidden with
   `visible: false` inside a layout.
 - Base components are state-free: `IconButton` takes
-  `icon`/`label`/`tooltip`/`enabled`/`primary`/`checked` and
-  emits `clicked`. `SliderRow`/`Dropdown` wrap the std widgets
-  behind `value`/`changed` and `model`/`picked`.
+  `icon`/`label`/`tooltip`/`enabled`/`primary`/`checked`/`toggle`
+  and emits `clicked`; `TabButton` is the one shared text
+  tab/chip (workspace/section/category/channel).
+  `SliderRow`/`Dropdown` wrap the std widgets behind
+  `value`/`changed` and `model`/`picked`.
+- Interactive base components implement the full state matrix
+  (hover/pressed/keyboard-focus/disabled/selected) and
+  accessible semantics; keyboard focus never comes from a
+  mouse click (width-0 FocusScope, the std Button pattern),
+  so Space=play survives toolbar clicks. Guarded by
+  `tests/component_guard.rs` (naming, file size, tokens,
+  accessibility, state matrix, docs catalogue).
 
 ## Theme tokens
 
@@ -104,9 +113,15 @@ indeterminate), `RadioGroup` (accent colour; note Slint 1.19
 exposes no public `current-index` — bind `checked` per
 `RadioButton` and guard `toggled` with `if (self.checked)`),
 and `StandardButton` for confirm-dialog kinds
-(cancel/apply/close/reset). Domain controls (IconButton,
+(cancel/apply/close/reset), plus (batch 2) `ListView`
+virtualizing the library asset rows (audio category binds
+a Rust-filtered `audio-assets` model; rows carry their
+library index). Domain controls (IconButton, TabButton,
 Splitter, timeline/mixer/scopes panes) stay custom; see
-`docs/component-library-plan.md` for the per-component ruling.
+`docs/component-library-plan.md` for the per-component
+ruling and `docs/component-engineering.md` for the batch
+2 measurements and the batch 3 slint-kit pilot verdict
+(measured, not adopted, closed).
 
 - Widget style is pinned in `build.rs`:
   `CompilerConfiguration::with_style("fluent-dark")`, and

@@ -153,6 +153,10 @@ export struct AssetView {
     detail: string,
     // 0 video, 1 audio, 2 image (library row icon).
     kind: int,
+    // Index into the project library (add-media-clip target).
+    // The audio category binds a filtered model, so the row
+    // position is not the library index.
+    index: int,
 }
 
 export struct TickView {
