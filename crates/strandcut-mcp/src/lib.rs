@@ -1,8 +1,11 @@
 //! Strandcut MCP (Model Context Protocol) server.
 //!
-//! Transport: stdio, newline-delimited JSON-RPC 2.0.
-//! stdout carries protocol messages only; diagnostics go
-//! to stderr.
+//! Transports: stdio (newline-delimited JSON-RPC 2.0;
+//! stdout carries protocol messages only, diagnostics go
+//! to stderr) and HTTP ([`http`], loopback-only POST /mcp
+//! with bearer-token auth, embedded by the GUI's
+//! Settings > Automation page). Both drive the same
+//! [`Server`] session type.
 //!
 //! Protocol eras: this server is dual-era. Modern clients
 //! (revision 2026-07-28) send per-request metadata in
@@ -25,6 +28,7 @@
 #![cfg_attr(test, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
 mod ai;
+pub mod http;
 mod state;
 mod tools;
 

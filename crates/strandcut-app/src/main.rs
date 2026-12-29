@@ -141,6 +141,18 @@ struct ClipDrag {
     preview_overrides: Vec<(ClipId, drag::Placement)>,
 }
 
+/// Settings > Version manual update-check state.
+enum UpdateState {
+    Idle,
+    Checking,
+    Done {
+        tag: String,
+        html_url: String,
+        verdict: strandcut_app::settings::UpdateVerdict,
+    },
+    Failed(String),
+}
+
 struct AppState {
     session: Session,
     /// Top-level page: 0 = home (recent projects), 1 = editor.
@@ -150,6 +162,16 @@ struct AppState {
     /// placeholder probes the untitled crash journal so the
     /// home page can offer recovery.
     page: i32,
+    /// Page the settings page (page 2) returns to: 0 home
+    /// or 1 editor, recorded on entry.
+    settings_return_page: i32,
+    /// Settings category 0..=8 (persisted preference).
+    settings_category: i32,
+    /// Selected transcriber tier index into SPEECH_MODELS
+    /// (persisted as caption_model=<id>; settings batch 2).
+    /// Single source for the settings RadioGroup and the
+    /// auto-captions panel picker.
+    caption_model_index: usize,
     /// Recent-project entries backing the home cards,
     /// reloaded from disk whenever the home page is entered.
     home_entries: Vec<RecentEntry>,
@@ -175,6 +197,27 @@ struct AppState {
     autosave_versions: i32,
     /// Settings > Models download worker events.
     model_events: Option<std::sync::mpsc::Receiver<ModelEvent>>,
+    /// Settings > Automation (batch 3): persisted intent
+    /// (`mcp_enabled=`), port (`mcp_port=`), bearer token
+    /// (`mcp_token=`, empty until first enable), the live
+    /// loopback server when running, and the last start
+    /// failure (bind error etc.) shown verbatim in
+    /// settings. Intent stays on after a failed start —
+    /// never silently flipped off.
+    mcp_enabled: bool,
+    mcp_port: u16,
+    mcp_token: String,
+    mcp_server: Option<strandcut_mcp::http::HttpServer>,
+    mcp_error: String,
+    /// Settings > Version (batch 4): manual update-check
+    /// worker + structured result (recomposed per language
+    /// in refresh_update_ui) + real completion timestamp.
+    /// Session-only; nothing is cached across restarts and
+    /// every click re-queries GitHub.
+    update_events: Option<std::sync::mpsc::Receiver<Result<strandcut_ai::LatestRelease, String>>>,
+    update_state: UpdateState,
+    update_last_checked_unix: Option<u64>,
+    update_link_error: String,
     pointer: PointerMode,
     /// Subprocess preview cache (default build; unused with libav).
     #[cfg_attr(feature = "libav", allow(dead_code))]
@@ -315,7 +358,9 @@ enum AiToolOutcome {
 }
 
 enum ModelEvent {
-    Progress(String),
+    /// Progress text + fraction 0..1 (negative =
+    /// indeterminate, e.g. SHA-256 verification).
+    Progress(String, f32),
     Done(Result<(), String>),
 }
 
@@ -417,6 +462,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let state: Shared = Rc::new(RefCell::new(AppState {
         session: initial_session,
         page: initial_page,
+        settings_return_page: initial_page,
+        settings_category: prefs.settings_category,
+        caption_model_index: strandcut_app::settings::caption_model_index(&prefs.caption_model),
         home_entries: load_home_entries(),
         lang_pref,
         lang,
@@ -429,6 +477,15 @@ fn main() -> Result<(), slint::PlatformError> {
         autosave_interval_secs: prefs.autosave_interval_secs,
         autosave_versions: prefs.autosave_versions,
         model_events: None,
+        mcp_enabled: prefs.mcp_enabled,
+        mcp_port: prefs.mcp_port,
+        mcp_token: prefs.mcp_token.clone(),
+        mcp_server: None,
+        mcp_error: String::new(),
+        update_events: None,
+        update_state: UpdateState::Idle,
+        update_last_checked_unix: None,
+        update_link_error: String::new(),
         pointer: PointerMode::Idle,
         frame_cache: FrameCache::new().expect("preview cache dir"),
         debouncer: ScrubDebouncer::new(Duration::from_millis(80)),
@@ -507,10 +564,22 @@ fn main() -> Result<(), slint::PlatformError> {
             prefs.autosave_versions,
         ) as i32);
         window.set_version_label(env!("CARGO_PKG_VERSION").into());
+        window.set_settings_category(prefs.settings_category);
+        window.set_ai_model_index(st.caption_model_index as i32);
         apply_accent(&window, prefs.accent);
         apply_layout(&window, &st);
         refresh_shortcut_rows(&window, &st);
         refresh(&window, &mut st);
+        // Automation server: persisted intent starts the
+        // loopback listener at launch. A bind failure
+        // keeps the intent on and is reported in settings
+        // + the status line below, never silently off.
+        window.set_mcp_port_text(st.mcp_port.to_string().into());
+        if st.mcp_enabled {
+            start_mcp(&window, &mut st);
+        } else {
+            refresh_mcp_ui(&window, &st);
+        }
     }
     // Unsaved-changes prompt on window close (Save / Discard /
     // Cancel). Slint's close-requested can keep the window shown;
@@ -556,6 +625,19 @@ fn main() -> Result<(), slint::PlatformError> {
         update_preview(&window, &mut state.borrow_mut());
     }
     refresh(&window, &mut state.borrow_mut());
+    // QA/screenshot hook (like STRANDCUT_HOME_FIXTURE):
+    // start on the settings page for visual regression.
+    if std::env::var_os("STRANDCUT_OPEN_SETTINGS").is_some() {
+        // Optional category for visual scenes (e.g. 3 =
+        // transcriber cards); default keeps the persisted one.
+        if let Some(category) = std::env::var("STRANDCUT_SETTINGS_CATEGORY")
+            .ok()
+            .and_then(|value| value.parse::<i32>().ok())
+        {
+            state.borrow_mut().settings_category = category.clamp(0, 8);
+        }
+        enter_settings(&window, &mut state.borrow_mut());
+    }
     {
         let lang = state.borrow().lang;
         if let Some((path, message)) = &startup_error {
@@ -567,6 +649,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 )
                 .into(),
             );
+        } else if !state.borrow().mcp_error.is_empty() {
+            // Automation bind failure at startup: say so in
+            // the status bar too (settings shows it as well).
+            let error = state.borrow().mcp_error.clone();
+            set_status(&window, i18n::trf(lang, Key::SetMcpFailed, &[&error]));
         } else if state.borrow().session.pending_recovery().is_some() {
             set_status(&window, i18n::tr(lang, Key::RecoveryHint));
         } else if initial_page == 1 {
@@ -586,6 +673,13 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let result = window.run();
+    // Stop listening before exit (fast: listener close +
+    // connection cut). The worker thread is left to the
+    // process exit rather than joined here, so a tool
+    // draining its cancellation cannot hang shutdown.
+    if let Some(mut server) = state.borrow_mut().mcp_server.take() {
+        server.shutdown_listener();
+    }
     // Clean exit (saved, discarded, or recovery offer left
     // undecided): clear or pend the crash journal and remove
     // the session lock, so the next start only offers recovery
@@ -755,10 +849,56 @@ fn tint_window_caption(_window: &MainWindow) -> bool {
 
 fn tick(window: &MainWindow, state: &Shared) {
     let mut st = state.borrow_mut();
+    // A manual update check keeps polling whichever page
+    // is showing, so leaving Settings mid-check cannot
+    // strand the result.
+    poll_update_check(window, &mut st);
     if st.page == 0 {
         // Home page: cover extractions stream in; no
         // playback/preview/autosave against the placeholder.
+        // A model download started in settings keeps polling
+        // so its busy state cannot stick.
         poll_timeline_media(window, &mut st);
+        poll_model_download(window, &mut st);
+        if !st.caption_tinted {
+            st.caption_tinted = tint_window_caption(window);
+        }
+        return;
+    }
+    if st.page == 2 {
+        // Settings page: playback is paused; background work
+        // (model download, AI jobs, crash-journal autosave)
+        // keeps polling so nothing sticks behind the page.
+        // Automation connection count is live.
+        if st.settings_category == 6 {
+            refresh_mcp_ui(window, &st);
+        }
+        poll_model_download(window, &mut st);
+        poll_ai(window, &mut st);
+        poll_ai_tool(window, &mut st);
+        let now = Instant::now();
+        if let Err(message) = st.session.autosave_if_due(now) {
+            set_status(
+                window,
+                i18n::trf(
+                    st.lang,
+                    Key::AutosaveFailed,
+                    &[&i18n::localize_error(st.lang, &message)],
+                ),
+            );
+        }
+        match st.session.poll_autosave_result() {
+            Some(Ok(_)) => set_status(window, i18n::tr(st.lang, Key::Autosaved)),
+            Some(Err(message)) => set_status(
+                window,
+                i18n::trf(
+                    st.lang,
+                    Key::AutosaveFailed,
+                    &[&i18n::localize_error(st.lang, &message)],
+                ),
+            ),
+            None => {}
+        }
         if !st.caption_tinted {
             st.caption_tinted = tint_window_caption(window);
         }
@@ -901,6 +1041,22 @@ fn tick(window: &MainWindow, state: &Shared) {
     }
 }
 
+/// Engine-presence checks shared by the AI panels and the
+/// settings model cards, so the two surfaces cannot drift:
+/// whisper-cli for captions, sherpa-onnx binaries for
+/// TTS/denoise, ONNX Runtime for matte/upscale.
+fn caption_engine_missing() -> bool {
+    strandcut_ai::find_whisper_cli().is_none()
+}
+
+fn ai_tool_engine_missing(tool: i32) -> bool {
+    match tool {
+        2 | 3 => strandcut_ai::find_onnxruntime().is_none(),
+        1 => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-denoiser").is_none(),
+        _ => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-tts").is_none(),
+    }
+}
+
 /// Refresh the auto-captions panel state line / start label
 /// from the catalog + on-disk model status + engine presence.
 fn refresh_ai_panel(window: &MainWindow, st: &AppState) {
@@ -922,7 +1078,7 @@ fn refresh_ai_panel(window: &MainWindow, st: &AppState) {
             i18n::tr(st.lang, Key::AiModelCorrupt).to_string()
         }
     };
-    if strandcut_ai::find_whisper_cli().is_none() {
+    if caption_engine_missing() {
         state_text.push(' ');
         state_text.push_str(i18n::tr(st.lang, Key::AiEngineMissing));
     }
@@ -1045,11 +1201,7 @@ fn refresh_ai_tool_panel(window: &MainWindow, st: &AppState) {
             i18n::tr(st.lang, Key::AiModelCorrupt).to_string()
         }
     };
-    let engine_missing = match tool {
-        2 | 3 => strandcut_ai::find_onnxruntime().is_none(),
-        1 => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-denoiser").is_none(),
-        _ => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-tts").is_none(),
-    };
+    let engine_missing = ai_tool_engine_missing(tool);
     if engine_missing {
         state_text.push(' ');
         state_text.push_str(i18n::tr(
@@ -1219,50 +1371,439 @@ fn set_status(window: &MainWindow, message: impl Into<String>) {
 /// Settings > Appearance accent: brand blue / green / purple.
 /// Only Theme.primary changes (selected tools/clips/tabs).
 fn apply_accent(window: &MainWindow, accent: i32) {
-    let color = match accent {
-        1 => slint::Color::from_rgb_u8(0x2e, 0x8b, 0x57),
-        2 => slint::Color::from_rgb_u8(0x7a, 0x4a, 0x9e),
-        _ => slint::Color::from_rgb_u8(0x3a, 0x6e, 0xa5),
+    let (r, g, b) = match accent {
+        1 => (0x2e, 0x8b, 0x57),
+        2 => (0x7a, 0x4a, 0x9e),
+        _ => (0x3a, 0x6e, 0xa5),
     };
-    window.global::<Theme>().set_primary(color);
+    window
+        .global::<Theme>()
+        .set_primary(slint::Color::from_rgb_u8(r, g, b));
+    // Selected model-card wash follows the accent.
+    window
+        .global::<Theme>()
+        .set_primary_wash(slint::Color::from_argb_u8(0x33, r, g, b));
 }
 
-/// Settings > Models rows: whisper tiers + multi-file models,
-/// state from the catalog status checks (size-pinned).
-fn refresh_model_rows(window: &MainWindow) {
+/// Bilingual card description key per global model index
+/// (0..3 whisper tiers, 4 Kokoro, 5 denoise, 6 matte,
+/// 7 upscale). Wording rules live with the i18n table.
+fn model_description_key(global_index: usize) -> Key {
+    match global_index {
+        0 => Key::SetModelDescTiny,
+        1 => Key::SetModelDescBase,
+        2 => Key::SetModelDescSmall,
+        3 => Key::SetModelDescLarge,
+        4 => Key::SetModelDescKokoro,
+        5 => Key::SetModelDescDenoise,
+        6 => Key::SetModelDescMatte,
+        _ => Key::SetModelDescUpscale,
+    }
+}
+
+/// Engine-missing note for a settings model category
+/// (3 transcriber / 4 voice / 5 enhance), empty when the
+/// category's engines are present. Same presence checks
+/// as the AI panels (caption_engine_missing /
+/// ai_tool_engine_missing).
+fn model_engine_note(lang: Lang, category: i32) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    match category {
+        3 => {
+            if caption_engine_missing() {
+                lines.push(i18n::tr(lang, Key::SetEngineWhisperMissing));
+            }
+        }
+        4 => {
+            if ai_tool_engine_missing(0) {
+                lines.push(i18n::tr(lang, Key::SetEngineSherpaMissing));
+            }
+        }
+        5 => {
+            if ai_tool_engine_missing(1) {
+                lines.push(i18n::tr(lang, Key::SetEngineSherpaMissing));
+            }
+            if ai_tool_engine_missing(2) {
+                lines.push(i18n::tr(lang, Key::SetEngineOrtMissing));
+            }
+        }
+        _ => {}
+    }
+    lines.join("\n")
+}
+
+/// Settings model cards (batch 2): all 8 catalog models
+/// grouped transcriber/voice/enhance, state from the
+/// catalog status checks (size-pinned), transcriber
+/// selection from caption_model, footer installed/disk
+/// summary, per-category engine note, enhance vidstab
+/// footnote with real availability.
+fn refresh_model_cards(window: &MainWindow, st: &AppState) {
+    use strandcut_app::settings as model_settings;
     let dir = strandcut_ai::models_dir();
-    let mut rows: Vec<ModelRowView> = Vec::new();
-    for model in &strandcut_ai::SPEECH_MODELS {
+    let mut categories: [Vec<ModelCardView>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut summary_input: Vec<(bool, u64)> = Vec::new();
+    let state_of = |status: strandcut_ai::ModelStatus| match status {
+        strandcut_ai::ModelStatus::Ready => 1,
+        strandcut_ai::ModelStatus::Corrupt { .. } => 2,
+        strandcut_ai::ModelStatus::Missing => 0,
+    };
+    for (index, model) in strandcut_ai::SPEECH_MODELS.iter().enumerate() {
         let status = dir
             .as_ref()
             .map(|d| strandcut_ai::model_status(d, model))
             .unwrap_or(strandcut_ai::ModelStatus::Missing);
-        rows.push(ModelRowView {
+        summary_input.push((status == strandcut_ai::ModelStatus::Ready, model.size_bytes));
+        let category =
+            model_settings::model_card_category(index).expect("speech models are in the catalog");
+        categories[category].push(ModelCardView {
+            index: index as i32,
             name: format!("Whisper {} ({})", model.label, model.params).into(),
-            detail: model.size_label().into(),
-            state: match status {
-                strandcut_ai::ModelStatus::Ready => 1,
-                strandcut_ai::ModelStatus::Corrupt { .. } => 2,
-                strandcut_ai::ModelStatus::Missing => 0,
-            },
+            description: i18n::tr(st.lang, model_description_key(index)).into(),
+            size_label: model.size_label().into(),
+            state: state_of(status),
+            selected: index == st.caption_model_index,
+            speed_tier: model_settings::model_speed_tier(index),
         });
     }
-    for model in &strandcut_ai::AI_MODELS {
+    for (offset, model) in strandcut_ai::AI_MODELS.iter().enumerate() {
+        let index = strandcut_ai::SPEECH_MODELS.len() + offset;
         let status = dir
             .as_ref()
             .map(|d| strandcut_ai::ai_model_status(d, model))
             .unwrap_or(strandcut_ai::ModelStatus::Missing);
-        rows.push(ModelRowView {
+        summary_input.push((
+            status == strandcut_ai::ModelStatus::Ready,
+            model.total_size(),
+        ));
+        let category =
+            model_settings::model_card_category(index).expect("AI models are in the catalog");
+        categories[category].push(ModelCardView {
+            index: index as i32,
             name: model.label.into(),
-            detail: model.size_label().into(),
-            state: match status {
-                strandcut_ai::ModelStatus::Ready => 1,
-                strandcut_ai::ModelStatus::Corrupt { .. } => 2,
-                strandcut_ai::ModelStatus::Missing => 0,
-            },
+            description: i18n::tr(st.lang, model_description_key(index)).into(),
+            size_label: model.size_label().into(),
+            state: state_of(status),
+            selected: false,
+            speed_tier: model_settings::model_speed_tier(index),
         });
     }
-    window.set_model_rows(ModelRc::new(VecModel::from(rows)));
+    let [transcriber, voice, enhance] = categories;
+    window.set_transcriber_cards(ModelRc::new(VecModel::from(transcriber)));
+    window.set_voice_cards(ModelRc::new(VecModel::from(voice)));
+    window.set_enhance_cards(ModelRc::new(VecModel::from(enhance)));
+    let (installed, disk_bytes) = model_settings::installed_model_summary(&summary_input);
+    window.set_model_summary(
+        i18n::trf(
+            st.lang,
+            Key::SetModelSummary,
+            &[
+                &installed.to_string(),
+                &model_settings::format_model_disk(disk_bytes),
+            ],
+        )
+        .into(),
+    );
+    window.set_model_engine_note(model_engine_note(st.lang, st.settings_category).into());
+    let vidstab = i18n::tr(
+        st.lang,
+        if strandcut_ai::vidstab_available() {
+            Key::AiVidstabReady
+        } else {
+            Key::AiVidstabMissing
+        },
+    );
+    window.set_model_vidstab_note(i18n::trf(st.lang, Key::SetVidstabNote, &[vidstab]).into());
+}
+
+/// Settings > Automation (batch 3): push the real server
+/// state to the page — intent switch, status line
+/// (running at endpoint / stopped / verbatim failure),
+/// live connection count, endpoint, token. The port text
+/// field is deliberately not touched here (the user may
+/// be typing); it is reset on page entry and after apply.
+fn refresh_mcp_ui(window: &MainWindow, st: &AppState) {
+    window.set_mcp_enabled(st.mcp_enabled);
+    let endpoint = strandcut_app::settings::mcp_endpoint(st.mcp_port);
+    window.set_mcp_endpoint(endpoint.clone().into());
+    window.set_mcp_token(st.mcp_token.clone().into());
+    let connected = st
+        .mcp_server
+        .as_ref()
+        .map(|server| server.connection_count())
+        .unwrap_or(0);
+    window.set_mcp_connected(connected as i32);
+    window.set_t_set_mcp_connected(
+        i18n::trf(st.lang, Key::SetMcpConnected, &[&connected.to_string()]).into(),
+    );
+    if st.mcp_server.is_some() {
+        window.set_mcp_status(i18n::trf(st.lang, Key::SetMcpRunning, &[&endpoint]).into());
+        window.set_mcp_status_error(false);
+    } else if !st.mcp_error.is_empty() {
+        window.set_mcp_status(i18n::trf(st.lang, Key::SetMcpFailed, &[&st.mcp_error]).into());
+        window.set_mcp_status_error(true);
+    } else {
+        window.set_mcp_status(i18n::tr(st.lang, Key::SetMcpStopped).into());
+        window.set_mcp_status_error(false);
+    }
+}
+
+/// Settings > Version (batch 4): push the manual
+/// update-check state — status line composed from the
+/// structured result in the current language, failure
+/// verbatim, download-page button only for a genuinely
+/// newer release, real last-checked timestamp.
+fn refresh_update_ui(window: &MainWindow, st: &AppState) {
+    use strandcut_app::settings::UpdateVerdict;
+    let current = env!("CARGO_PKG_VERSION");
+    let (status, error, available) = match &st.update_state {
+        UpdateState::Idle => (
+            i18n::tr(st.lang, Key::SetUpdateIdle).to_string(),
+            false,
+            false,
+        ),
+        UpdateState::Checking => (
+            i18n::tr(st.lang, Key::SetCheckingUpdates).to_string(),
+            false,
+            false,
+        ),
+        UpdateState::Done { tag, verdict, .. } => match verdict {
+            UpdateVerdict::Available => (
+                i18n::trf(st.lang, Key::SetUpdateAvailable, &[tag, current]),
+                false,
+                true,
+            ),
+            UpdateVerdict::UpToDate => (
+                i18n::trf(st.lang, Key::SetUpdateUpToDate, &[tag]),
+                false,
+                false,
+            ),
+            UpdateVerdict::CurrentNewer => (
+                i18n::trf(st.lang, Key::SetUpdateCurrentNewer, &[current, tag]),
+                false,
+                false,
+            ),
+            UpdateVerdict::Unrecognized => (
+                i18n::trf(st.lang, Key::SetUpdateUnrecognized, &[tag]),
+                true,
+                false,
+            ),
+        },
+        UpdateState::Failed(message) => (
+            i18n::trf(st.lang, Key::SetUpdateFailed, &[message]),
+            true,
+            false,
+        ),
+    };
+    let (status, error) = if st.update_link_error.is_empty() {
+        (status, error)
+    } else {
+        (
+            format!(
+                "{status} {}",
+                i18n::trf(st.lang, Key::HomeLinkFailed, &[&st.update_link_error])
+            ),
+            true,
+        )
+    };
+    window.set_update_checking(matches!(st.update_state, UpdateState::Checking));
+    window.set_update_status(status.into());
+    window.set_update_status_error(error);
+    window.set_update_available(available);
+    window.set_update_last_checked(
+        st.update_last_checked_unix
+            .map(|unix| {
+                i18n::trf(
+                    st.lang,
+                    Key::SetUpdateLastChecked,
+                    &[&strandcut_app::settings::format_unix_utc(unix)],
+                )
+            })
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
+/// Poll the manual update-check worker (one GitHub
+/// releases/latest query per click, 10s timeout in
+/// strandcut-ai::net). Completion stamps the real
+/// last-checked time; failures keep their reason.
+fn poll_update_check(window: &MainWindow, st: &mut AppState) {
+    let Some(receiver) = &st.update_events else {
+        return;
+    };
+    let Ok(result) = receiver.try_recv() else {
+        return;
+    };
+    st.update_events = None;
+    st.update_last_checked_unix = Some(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    );
+    st.update_state = match result {
+        Ok(release) => UpdateState::Done {
+            verdict: strandcut_app::settings::update_verdict(
+                env!("CARGO_PKG_VERSION"),
+                &release.tag,
+            ),
+            tag: release.tag,
+            html_url: release.html_url,
+        },
+        Err(message) => UpdateState::Failed(message),
+    };
+    refresh_update_ui(window, st);
+}
+
+/// FFmpeg version token probed once per process (same
+/// caching precedent as vidstab_available: fixing PATH
+/// or installing ffmpeg needs a restart, which the
+/// About page states). `None` = engine not found or
+/// unrecognized output.
+fn ffmpeg_version() -> Option<String> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            let output = std::process::Command::new(strandcut_ai::captions::ffmpeg_binary())
+                .arg("-version")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&output.stdout);
+            strandcut_app::settings::parse_ffmpeg_version(text.lines().next()?)
+        })
+        .clone()
+}
+
+/// Whether About rows were pushed at least once
+/// (language switches refresh them only then, so
+/// startup never pays the FFmpeg subprocess probe;
+/// entering Settings pushes them).
+fn system_info_pushed() -> bool {
+    SYSTEM_INFO_PUSHED.load(Ordering::SeqCst)
+}
+
+static SYSTEM_INFO_PUSHED: AtomicBool = AtomicBool::new(false);
+
+/// Gather the real system facts for Settings > About:
+/// compile-time version/profile/target/rustc (build.rs),
+/// OS/arch/threads, project format, libav flavour, and
+/// the cached FFmpeg probe.
+fn gather_system_info() -> strandcut_app::settings::SystemInfo {
+    let target = env!("STRANDCUT_TARGET");
+    let rustc = env!("STRANDCUT_RUSTC");
+    strandcut_app::settings::SystemInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+        .to_string(),
+        target: if target.is_empty() {
+            "unknown".to_string()
+        } else {
+            target.to_string()
+        },
+        ffmpeg_version: ffmpeg_version(),
+        libav: cfg!(feature = "libav"),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        threads: std::thread::available_parallelism().ok().map(|n| n.get()),
+        project_format_version: strandcut_core::PROJECT_FORMAT_VERSION,
+        rustc: (!rustc.is_empty()).then(|| rustc.to_string()),
+    }
+}
+
+/// Settings > About (batch 4): localized system-info
+/// rows + English copyable text from one assembly, and
+/// log/config folder buttons gated on the directories
+/// really existing right now.
+fn refresh_system_info(window: &MainWindow, st: &AppState) {
+    use strandcut_app::settings::SystemInfoLabels;
+    let info = gather_system_info();
+    let labels = SystemInfoLabels {
+        application: i18n::tr(st.lang, Key::SetSysApplication),
+        build: i18n::tr(st.lang, Key::SetSysBuild),
+        renderer: i18n::tr(st.lang, Key::SetSysRenderer),
+        ffmpeg: "FFmpeg",
+        libav: i18n::tr(st.lang, Key::SetSysLibav),
+        operating_system: i18n::tr(st.lang, Key::SetSysOs),
+        processor: i18n::tr(st.lang, Key::SetSysProcessor),
+        project_format: i18n::tr(st.lang, Key::SetSysProjectFormat),
+        toolchain: i18n::tr(st.lang, Key::SetSysToolchain),
+        not_found: i18n::tr(st.lang, Key::SetSysNotFound),
+        on: i18n::tr(st.lang, Key::SetSysOn),
+        off: i18n::tr(st.lang, Key::SetSysOff),
+        threads: i18n::tr(st.lang, Key::SetSysThreads),
+        unknown: i18n::tr(st.lang, Key::SetSysUnknown),
+    };
+    let rows: Vec<SystemInfoRowView> = strandcut_app::settings::system_info_entries(&info, &labels)
+        .into_iter()
+        .map(|(label, value)| SystemInfoRowView {
+            label: label.into(),
+            value: value.into(),
+        })
+        .collect();
+    window.set_system_info_rows(ModelRc::new(VecModel::from(rows)));
+    window.set_system_info_text(strandcut_app::settings::system_info_text(&info).into());
+    window.set_about_has_log_dir(strandcut_core::diag::log_dir().is_some_and(|dir| dir.is_dir()));
+    window.set_about_has_config_dir(i18n::user_config_dir().is_some_and(|dir| dir.is_dir()));
+    SYSTEM_INFO_PUSHED.store(true, Ordering::SeqCst);
+}
+
+/// Generate + persist the automation token on first use.
+/// Failure (no OS random source, unwritable config) is
+/// returned for verbatim display; the server never runs
+/// with a weak or empty token.
+fn ensure_mcp_token(st: &mut AppState) -> Result<(), String> {
+    if !st.mcp_token.is_empty() {
+        return Ok(());
+    }
+    let token = strandcut_mcp::http::generate_token()?;
+    i18n::save_pref("mcp_token", &token)?;
+    st.mcp_token = token;
+    Ok(())
+}
+
+/// Start the automation server on the configured port.
+/// On failure the intent stays on and `mcp_error` carries
+/// the reason (settings page + status bar show it).
+fn start_mcp(window: &MainWindow, st: &mut AppState) {
+    if st.mcp_server.is_some() {
+        refresh_mcp_ui(window, st);
+        return;
+    }
+    let result = ensure_mcp_token(st)
+        .and_then(|()| strandcut_mcp::http::HttpServer::start(st.mcp_port, st.mcp_token.clone()));
+    match result {
+        Ok(server) => {
+            st.mcp_server = Some(server);
+            st.mcp_error.clear();
+        }
+        Err(message) => {
+            st.mcp_error = message;
+        }
+    }
+    refresh_mcp_ui(window, st);
+}
+
+/// Stop the automation server: the listener closes
+/// synchronously (port free immediately, open connections
+/// cut, in-flight tools cancelled); joining the worker
+/// happens on a side thread so a tool draining its
+/// cancellation never freezes the GUI.
+fn stop_mcp(window: &MainWindow, st: &mut AppState) {
+    if let Some(mut server) = st.mcp_server.take() {
+        server.shutdown_listener();
+        std::thread::spawn(move || server.stop());
+    }
+    st.mcp_error.clear();
+    refresh_mcp_ui(window, st);
 }
 
 fn poll_model_download(window: &MainWindow, st: &mut AppState) {
@@ -1272,8 +1813,9 @@ fn poll_model_download(window: &MainWindow, st: &mut AppState) {
     let mut done = None;
     loop {
         match receiver.try_recv() {
-            Ok(ModelEvent::Progress(message)) => {
+            Ok(ModelEvent::Progress(message, frac)) => {
                 window.set_model_progress(message.into());
+                window.set_model_progress_frac(frac);
             }
             Ok(ModelEvent::Done(result)) => {
                 done = Some(result);
@@ -1286,7 +1828,8 @@ fn poll_model_download(window: &MainWindow, st: &mut AppState) {
     st.model_events = None;
     window.set_model_busy_index(-1);
     window.set_model_progress("".into());
-    refresh_model_rows(window);
+    window.set_model_progress_frac(-1.0);
+    refresh_model_cards(window, st);
     refresh_ai_panel(window, st);
     match result {
         Ok(()) => set_status(window, i18n::tr(st.lang, Key::SetModelReady)),
@@ -1296,6 +1839,14 @@ fn poll_model_download(window: &MainWindow, st: &mut AppState) {
 
 fn apply_language(window: &MainWindow, st: &AppState) {
     let lang = st.lang;
+    // Std-widgets' own strings (StandardButton kinds) follow
+    // the bundled zh translations; en is the source language.
+    // Best-effort: a missing bundle leaves English labels,
+    // never blocks the switch.
+    let _ = slint::select_bundled_translation(match lang {
+        Lang::Zh => "zh",
+        Lang::En => "en",
+    });
     let t = |key: Key| -> slint::SharedString { i18n::tr(lang, key).into() };
     window.set_language_index(st.lang_pref.combo_index());
     window.set_t_new(t(Key::New));
@@ -1325,7 +1876,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ai_scope(t(Key::AiScope));
     window.set_t_ai_scope_timeline(t(Key::AiScopeTimeline));
     window.set_t_ai_scope_clip(t(Key::AiScopeClip));
-    window.set_t_ai_cancel(t(Key::AiCancel));
     window.set_t_ai_delete_model(t(Key::AiDeleteModel));
     window.set_t_ai_tts(t(Key::AiTts));
     window.set_t_ai_denoise(t(Key::AiDenoise));
@@ -1389,11 +1939,35 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_text_hint(t(Key::TextHint));
     window.set_t_transition_hint(t(Key::TransitionHint));
     window.set_t_effects_hint(t(Key::EffectsHint));
-    window.set_t_settings(t(Key::Settings));
+    window.set_t_settings_title(t(Key::Settings));
     window.set_t_set_general(t(Key::SetGeneral));
     window.set_t_set_appearance(t(Key::SetAppearance));
     window.set_t_set_shortcuts(t(Key::SetShortcuts));
-    window.set_t_set_models(t(Key::SetModels));
+    window.set_t_set_transcriber(t(Key::SetTranscriber));
+    window.set_t_set_voice(t(Key::SetVoice));
+    window.set_t_set_enhance(t(Key::SetEnhance));
+    window.set_t_set_automation(t(Key::SetAutomation));
+    window.set_t_set_automation_note(t(Key::SetAutomationNote));
+    window.set_t_set_mcp_enable(t(Key::SetMcpEnable));
+    window.set_t_set_mcp_address(t(Key::SetMcpAddress));
+    window.set_t_set_mcp_port(t(Key::SetMcpPort));
+    window.set_t_set_mcp_apply_port(t(Key::SetMcpApplyPort));
+    window.set_t_set_mcp_token(t(Key::SetMcpToken));
+    window.set_t_set_mcp_token_none(t(Key::SetMcpTokenNone));
+    window.set_t_set_mcp_show_token(t(Key::SetMcpShowToken));
+    window.set_t_set_mcp_hide_token(t(Key::SetMcpHideToken));
+    window.set_t_set_mcp_copy_token(t(Key::SetMcpCopyToken));
+    window.set_t_set_mcp_regenerate(t(Key::SetMcpRegenerate));
+    window.set_t_set_mcp_security_note(t(Key::SetMcpSecurityNote));
+    window.set_t_set_version_note(t(Key::SetVersionNote));
+    window.set_t_set_check_updates(t(Key::SetCheckUpdates));
+    window.set_t_set_checking_updates(t(Key::SetCheckingUpdates));
+    window.set_t_set_open_download_page(t(Key::SetOpenDownloadPage));
+    window.set_t_set_system_info(t(Key::SetSystemInfo));
+    window.set_t_set_copy_system_info(t(Key::SetCopySystemInfo));
+    window.set_t_set_open_log_folder(t(Key::SetOpenLogFolder));
+    window.set_t_set_open_config_folder(t(Key::SetOpenConfigFolder));
+    window.set_t_set_sys_probe_note(t(Key::SetSysProbeNote));
     window.set_t_set_about(t(Key::SetAbout));
     window.set_t_set_snap(t(Key::SetSnap));
     window.set_t_set_click_seek(t(Key::SetClickSeek));
@@ -1414,6 +1988,9 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_set_model_ready(t(Key::SetModelReady));
     window.set_t_set_model_missing(t(Key::SetModelMissing));
     window.set_t_set_model_corrupt(t(Key::SetModelCorrupt));
+    window.set_t_set_model_in_use(t(Key::SetModelInUse));
+    window.set_t_set_model_speed(t(Key::SetModelSpeed));
+    window.set_t_set_model_local(t(Key::SetModelLocal));
     window.set_t_set_version(t(Key::SetVersion));
     window.set_t_set_license(t(Key::SetLicense));
     window.set_t_title_label(t(Key::TitleLabel));
@@ -1509,8 +2086,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_fps_placeholder(t(Key::FpsCustomPlaceholder));
     window.set_t_canvas_note(t(Key::CanvasNote));
     window.set_t_match_first_media(t(Key::MatchFirstMedia));
-    window.set_t_cancel(t(Key::Cancel));
-    window.set_t_apply_canvas(t(Key::ApplyCanvas));
     window.set_t_export_settings(t(Key::ExportSettings));
     window.set_t_resolution(t(Key::Resolution));
     window.set_t_follow_canvas(t(Key::FollowCanvas));
@@ -1568,7 +2143,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
         .into(),
     );
     window.set_t_sc_hint(t(Key::ScEditHint));
-    window.set_t_sc_reset(t(Key::ScResetDefaults));
     window.set_t_sc_unbind(t(Key::ScUnbind));
     window.set_t_sc_capturing(t(Key::ScCapturing));
     window.set_t_sc_fixed_note(t(Key::ScFixedNote));
@@ -1594,6 +2168,12 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_program_title(i18n::tr(lang, Key::ProgramMonitor).into());
     refresh_command_tooltips(window, st);
     refresh_shortcut_rows(window, st);
+    refresh_model_cards(window, st);
+    refresh_mcp_ui(window, st);
+    refresh_update_ui(window, st);
+    if system_info_pushed() {
+        refresh_system_info(window, st);
+    }
     window.set_status(i18n::tr(lang, Key::Ready).into());
 }
 
@@ -2230,6 +2810,11 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     // cover extractions.
     if st.page == 0 {
         refresh_home(window, st, false);
+        return;
+    }
+    if st.page == 2 {
+        // Settings page: its properties are bound directly;
+        // editor models re-push on return (enter_editor).
         return;
     }
     clamp_scroll(st);
@@ -4017,7 +4602,14 @@ fn open_url(url: &str) -> Result<(), String> {
 /// everything else is editor-only and must not fire against
 /// the placeholder session (home plan §5.4).
 fn home_command_allowed(id: &str) -> bool {
-    matches!(id, "file.new" | "file.open")
+    matches!(id, "file.new" | "file.open" | "app.settings")
+}
+
+/// Commands allowed from the keyboard on the settings page:
+/// only the settings toggle itself (Ctrl+, exits); editor
+/// commands must not fire behind the page.
+fn settings_command_allowed(id: &str) -> bool {
+    id == "app.settings"
 }
 
 /// Unsaved-changes gate shared by New / Open / card click /
@@ -4185,7 +4777,6 @@ fn enter_home(window: &MainWindow, st: &mut AppState) {
     stop_playback(window, st);
     st.page = 0;
     window.set_page(0);
-    window.set_settings_visible(false);
     window.set_canvas_panel_visible(false);
     window.set_export_panel_visible(false);
     window.set_ai_panel_visible(false);
@@ -4205,6 +4796,50 @@ fn enter_editor(window: &MainWindow, st: &mut AppState) {
     window.set_page(1);
     window.set_home_status("".into());
     after_edit(window, st);
+}
+
+/// Enter the settings full page (page 2) from home or the
+/// editor, remembering where to return to. Playback pauses;
+/// the editor session state lives in Rust and is untouched.
+fn enter_settings(window: &MainWindow, st: &mut AppState) {
+    if st.page == 2 {
+        return;
+    }
+    stop_playback(window, st);
+    st.settings_return_page = st.page;
+    st.page = 2;
+    window.set_page(2);
+    // The title LineEdit is destroyed with the editor tree;
+    // its editing flag must not stay stuck and block keys.
+    window.set_title_editing(false);
+    window.set_settings_category(st.settings_category);
+    refresh_model_cards(window, st);
+    refresh_shortcut_rows(window, st);
+    // Automation state + port field reset to the applied
+    // port (discards any half-typed value from last time).
+    window.set_mcp_port_text(st.mcp_port.to_string().into());
+    refresh_mcp_ui(window, st);
+    refresh_update_ui(window, st);
+    window.set_about_status("".into());
+    refresh_system_info(window, st);
+}
+
+/// Leave the settings page back to the page it was entered
+/// from (home reloads its entries; the editor re-pushes its
+/// models, as its UI tree is recreated).
+fn exit_settings(window: &MainWindow, st: &mut AppState) {
+    if st.page != 2 {
+        return;
+    }
+    // A shortcut capture in flight dies with the page.
+    if st.shortcut_capturing.take().is_some() {
+        refresh_shortcut_rows(window, st);
+    }
+    if st.settings_return_page == 1 {
+        enter_editor(window, st);
+    } else {
+        enter_home(window, st);
+    }
 }
 
 /// Open `path` as the current session and enter the editor
@@ -4295,7 +4930,9 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             let save_error = i18n::save_language_preference(st.lang_pref).err();
             apply_language(&window, &st);
             refresh(&window, &mut st);
-            update_preview(&window, &mut st);
+            if st.page == 1 {
+                update_preview(&window, &mut st);
+            }
             if window.get_export_panel_visible() {
                 populate_export_panel(&window, &st);
             }
@@ -5729,6 +6366,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 _ => 0,
             };
             window.set_ai_scope_index(scope);
+            window.set_ai_model_index(st.caption_model_index as i32);
             window.set_ai_progress("".into());
             refresh_ai_panel(window, st);
             window.set_ai_panel_visible(true);
@@ -5740,8 +6378,17 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         let state = state.clone();
         window.on_ai_settings_changed(move |model, language, scope| {
             let Some(window) = weak.upgrade() else { return };
-            let st = state.borrow();
-            window.set_ai_model_index(model.clamp(0, 3));
+            let mut st = state.borrow_mut();
+            let model = model.clamp(0, 3);
+            if model as usize != st.caption_model_index {
+                st.caption_model_index = model as usize;
+                let _ = i18n::save_pref(
+                    "caption_model",
+                    strandcut_app::settings::caption_model_id(st.caption_model_index),
+                );
+                refresh_model_cards(&window, &st);
+            }
+            window.set_ai_model_index(model);
             window.set_ai_language_index(language.clamp(0, 2));
             window.set_ai_scope_index(scope.clamp(0, 1));
             refresh_ai_panel(&window, &st);
@@ -5766,6 +6413,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 None => set_status(window, i18n::tr(st.lang, Key::AiEngineMissing)),
             }
             refresh_ai_panel(window, st);
+            refresh_model_cards(window, st);
         }
     );
 
@@ -5906,6 +6554,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 None => set_status(window, i18n::tr(st.lang, Key::AiSherpaMissing)),
             }
             refresh_ai_tool_panel(window, st);
+            refresh_model_cards(window, st);
         }
     );
 
@@ -6418,13 +7067,237 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     }
 
     on!(
-        on_open_settings,
+        on_toggle_settings,
         |window: &MainWindow, st: &mut AppState| {
-            refresh_model_rows(window);
-            window.set_settings_visible(true);
-            let _ = st;
+            if st.page == 2 {
+                exit_settings(window, st);
+            } else {
+                enter_settings(window, st);
+            }
         }
     );
+
+    on!(
+        on_close_settings,
+        |window: &MainWindow, st: &mut AppState| {
+            exit_settings(window, st);
+        }
+    );
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_settings_category(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.settings_category = index.clamp(0, 8);
+            window.set_settings_category(st.settings_category);
+            let _ = i18n::save_pref("settings_category", &st.settings_category.to_string());
+            refresh_model_cards(&window, &st);
+            refresh_mcp_ui(&window, &st);
+            refresh_update_ui(&window, &st);
+            if st.settings_category == 8 {
+                // Folder existence is rechecked on entry
+                // to About (directories may have appeared
+                // since the page was opened).
+                refresh_system_info(&window, &st);
+            }
+        });
+    }
+
+    // Settings > Automation (batch 3). The switch is the
+    // persisted intent; starting can fail (port in use)
+    // without flipping it back off — the failure text
+    // shows in the page and the status bar.
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_mcp_enabled(move |enabled| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            if enabled == st.mcp_enabled {
+                refresh_mcp_ui(&window, &st);
+                return;
+            }
+            st.mcp_enabled = enabled;
+            let _ = i18n::save_pref("mcp_enabled", if enabled { "1" } else { "0" });
+            if enabled {
+                start_mcp(&window, &mut st);
+                if !st.mcp_error.is_empty() {
+                    let error = st.mcp_error.clone();
+                    set_status(&window, i18n::trf(st.lang, Key::SetMcpFailed, &[&error]));
+                }
+            } else {
+                stop_mcp(&window, &mut st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_apply_mcp_port(move |text| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(port) = strandcut_app::settings::parse_mcp_port(&text) else {
+                // Invalid input changes nothing; say so in
+                // the status bar and reset the field to the
+                // applied port (mcp_error is reserved for
+                // start failures).
+                set_status(&window, i18n::tr(st.lang, Key::SetMcpPortInvalid));
+                window.set_mcp_port_text(st.mcp_port.to_string().into());
+                refresh_mcp_ui(&window, &st);
+                return;
+            };
+            if port == st.mcp_port && st.mcp_server.is_some() {
+                window.set_mcp_port_text(port.to_string().into());
+                refresh_mcp_ui(&window, &st);
+                return;
+            }
+            st.mcp_port = port;
+            let _ = i18n::save_pref("mcp_port", &port.to_string());
+            window.set_mcp_port_text(port.to_string().into());
+            if st.mcp_enabled {
+                // Restart the listener on the new port; the
+                // result (running / verbatim failure) shows
+                // in the status line. A failed restart leaves
+                // the server stopped with the intent on.
+                stop_mcp(&window, &mut st);
+                start_mcp(&window, &mut st);
+                if !st.mcp_error.is_empty() {
+                    let error = st.mcp_error.clone();
+                    set_status(&window, i18n::trf(st.lang, Key::SetMcpFailed, &[&error]));
+                }
+            } else {
+                st.mcp_error.clear();
+                refresh_mcp_ui(&window, &st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_regenerate_mcp_token(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            match strandcut_mcp::http::generate_token()
+                .and_then(|token| i18n::save_pref("mcp_token", &token).map(|()| token))
+            {
+                Ok(token) => {
+                    st.mcp_token = token;
+                    // Old token dies immediately, even for
+                    // connections not yet authenticated.
+                    if let Some(server) = &st.mcp_server {
+                        server.set_token(st.mcp_token.clone());
+                    }
+                    if st.mcp_server.is_some() {
+                        st.mcp_error.clear();
+                    }
+                }
+                Err(message) => {
+                    st.mcp_error = message;
+                }
+            }
+            refresh_mcp_ui(&window, &st);
+        });
+    }
+
+    on!(
+        on_mcp_token_copied,
+        |window: &MainWindow, st: &mut AppState| {
+            set_status(window, i18n::tr(st.lang, Key::SetMcpTokenCopied));
+        }
+    );
+
+    // Settings > Version (batch 4): manual check only —
+    // one GitHub releases/latest query per click on a
+    // worker thread, single-flight, result polled in
+    // tick. Nothing is downloaded or installed; a newer
+    // release only offers its download page.
+    on!(
+        on_check_updates,
+        |window: &MainWindow, st: &mut AppState| {
+            if st.update_events.is_some() {
+                return;
+            }
+            let (sender, receiver) = std::sync::mpsc::channel();
+            st.update_events = Some(receiver);
+            st.update_state = UpdateState::Checking;
+            st.update_link_error.clear();
+            refresh_update_ui(window, st);
+            std::thread::spawn(move || {
+                let _ = sender.send(strandcut_ai::fetch_latest_release());
+            });
+        }
+    );
+
+    on!(
+        on_open_download_page,
+        |window: &MainWindow, st: &mut AppState| {
+            let UpdateState::Done { html_url, .. } = &st.update_state else {
+                return;
+            };
+            let url = html_url.clone();
+            match open_url(&url) {
+                Ok(()) => st.update_link_error.clear(),
+                Err(message) => st.update_link_error = message,
+            }
+            refresh_update_ui(window, st);
+        }
+    );
+
+    // Settings > About (batch 4): copy confirmation,
+    // real links (home-rail targets), log/config folders.
+    on!(
+        on_system_info_copied,
+        |window: &MainWindow, st: &mut AppState| {
+            let text = i18n::tr(st.lang, Key::SetSystemInfoCopied);
+            window.set_about_status(text.into());
+            set_status(window, text);
+        }
+    );
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_open_about_link(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let st = state.borrow();
+            let Some(url) = HOME_LINKS.get(index.max(0) as usize) else {
+                return;
+            };
+            if let Err(message) = open_url(url) {
+                window
+                    .set_about_status(i18n::trf(st.lang, Key::HomeLinkFailed, &[&message]).into());
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_open_about_folder(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let st = state.borrow();
+            let dir = if index == 0 {
+                strandcut_core::diag::log_dir()
+            } else {
+                i18n::user_config_dir()
+            };
+            let result = dir
+                .filter(|dir| dir.is_dir())
+                .ok_or_else(|| "folder no longer exists".to_string())
+                .and_then(|dir| open_url(&dir.to_string_lossy()));
+            if let Err(message) = result {
+                window.set_about_status(
+                    i18n::trf(st.lang, Key::SetOpenFolderFailed, &[&message]).into(),
+                );
+            }
+            // Re-gate the buttons on current existence.
+            refresh_system_info(&window, &st);
+        });
+    }
 
     {
         let weak = window.as_weak();
@@ -6532,19 +7405,27 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             let (sender, receiver) = std::sync::mpsc::channel();
             st.model_events = Some(receiver);
             window.set_model_busy_index(index);
+            window.set_model_progress_frac(-1.0);
             let idx = index.max(0) as usize;
             std::thread::spawn(move || {
                 let progress_sender = sender.clone();
                 let mut progress = move |phase: strandcut_ai::DownloadPhase| {
-                    let message = match phase {
-                        strandcut_ai::DownloadPhase::Downloading { received, total } => format!(
-                            "{:.0} / {:.0} MB",
-                            received as f64 / 1_000_000.0,
-                            total as f64 / 1_000_000.0
+                    let (message, frac) = match phase {
+                        strandcut_ai::DownloadPhase::Downloading { received, total } => (
+                            format!(
+                                "{:.0} / {:.0} MB",
+                                received as f64 / 1_000_000.0,
+                                total as f64 / 1_000_000.0
+                            ),
+                            if total > 0 {
+                                (received as f64 / total as f64) as f32
+                            } else {
+                                -1.0
+                            },
                         ),
-                        strandcut_ai::DownloadPhase::Verifying => "SHA-256…".to_string(),
+                        strandcut_ai::DownloadPhase::Verifying => ("SHA-256…".to_string(), -1.0),
                     };
-                    let _ = progress_sender.send(ModelEvent::Progress(message));
+                    let _ = progress_sender.send(ModelEvent::Progress(message, frac));
                 };
                 let result = if idx < strandcut_ai::SPEECH_MODELS.len() {
                     strandcut_ai::download_model(
@@ -6590,7 +7471,11 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                     }
                 });
             match result {
-                Ok(()) => refresh_model_rows(&window),
+                Ok(()) => {
+                    refresh_model_cards(&window, &st);
+                    refresh_ai_panel(&window, &st);
+                    refresh_ai_tool_panel(&window, &st);
+                }
                 Err(message) => set_status(&window, &message),
             }
         });
@@ -6603,6 +7488,28 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     );
+
+    // Transcriber single-select (settings batch 2): persist
+    // caption_model=<id> and mirror into the captions
+    // panel picker. Selecting an undownloaded tier only
+    // preselects it; generation still goes through the
+    // panel's explicit download-and-generate confirmation.
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_select_caption_model(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.caption_model_index = index.clamp(0, 3) as usize;
+            let _ = i18n::save_pref(
+                "caption_model",
+                strandcut_app::settings::caption_model_id(st.caption_model_index),
+            );
+            window.set_ai_model_index(st.caption_model_index as i32);
+            refresh_model_cards(&window, &st);
+            refresh_ai_panel(&window, &st);
+        });
+    }
 
     on!(on_zoom_in, |window: &MainWindow, st: &mut AppState| {
         zoom_by(window, st, 1.25);
@@ -6969,8 +7876,12 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                     return false;
                 };
                 // Home page: editor commands must not fire
-                // against the placeholder session.
+                // against the placeholder session. Settings
+                // page: only the toggle (exit) fires.
                 if st.page == 0 && !home_command_allowed(meta.id) {
+                    return false;
+                }
+                if st.page == 2 && !settings_command_allowed(meta.id) {
                     return false;
                 }
                 if let Some(reason) = meta.disabled_reason(&command_context(&st)) {
@@ -7000,7 +7911,7 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "file.import_media" => window.invoke_import_media(),
         "file.export_video" => window.invoke_open_export_settings(),
         "file.canvas" => window.invoke_open_canvas_settings(),
-        "app.settings" => window.invoke_open_settings(),
+        "app.settings" => window.invoke_toggle_settings(),
         "edit.undo" => window.invoke_undo(),
         "edit.redo" => window.invoke_redo(),
         "edit.split" => window.invoke_split_clip(),
@@ -7722,18 +8633,23 @@ mod home_tests {
     }
 
     #[test]
-    fn home_keyboard_gate_allows_only_new_and_open() {
+    fn home_keyboard_gate_allows_only_new_open_and_settings() {
         assert!(home_command_allowed("file.new"));
         assert!(home_command_allowed("file.open"));
+        assert!(home_command_allowed("app.settings"));
         for id in [
             "file.home",
             "file.save",
             "file.export_video",
-            "app.settings",
             "edit.undo",
             "playback.play_pause",
         ] {
             assert!(!home_command_allowed(id), "{id}");
+        }
+        // Settings page: only the toggle itself (exit) fires.
+        assert!(settings_command_allowed("app.settings"));
+        for id in ["file.new", "edit.undo", "playback.play_pause"] {
+            assert!(!settings_command_allowed(id), "{id}");
         }
     }
 }

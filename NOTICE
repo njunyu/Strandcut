@@ -117,7 +117,8 @@ Third-party components
   (ggerganov/whisper.cpp) are downloaded by the user, after
   explicit confirmation, into the per-user data directory and
   verified against pinned SHA-256 hashes. See docs/ai.md.
-- ureq (HTTPS model downloads) is MIT OR Apache-2.0; its rustls
+- ureq (HTTPS model downloads and the manual update check)
+  is MIT OR Apache-2.0; its rustls
   TLS stack is Apache-2.0 / MIT / ISC licensed. The bundled
   webpki-roots CA certificate data is CDLA-Permissive-2.0
   (verified by cargo-deny, 2026-12-28; see deny.toml).

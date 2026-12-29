@@ -214,6 +214,8 @@ export component HomePane inherits Rectangle {
     in-out property <string> t-remove;
     in-out property <string> t-recover-autosave;
     in-out property <string> t-dismiss;
+    in-out property <string> t-settings;
+    in-out property <string> t-settings-tooltip;
     callback new-project();
     callback open-project();
     // 0 documentation, 1 GitHub, 2 report an issue.
@@ -222,6 +224,7 @@ export component HomePane inherits Rectangle {
     callback remove-card(int);
     callback recover-autosave();
     callback dismiss-recovery();
+    callback open-settings();
     property <int> columns: max(1,
         floor((root.width - 264px - 48px + 16px) / 280px));
 
@@ -253,6 +256,13 @@ export component HomePane inherits Rectangle {
                     clicked => { root.open-project(); }
                 }
                 Rectangle { vertical-stretch: 1; }
+                IconButton {
+                    icon: @image-url("../icons/settings.svg");
+                    label: root.t-settings;
+                    tooltip: root.t-settings-tooltip;
+                    btn-width: 224px;
+                    clicked => { root.open-settings(); }
+                }
                 LinkRow {
                     label: root.t-docs;
                     clicked => { root.open-link(0); }

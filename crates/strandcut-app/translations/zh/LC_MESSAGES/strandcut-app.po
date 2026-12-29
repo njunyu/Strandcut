@@ -1,0 +1,57 @@
+# Chinese translations for the strings Slint's std-widgets
+# render themselves (StandardButton kinds). The rest of the
+# UI is translated by src/i18n.rs; this bundle exists so a
+# StandardButton never falls back to English in the zh UI.
+# Selected at runtime via select_bundled_translation in
+# apply_language (main.rs).
+msgid ""
+msgstr ""
+"Project-Id-Version: strandcut-app\n"
+"Language: zh\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "StandardButton"
+msgid "OK"
+msgstr "确定"
+
+msgctxt "StandardButton"
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "StandardButton"
+msgid "Apply"
+msgstr "应用"
+
+msgctxt "StandardButton"
+msgid "Close"
+msgstr "关闭"
+
+msgctxt "StandardButton"
+msgid "Reset"
+msgstr "重置"
+
+msgctxt "StandardButton"
+msgid "Help"
+msgstr "帮助"
+
+msgctxt "StandardButton"
+msgid "Yes"
+msgstr "是"
+
+msgctxt "StandardButton"
+msgid "No"
+msgstr "否"
+
+msgctxt "StandardButton"
+msgid "Abort"
+msgstr "中止"
+
+msgctxt "StandardButton"
+msgid "Retry"
+msgstr "重试"
+
+msgctxt "StandardButton"
+msgid "Ignore"
+msgstr "忽略"

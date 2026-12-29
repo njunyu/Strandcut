@@ -4697,6 +4697,7 @@ name = "strandcut-ai"
 version = "0.1.1"
 dependencies = [
  "ort",
+ "serde_json",
  "strandcut-core",
  "ureq",
 ]
@@ -4715,6 +4716,7 @@ dependencies = [
  "strandcut-ai",
  "strandcut-core",
  "strandcut-export",
+ "strandcut-mcp",
  "strandcut-media",
  "winresource",
 ]

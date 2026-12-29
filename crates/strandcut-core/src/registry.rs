@@ -291,8 +291,8 @@ pub const COMMANDS: &[CommandMeta] = &[
         requirement: Requirement::Always,
         mcp_tool: None,
         bindable: true,
-        description_en: "Open application settings.",
-        description_zh: "打开应用设置。",
+        description_en: "Open or close the settings page.",
+        description_zh: "打开或关闭设置页面。",
     },
     CommandMeta {
         id: "app.language",

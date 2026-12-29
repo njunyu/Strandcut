@@ -129,12 +129,23 @@ export struct TrackView {
     is-target: bool,
 }
 
-// One AI model row in Settings > Models.
-export struct ModelRowView {
+// One AI model card in Settings > Transcriber / Voice /
+// Enhance (settings plan batch 2). `index` is the global
+// catalog index (0..3 whisper, 4 Kokoro, 5 denoise,
+// 6 matte, 7 upscale) the download/delete callbacks use.
+export struct ModelCardView {
+    index: int,
     name: string,
-    detail: string,
+    description: string,
+    size-label: string,
     // 0 missing, 1 ready, 2 corrupt.
     state: int,
+    // Transcriber single-select (caption_model); always
+    // false outside the transcriber category.
+    selected: bool,
+    // Relative speed segments 1..4 for whisper tiers,
+    // 0 = no bar (voice/enhance cards).
+    speed-tier: int,
 }
 
 export struct AssetView {
@@ -174,6 +185,14 @@ export struct ShortcutRowView {
     keys: string,
     capturing: bool,
     overridden: bool,
+}
+
+// One key/value row in Settings > About system
+// information (settings plan batch 4); assembled in
+// Rust from real compile-time / probe facts.
+export struct SystemInfoRowView {
+    label: string,
+    value: string,
 }
 
 // One recent-project card on the home page (home plan §4).

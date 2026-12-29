@@ -8,6 +8,9 @@ license.workspace = true
 
 [dependencies]
 strandcut-core.workspace = true
+# GitHub latest-release JSON for the manual update check
+# (src/net.rs); same workspace-pinned version core/app use.
+serde_json.workspace = true
 # HTTPS model downloads with progress/cancel. MIT OR Apache-2.0
 # (rustls TLS stack; see NOTICE).
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }

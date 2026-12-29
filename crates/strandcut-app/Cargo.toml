@@ -17,8 +17,10 @@ path = "src/main.rs"
 [features]
 # Linked libav preview + audio playback (see strandcut-media).
 # Adds cpal for cross-platform audio output (WASAPI on Windows,
-# ALSA on Linux — needs libasound2-dev to build there).
-libav = ["strandcut-media/libav", "strandcut-export/libav", "dep:cpal"]
+# ALSA on Linux — needs libasound2-dev to build there). The
+# embedded automation server (strandcut-mcp HTTP) follows the
+# same build flavour, so its export matches the GUI's.
+libav = ["strandcut-media/libav", "strandcut-export/libav", "strandcut-mcp/libav", "dep:cpal"]
 
 [dependencies]
 # Recent-projects JSON (src/recent.rs); same workspace-pinned
@@ -29,6 +31,10 @@ strandcut-core.workspace = true
 strandcut-media.workspace = true
 strandcut-export.workspace = true
 strandcut-ai.workspace = true
+# Embedded automation server (Settings > Automation):
+# loopback MCP-over-HTTP transport, workspace-internal,
+# no new third-party package.
+strandcut-mcp.workspace = true
 # Slint is tri-licensed (GPL-3.0-only / royalty-free / commercial).
 # Strandcut elects the GPL-3.0-only option; see NOTICE.
 slint = "1.19"

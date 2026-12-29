@@ -1,6 +1,6 @@
 // Local AI tools overlay panel (TTS/denoise/matte/upscale/stabilize).
 import { Theme } from "../theme.slint";
-import { Button, ComboBox, LineEdit, Slider } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ProgressIndicator, Slider, StandardButton } from "std-widgets.slint";
 
 export component AiToolPanel inherits Rectangle {
     in-out property <bool> ai-tool-panel-visible;
@@ -19,7 +19,6 @@ export component AiToolPanel inherits Rectangle {
     in-out property <string> ai-tool-model-state;
     in-out property <string> ai-tool-progress;
     in-out property <string> ai-tool-start-label;
-    in-out property <string> t-ai-cancel;
     in-out property <string> t-ai-delete-model;
     in-out property <string> t-ai-tts;
     in-out property <string> t-ai-upscale;
@@ -47,7 +46,6 @@ export component AiToolPanel inherits Rectangle {
     in-out property <string> t-ai-mode-crop;
     in-out property <string> t-ai-mode-black;
     in-out property <string> t-ai-stabilize-hint;
-    in-out property <string> t-close;
     callback ai-tool-start();
     callback ai-tool-cancel();
     callback ai-tool-delete-model();
@@ -276,6 +274,7 @@ export component AiToolPanel inherits Rectangle {
                 font-size: 13px;
                 wrap: word-wrap;
             }
+            if root.ai-tool-busy: ProgressIndicator { indeterminate: true; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
@@ -284,12 +283,12 @@ export component AiToolPanel inherits Rectangle {
                     clicked => { root.ai-tool-delete-model(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Button {
-                    text: root.t-close;
+                StandardButton {
+                    kind: StandardButtonKind.close;
                     clicked => { root.ai-tool-panel-visible = false; }
                 }
-                if root.ai-tool-busy: Button {
-                    text: root.t-ai-cancel;
+                if root.ai-tool-busy: StandardButton {
+                    kind: StandardButtonKind.cancel;
                     clicked => { root.ai-tool-cancel(); }
                 }
                 Button {

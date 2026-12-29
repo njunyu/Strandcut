@@ -1,5 +1,31 @@
 fn main() {
-    slint_build::compile("ui/app.slint").expect("Slint UI compilation failed");
+    // System information for Settings > About (settings
+    // plan batch 4): target triple + rustc version are
+    // compile-time facts only a build script can capture.
+    // A failed rustc probe emits an empty value and the
+    // About page omits the toolchain row (never invented).
+    let target = std::env::var("TARGET").unwrap_or_default();
+    println!("cargo:rustc-env=STRANDCUT_TARGET={target}");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let rustc_version = std::process::Command::new(rustc)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default();
+    println!("cargo:rustc-env=STRANDCUT_RUSTC={rustc_version}");
+    // Pin the widget style explicitly (component plan batch
+    // 1): fluent-dark, so an upstream default change cannot
+    // silently restyle every std widget; Palette.color-scheme
+    // is also forced dark at runtime (app.slint init).
+    // Bundled translations carry only the std-widgets' own
+    // strings (StandardButton kinds) in zh; the app's UI
+    // strings live in src/i18n.rs.
+    let config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent-dark".into())
+        .with_bundled_translations("translations");
+    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compilation failed");
     // Embed the app icon into the Windows exe (Explorer/taskbar).
     // The .ico is stored base64-encoded so the repo snapshot
     // tooling (text-only) can carry it; decode to OUT_DIR here.

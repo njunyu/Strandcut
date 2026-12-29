@@ -21,7 +21,7 @@ import { CanvasPanel } from "panes/canvas-panel.slint";
 import { ExportPanel } from "panes/export-panel.slint";
 import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
 import { AiToolPanel } from "panes/ai-tool-panel.slint";
-import { SettingsPanel } from "panes/settings-panel.slint";
+import { SettingsPage } from "panes/settings-page.slint";
 import { MarkerPanel } from "panes/marker-panel.slint";
 import { HistoryPanel } from "panes/history-panel.slint";
 import { MetersPane } from "panes/meters-pane.slint";
@@ -29,8 +29,8 @@ import { ScopesPane } from "panes/scopes-pane.slint";
 import { ColorPane } from "panes/color-pane.slint";
 import { MixerPane } from "panes/mixer-pane.slint";
 import { Splitter } from "components/widgets.slint";
-import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView, ProjectCardView } from "types.slint";
-export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelRowView, WaveView, ShortcutRowView, ProjectCardView } from "types.slint";
+import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView } from "types.slint";
+export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView } from "types.slint";
 
 export component MainWindow inherits Window {
     title: root.window-title;
@@ -106,11 +106,13 @@ export component MainWindow inherits Window {
     // workspace, side-pane widths + library category are
     // remembered per workspace and persisted.
     in-out property <int> workspace: 0;
-    // Top-level page: 0 = home (recent projects), 1 = editor.
-    // The editor tree (title bar with workspace tabs/export,
-    // panes, overlays) only exists on page 1; switching back
-    // re-pushes models from Rust (after_edit), session state
-    // lives in Rust, not in the UI tree.
+    // Top-level page: 0 = home (recent projects), 1 = editor,
+    // 2 = settings (full page; entered from home or editor,
+    // returns to the page it came from). The editor tree
+    // (title bar with workspace tabs/export, panes, overlays)
+    // only exists on page 1; switching back re-pushes models
+    // from Rust (after_edit), session state lives in Rust,
+    // not in the UI tree.
     in-out property <int> page: 0;
     in-out property <[ProjectCardView]> project-cards;
     in-out property <string> home-status: "";
@@ -133,18 +135,46 @@ export component MainWindow inherits Window {
     // Inspector context section (tray/library driven).
     in-out property <int> inspector-section: 0;
     in-out property <int> audio-count: 0;
-    // Settings overlay + preferences.
-    in-out property <bool> settings-visible: false;
+    // Settings page (page 2) + preferences. The category is
+    // owned by Rust and persisted across restarts.
+    in-out property <int> settings-category: 0;
     in-out property <bool> pref-click-seek: false;
     in-out property <bool> pref-proxy: true;
     in-out property <int> pref-log-level: 2;
     in-out property <int> pref-accent: 0;
     in-out property <int> pref-autosave-interval: 0;
     in-out property <int> pref-autosave-versions: 2;
-    in-out property <[ModelRowView]> model-rows;
+    in-out property <[ModelCardView]> transcriber-cards;
+    in-out property <[ModelCardView]> voice-cards;
+    in-out property <[ModelCardView]> enhance-cards;
     in-out property <int> model-busy-index: -1;
+    in-out property <string> model-summary: "";
+    in-out property <string> model-engine-note: "";
+    in-out property <string> model-vidstab-note: "";
     in-out property <string> model-progress: "";
+    in-out property <float> model-progress-frac: -1;
+    // Automation MCP HTTP server (settings batch 3):
+    // intent + real status line + live connection count.
+    in-out property <bool> mcp-enabled: false;
+    in-out property <string> mcp-status: "";
+    in-out property <bool> mcp-status-error: false;
+    in-out property <int> mcp-connected: 0;
+    in-out property <string> mcp-endpoint: "";
+    in-out property <string> mcp-port-text: "7420";
+    in-out property <string> mcp-token: "";
     in-out property <string> version-label: "";
+    // Version/About (settings batch 4): manual update
+    // check state + system information rows/copy text.
+    in-out property <bool> update-checking: false;
+    in-out property <string> update-status: "";
+    in-out property <bool> update-status-error: false;
+    in-out property <string> update-last-checked: "";
+    in-out property <bool> update-available: false;
+    in-out property <[SystemInfoRowView]> system-info-rows;
+    in-out property <string> system-info-text: "";
+    in-out property <string> about-status: "";
+    in-out property <bool> about-has-log-dir: false;
+    in-out property <bool> about-has-config-dir: false;
     // Timeline viewport width, mirrored for fit-zoom callers.
     in-out property <length> timeline-width: 0px;
     in-out property <bool> can-redo: false;
@@ -304,7 +334,6 @@ export component MainWindow inherits Window {
     in-out property <string> t-ai-scope: "Scope";
     in-out property <string> t-ai-scope-timeline: "Whole timeline (mixed audio)";
     in-out property <string> t-ai-scope-clip: "Selected clip";
-    in-out property <string> t-ai-cancel: "Cancel";
     in-out property <string> t-ai-delete-model: "Delete model";
     in-out property <string> t-ai-tts: "Voiceover (AI)…";
     in-out property <string> t-ai-denoise: "Denoise clip (AI)…";
@@ -438,8 +467,6 @@ export component MainWindow inherits Window {
     in-out property <string> t-fps-placeholder: "fps (custom allowed)";
     in-out property <string> t-canvas-note: "Width/height must be even (H.264 yuv420p), 16–7680. Titles keep canvas-relative position and font size.";
     in-out property <string> t-match-first-media: "Match first media";
-    in-out property <string> t-cancel: "Cancel";
-    in-out property <string> t-apply-canvas: "Apply canvas";
     in-out property <string> t-export-settings: "Export settings";
     in-out property <string> t-resolution: "Resolution";
     in-out property <string> t-follow-canvas: "Follow canvas";
@@ -485,11 +512,39 @@ export component MainWindow inherits Window {
     in-out property <string> t-text-hint: "";
     in-out property <string> t-transition-hint: "";
     in-out property <string> t-effects-hint: "";
+    // t-settings carries the registry tooltip ("Settings
+    // (Ctrl+,)"); t-settings-title is the plain label.
     in-out property <string> t-settings: "Settings";
+    in-out property <string> t-settings-title: "Settings";
     in-out property <string> t-set-general: "General";
     in-out property <string> t-set-appearance: "Appearance";
     in-out property <string> t-set-shortcuts: "Shortcuts";
-    in-out property <string> t-set-models: "Model downloads";
+    in-out property <string> t-set-transcriber: "Transcriber";
+    in-out property <string> t-set-voice: "Voice";
+    in-out property <string> t-set-enhance: "Enhance";
+    in-out property <string> t-set-automation: "Automation";
+    in-out property <string> t-set-automation-note: "";
+    in-out property <string> t-set-mcp-enable: "Enable automation server (MCP over HTTP)";
+    in-out property <string> t-set-mcp-connected: "";
+    in-out property <string> t-set-mcp-address: "Address (this computer only)";
+    in-out property <string> t-set-mcp-port: "Port";
+    in-out property <string> t-set-mcp-apply-port: "Apply port";
+    in-out property <string> t-set-mcp-token: "Access token";
+    in-out property <string> t-set-mcp-token-none: "";
+    in-out property <string> t-set-mcp-show-token: "Show token";
+    in-out property <string> t-set-mcp-hide-token: "Hide token";
+    in-out property <string> t-set-mcp-copy-token: "Copy token";
+    in-out property <string> t-set-mcp-regenerate: "Generate new token";
+    in-out property <string> t-set-mcp-security-note: "";
+    in-out property <string> t-set-version-note: "";
+    in-out property <string> t-set-check-updates: "Check for updates";
+    in-out property <string> t-set-checking-updates: "Checking…";
+    in-out property <string> t-set-open-download-page: "Open download page";
+    in-out property <string> t-set-system-info: "System information";
+    in-out property <string> t-set-copy-system-info: "Copy system information";
+    in-out property <string> t-set-open-log-folder: "Open log folder";
+    in-out property <string> t-set-open-config-folder: "Open config folder";
+    in-out property <string> t-set-sys-probe-note: "";
     in-out property <string> t-set-about: "About";
     in-out property <string> t-set-snap: "Timeline snapping";
     in-out property <string> t-set-click-seek: "Clicking a clip moves the playhead";
@@ -510,10 +565,12 @@ export component MainWindow inherits Window {
     in-out property <string> t-set-model-ready: "Downloaded";
     in-out property <string> t-set-model-missing: "Not downloaded";
     in-out property <string> t-set-model-corrupt: "Corrupt";
+    in-out property <string> t-set-model-in-use: "In use";
+    in-out property <string> t-set-model-speed: "Speed";
+    in-out property <string> t-set-model-local: "Runs locally";
     in-out property <string> t-set-version: "Version";
     in-out property <string> t-set-license: "";
     in-out property <string> t-sc-hint: "";
-    in-out property <string> t-sc-reset: "Restore defaults";
     in-out property <string> t-sc-unbind: "Unbind";
     in-out property <string> t-sc-capturing: "Press a key…";
     in-out property <string> t-sc-fixed-note: "";
@@ -731,7 +788,11 @@ export component MainWindow inherits Window {
     callback toggle-track-lock(int);
     callback toggle-track-sync-lock(int);
 
-    callback open-settings();
+    // Toggle the settings page (gear buttons, Ctrl+,);
+    // close-settings is the page's own x / Esc exit.
+    callback toggle-settings();
+    callback close-settings();
+    callback set-settings-category(int);
     callback set-pref-bool(int, bool);
     callback set-log-level(int);
     callback set-autosave-pref(int, int);
@@ -739,6 +800,16 @@ export component MainWindow inherits Window {
     callback download-model(int);
     callback delete-model(int);
     callback cancel-model-download();
+    callback select-caption-model(int);
+    callback set-mcp-enabled(bool);
+    callback apply-mcp-port(string);
+    callback regenerate-mcp-token();
+    callback mcp-token-copied();
+    callback check-updates();
+    callback open-download-page();
+    callback system-info-copied();
+    callback open-about-link(int);
+    callback open-about-folder(int);
     // Workspace tabs + layout persistence + inspector section
     // (remembered per workspace in Rust).
     callback set-workspace(int);
@@ -796,12 +867,14 @@ export component MainWindow inherits Window {
                     event.modifiers.alt);
                 return accept;
             }
+            if (event.text == Key.Escape && root.page == 2) {
+                root.close-settings();
+                return accept;
+            }
             if (event.text == Key.Escape
                 && (root.canvas-panel-visible || root.export-panel-visible
                     || root.ai-panel-visible || root.ai-tool-panel-visible
-                    || root.marker-panel-visible || root.history-panel-visible
-                    || root.settings-visible)) {
-                root.settings-visible = false;
+                    || root.marker-panel-visible || root.history-panel-visible)) {
                 root.canvas-panel-visible = false;
                 root.export-panel-visible = false;
                 root.ai-panel-visible = false;
@@ -810,7 +883,7 @@ export component MainWindow inherits Window {
                 root.history-panel-visible = false;
                 return accept;
             }
-            if (root.title-editing || root.settings-visible) {
+            if (root.title-editing) {
                 return reject;
             }
             // All other keys dispatch through the command
@@ -842,6 +915,9 @@ export component MainWindow inherits Window {
             t-remove <=> root.t-home-remove;
             t-recover-autosave <=> root.t-recover-autosave;
             t-dismiss <=> root.t-dismiss;
+            t-settings <=> root.t-settings-title;
+            t-settings-tooltip <=> root.t-settings;
+            open-settings => { root.toggle-settings(); }
             new-project => { root.new-project(); }
             open-project => { root.open-project(); }
             open-link(a) => { root.open-home-link(a); }
@@ -883,7 +959,7 @@ export component MainWindow inherits Window {
                     open-canvas-settings => { root.open-canvas-settings(); }
                     open-export-settings => { root.open-export-settings(); }
                     cancel-export => { root.cancel-export(); }
-                    open-settings => { root.open-settings(); }
+                    open-settings => { root.toggle-settings(); }
                 }
                 if root.has-recovery: RecoveryBanner {
                     recovery-label <=> root.recovery-label;
@@ -1340,8 +1416,6 @@ export component MainWindow inherits Window {
             t-fps-placeholder <=> root.t-fps-placeholder;
             t-canvas-note <=> root.t-canvas-note;
             t-match-first-media <=> root.t-match-first-media;
-            t-cancel <=> root.t-cancel;
-            t-apply-canvas <=> root.t-apply-canvas;
             apply-canvas-settings(a, b, c) => { root.apply-canvas-settings(a, b, c); }
             match-canvas-media => { root.match-canvas-media(); }
         }
@@ -1378,7 +1452,6 @@ export component MainWindow inherits Window {
             t-software-encoder-hevc <=> root.t-software-encoder-hevc;
             t-software-encoder-av1 <=> root.t-software-encoder-av1;
             t-audio-bitrate <=> root.t-audio-bitrate;
-            t-close <=> root.t-close;
             t-export <=> root.t-export;
             t-exporting <=> root.t-exporting;
             export-mp4 => { root.export-mp4(); }
@@ -1404,9 +1477,7 @@ export component MainWindow inherits Window {
             t-ai-scope <=> root.t-ai-scope;
             t-ai-scope-timeline <=> root.t-ai-scope-timeline;
             t-ai-scope-clip <=> root.t-ai-scope-clip;
-            t-ai-cancel <=> root.t-ai-cancel;
             t-ai-delete-model <=> root.t-ai-delete-model;
-            t-close <=> root.t-close;
             ai-settings-changed(a, b, c) => { root.ai-settings-changed(a, b, c); }
             ai-start => { root.ai-start(); }
             ai-cancel => { root.ai-cancel(); }
@@ -1429,7 +1500,6 @@ export component MainWindow inherits Window {
             ai-tool-model-state <=> root.ai-tool-model-state;
             ai-tool-progress <=> root.ai-tool-progress;
             ai-tool-start-label <=> root.ai-tool-start-label;
-            t-ai-cancel <=> root.t-ai-cancel;
             t-ai-delete-model <=> root.t-ai-delete-model;
             t-ai-tts <=> root.t-ai-tts;
             t-ai-upscale <=> root.t-ai-upscale;
@@ -1457,13 +1527,14 @@ export component MainWindow inherits Window {
             t-ai-mode-crop <=> root.t-ai-mode-crop;
             t-ai-mode-black <=> root.t-ai-mode-black;
             t-ai-stabilize-hint <=> root.t-ai-stabilize-hint;
-            t-close <=> root.t-close;
             ai-tool-start => { root.ai-tool-start(); }
             ai-tool-cancel => { root.ai-tool-cancel(); }
             ai-tool-delete-model => { root.ai-tool-delete-model(); }
         }
-        if root.page == 1 && root.settings-visible: SettingsPanel {
-            settings-visible <=> root.settings-visible;
+        if root.page == 2: SettingsPage {
+            width: 100%;
+            height: 100%;
+            category <=> root.settings-category;
             language-index <=> root.language-index;
             pref-snap <=> root.snap-enabled;
             pref-click-seek <=> root.pref-click-seek;
@@ -1472,15 +1543,66 @@ export component MainWindow inherits Window {
             pref-accent <=> root.pref-accent;
             pref-autosave-interval <=> root.pref-autosave-interval;
             pref-autosave-versions <=> root.pref-autosave-versions;
-            model-rows <=> root.model-rows;
+            transcriber-cards <=> root.transcriber-cards;
+            voice-cards <=> root.voice-cards;
+            enhance-cards <=> root.enhance-cards;
             model-busy-index <=> root.model-busy-index;
+            model-summary <=> root.model-summary;
+            model-engine-note <=> root.model-engine-note;
+            model-vidstab-note <=> root.model-vidstab-note;
             model-progress <=> root.model-progress;
+            model-progress-frac <=> root.model-progress-frac;
+            mcp-enabled <=> root.mcp-enabled;
+            mcp-status <=> root.mcp-status;
+            mcp-status-error <=> root.mcp-status-error;
+            mcp-connected <=> root.mcp-connected;
+            mcp-endpoint <=> root.mcp-endpoint;
+            mcp-port-text <=> root.mcp-port-text;
+            mcp-token <=> root.mcp-token;
             version-label <=> root.version-label;
-            t-settings <=> root.t-settings;
+            update-checking <=> root.update-checking;
+            update-status <=> root.update-status;
+            update-status-error <=> root.update-status-error;
+            update-last-checked <=> root.update-last-checked;
+            update-available <=> root.update-available;
+            system-info-rows <=> root.system-info-rows;
+            system-info-text <=> root.system-info-text;
+            about-status <=> root.about-status;
+            about-has-log-dir <=> root.about-has-log-dir;
+            about-has-config-dir <=> root.about-has-config-dir;
+            t-settings <=> root.t-settings-title;
             t-general <=> root.t-set-general;
             t-appearance <=> root.t-set-appearance;
             t-shortcuts <=> root.t-set-shortcuts;
-            t-models <=> root.t-set-models;
+            t-transcriber <=> root.t-set-transcriber;
+            t-voice <=> root.t-set-voice;
+            t-enhance <=> root.t-set-enhance;
+            t-automation <=> root.t-set-automation;
+            t-automation-note <=> root.t-set-automation-note;
+            t-mcp-enable <=> root.t-set-mcp-enable;
+            t-mcp-connected <=> root.t-set-mcp-connected;
+            t-mcp-address <=> root.t-set-mcp-address;
+            t-mcp-port <=> root.t-set-mcp-port;
+            t-mcp-apply-port <=> root.t-set-mcp-apply-port;
+            t-mcp-token <=> root.t-set-mcp-token;
+            t-mcp-token-none <=> root.t-set-mcp-token-none;
+            t-mcp-show-token <=> root.t-set-mcp-show-token;
+            t-mcp-hide-token <=> root.t-set-mcp-hide-token;
+            t-mcp-copy-token <=> root.t-set-mcp-copy-token;
+            t-mcp-regenerate <=> root.t-set-mcp-regenerate;
+            t-mcp-security-note <=> root.t-set-mcp-security-note;
+            t-version-note <=> root.t-set-version-note;
+            t-check-updates <=> root.t-set-check-updates;
+            t-checking-updates <=> root.t-set-checking-updates;
+            t-open-download-page <=> root.t-set-open-download-page;
+            t-system-info <=> root.t-set-system-info;
+            t-copy-system-info <=> root.t-set-copy-system-info;
+            t-home-docs <=> root.t-home-docs;
+            t-home-github <=> root.t-home-github;
+            t-home-report-issue <=> root.t-home-report-issue;
+            t-open-log-folder <=> root.t-set-open-log-folder;
+            t-open-config-folder <=> root.t-set-open-config-folder;
+            t-sys-probe-note <=> root.t-set-sys-probe-note;
             t-about <=> root.t-set-about;
             t-language <=> root.t-language;
             t-lang-system <=> root.t-lang-system;
@@ -1503,16 +1625,20 @@ export component MainWindow inherits Window {
             t-model-ready <=> root.t-set-model-ready;
             t-model-missing <=> root.t-set-model-missing;
             t-model-corrupt <=> root.t-set-model-corrupt;
+            t-model-in-use <=> root.t-set-model-in-use;
+            t-model-speed <=> root.t-set-model-speed;
+            t-model-local <=> root.t-set-model-local;
             t-version <=> root.t-set-version;
             t-license <=> root.t-set-license;
             t-close <=> root.t-close;
             shortcut-rows <=> root.shortcut-rows;
             shortcut-status <=> root.shortcut-status;
             t-sc-hint <=> root.t-sc-hint;
-            t-sc-reset <=> root.t-sc-reset;
             t-sc-unbind <=> root.t-sc-unbind;
             t-sc-capturing <=> root.t-sc-capturing;
             t-sc-fixed-note <=> root.t-sc-fixed-note;
+            close-settings => { root.close-settings(); }
+            set-category(a) => { root.set-settings-category(a); }
             set-language(a) => { root.set-language(a); }
             set-pref-bool(a, b) => { root.set-pref-bool(a, b); }
             set-log-level(a) => { root.set-log-level(a); }
@@ -1521,6 +1647,16 @@ export component MainWindow inherits Window {
             download-model(a) => { root.download-model(a); }
             delete-model(a) => { root.delete-model(a); }
             cancel-model-download => { root.cancel-model-download(); }
+            select-caption-model(a) => { root.select-caption-model(a); }
+            set-mcp-enabled(a) => { root.set-mcp-enabled(a); }
+            apply-mcp-port(a) => { root.apply-mcp-port(a); }
+            regenerate-mcp-token => { root.regenerate-mcp-token(); }
+            mcp-token-copied => { root.mcp-token-copied(); }
+            check-updates => { root.check-updates(); }
+            open-download-page => { root.open-download-page(); }
+            system-info-copied => { root.system-info-copied(); }
+            open-about-link(a) => { root.open-about-link(a); }
+            open-about-folder(a) => { root.open-about-folder(a); }
             begin-capture(a) => { root.begin-capture(a); }
             unbind-shortcut(a) => { root.unbind-shortcut(a); }
             reset-shortcuts => { root.reset-shortcuts(); }
@@ -1546,7 +1682,6 @@ export component MainWindow inherits Window {
             t-prev-marker <=> root.t-prev-marker;
             t-next-marker <=> root.t-next-marker;
             t-markers-empty <=> root.t-markers-empty;
-            t-close <=> root.t-close;
             t-color-yellow <=> root.t-color-yellow;
             t-color-red <=> root.t-color-red;
             t-color-cyan <=> root.t-color-cyan;
@@ -1565,7 +1700,6 @@ export component MainWindow inherits Window {
             history-rows <=> root.history-rows;
             t-history <=> root.t-history;
             t-history-empty <=> root.t-history-empty;
-            t-close <=> root.t-close;
             history-jump(a) => { root.history-jump(a); }
         }
     }

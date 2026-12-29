@@ -18,6 +18,57 @@ strandcut mcp demo.strandcut.json    # 启动即打开已有项目
 以非零码退出、原因写 stderr，不会留半开会话。stdout 只走
 协议消息，日志一律 stderr。
 
+## HTTP 传输（GUI 内嵌，设置 > 自动化）
+
+GUI 里另有一个内嵌 HTTP 服务器（设置全页面批 3），与
+stdio 同一协议层、同一工具面、同一单项目串行会话语义，
+但会话与屏幕上打开的项目完全隔离——经此服务器工作不会
+动 GUI 里的项目。**默认关闭**，在「设置 > 自动化」手动
+开启；开启状态持久化（`mcp_enabled=`），之后每次启动
+自动监听，关开关即停（断开已有连接、在跑的工具收到
+取消）。
+
+- 端点：`POST http://127.0.0.1:7420/mcp`。只绑
+  `127.0.0.1`，地址不可改（不提供局域网共享）；端口
+  可在设置页改（1024–65535，默认 7420，应用后重启
+  监听，端口被占明确报错、不自动换端口）。
+- 鉴权：每请求必须带 `Authorization: Bearer <令牌>`。
+  令牌首次开启时由 OS 随机源生成（32 字节 hex），在
+  设置页掩码显示、可显隐/复制/重新生成（旧令牌立即
+  失效）；明文存配置目录 `preferences.txt` 的
+  `mcp_token=`（见 docs/privacy.md）。无/错令牌 → `401`。
+- 防 DNS rebinding/CSRF：`Host` 头只接受
+  `127.0.0.1`/`localhost`（带端口时须与监听端口一致），
+  否则 `403`；带非空 `Origin` 头（浏览器请求）一律
+  `403`。
+- 请求形状：`Content-Type: application/json` +
+  `Content-Length`（不支持 chunked），一请求一
+  JSON-RPC 消息（批量数组与 stdio 一样回 `-32600`）。
+  响应为单个 JSON-RPC 响应（`200`）；通知回 `202`
+  无体。无状态：不发 `Mcp-Session-Id`，会话状态就是
+  服务器进程内的那一个项目会话，跨连接延续（先
+  `initialize`、后 `tools/call` 可走不同连接）。
+- 与 stdio 的差异（如实降级）：不提供 SSE 流
+  （`GET /mcp` → `405`），长工具（导出/AI）的
+  progress 通知不下发，只回最终响应；取消靠客户端
+  断开连接（或关开关），在工具的进度检查点协作取消，
+  与 stdio 的 `notifications/cancelled` 同语义。
+- 设置页实时显示运行状态与已连接数；启动/改端口失败
+  （如端口被占）时开关保持开启意图、失败原因在设置页
+  与状态栏明说，不静默关闭。
+
+```sh
+# 先在设置 > 自动化开启并复制令牌
+curl -s http://127.0.0.1:7420/mcp \
+  -H "Authorization: Bearer <令牌>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+支持 HTTP MCP 的客户端按其文档填 URL + 上述
+`Authorization` 头即可（各客户端字段名不同，此处不
+冒充某一家的确切配置格式）。
+
 ## 协议版本：双时代（dual-era）
 
 核实于 2026-12-28：MCP 当前修订版为 **2026-07-28**，它相对
@@ -111,7 +162,10 @@ strandcut mcp demo.strandcut.json    # 启动即打开已有项目
 - **没有沙箱**：MCP 客户端以操作者本人的文件权限运行，
   工具能读写的路径范围就是该用户能读写的范围。把
   `strandcut mcp` 配给某个 AI 客户端，等于授权它以你的
-  身份读写文件——只在你信任该客户端时配置。
+  身份读写文件——只在你信任该客户端时配置。HTTP 传输
+  同理：令牌即授权，能读到 `preferences.txt` 里
+  `mcp_token=` 并访问本机回环接口者即可驱动会话；
+  怀疑泄露时在设置页生成新令牌（旧的立即失效）。
 - **覆盖保护**：`project_save` 写到非当前项目文件的已
   存在路径、`export_video`、`subtitles_export` 覆盖已
   存在文件，都必须显式传 `overwrite: true`，默认拒绝
@@ -250,5 +304,8 @@ AI 工具前置条件与 GUI/CLI 完全相同（引擎发现、模型
   操作对象恒为项目的活动时间线。
 - 取消为协作式尽力而为（见上）；无请求超时与并发
   执行——这是单会话编辑器的有意语义，不是缺陷。
-- Windows 真机上的 MCP 客户端联调未验证（本机 Linux
-  子进程端到端已覆盖协议与编辑全流程）。
+- HTTP 传输不做 SSE/progress 流、地址不可改出回环
+  接口、请求体上限 16 MiB；Windows 真机上的 MCP
+  客户端联调（含 HTTP 令牌生成走 BCryptGenRandom）
+  未验证（本机 Linux 已覆盖协议、编辑与 HTTP 安全
+  拒绝全流程）。

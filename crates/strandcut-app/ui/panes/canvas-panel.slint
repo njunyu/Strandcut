@@ -1,6 +1,6 @@
 // Canvas settings overlay panel.
 import { Theme } from "../theme.slint";
-import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, StandardButton } from "std-widgets.slint";
 
 export component CanvasPanel inherits Rectangle {
     in-out property <bool> title-editing;
@@ -23,8 +23,6 @@ export component CanvasPanel inherits Rectangle {
     in-out property <string> t-fps-placeholder;
     in-out property <string> t-canvas-note;
     in-out property <string> t-match-first-media;
-    in-out property <string> t-cancel;
-    in-out property <string> t-apply-canvas;
     callback apply-canvas-settings(string, string, string);
     callback match-canvas-media();
     background: Theme.scrim;
@@ -169,12 +167,12 @@ export component CanvasPanel inherits Rectangle {
                     clicked => { root.match-canvas-media(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Button {
-                    text: root.t-cancel;
+                StandardButton {
+                    kind: StandardButtonKind.cancel;
                     clicked => { root.canvas-panel-visible = false; }
                 }
-                Button {
-                    text: root.t-apply-canvas;
+                StandardButton {
+                    kind: StandardButtonKind.apply;
                     clicked => {
                         root.apply-canvas-settings(
                             root.canvas-width-text,

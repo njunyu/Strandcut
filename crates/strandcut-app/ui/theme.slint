@@ -24,6 +24,10 @@ export global Theme {
     // Accent (Settings > Appearance sets this from Rust;
     // default brand blue).
     in-out property <color> primary: #3a6ea5;
+    // Translucent primary wash (selected model card fill;
+    // the radio circle stays visible through it). Set from
+    // Rust together with `primary` on accent change.
+    in-out property <color> primary-wash: #3a6ea533;
     out property <color> primary-hover: #4a80b8;
     out property <color> primary-pressed: #2f5c8a;
     out property <color> accent-warn: #ffd97a;

@@ -11,8 +11,10 @@ cargo metadata --no-deps --format-version 1 | python3 -c '
 import json, sys
 
 # Allowed intra-workspace dependencies per crate (layers:
-# core < media/ai < export < app/mcp < cli). Anything not
-# listed here is a layering violation.
+# core < media/ai < export < mcp < app < cli; app embeds
+# the mcp HTTP transport for Settings > Automation,
+# settings plan batch 3). Anything not listed here is a
+# layering violation.
 ALLOWED = {
     "strandcut-core": set(),
     "strandcut-media": {"strandcut-core"},
@@ -20,7 +22,7 @@ ALLOWED = {
     "strandcut-export": {"strandcut-core", "strandcut-media"},
     "strandcut-app": {
         "strandcut-core", "strandcut-media",
-        "strandcut-export", "strandcut-ai",
+        "strandcut-export", "strandcut-ai", "strandcut-mcp",
     },
     "strandcut-mcp": {
         "strandcut-core", "strandcut-media",

@@ -14,7 +14,7 @@ every color/size decision lives in theme tokens.
 | `ui/theme.slint` | `Theme` global: color, spacing, radius, font-size and icon-size tokens. The only file allowed to contain color literals. |
 | `ui/types.slint` | View-model structs (`ClipView`, `AssetView`, …) pushed from Rust. |
 | `ui/components/widgets.slint` | Base components: `IconButton`, `ToolButton`, `Panel`, `Separator`, `SliderRow`, `Dropdown`. |
-| `ui/panes/*.slint` | One file per workspace region: title bar, recovery banner, library, preview+transport, inspector, timeline tray (editing toolbar), timeline, status bar, and the overlay panels (canvas, export, AI captions, AI tools). |
+| `ui/panes/*.slint` | One file per workspace region: title bar, recovery banner, library, preview+transport, inspector, timeline tray (editing toolbar), timeline, status bar, the overlay panels (canvas, export, AI captions, AI tools), the home page, and the settings full page (`settings-page.slint`, page 2). |
 | `ui/icons/` | Vendored Lucide SVGs (ISC/MIT, see LICENSE + NOTICE). Only icons actually used. |
 
 Target: every `.slint` file under ~600 lines. `app.slint` is the
@@ -66,9 +66,10 @@ markup.
   shortcut where one exists (e.g. “分割 (S)”), supplied from
   the i18n string table (`src/i18n.rs`) so it follows the UI
   language. The same text is the accessible label.
-- Tooltip implementation: Slint 1.19 std-widgets has no Tooltip
-  widget, so `IconButton` draws its own via `PopupWindow`,
-  shown on hover. It appears immediately (no hover delay).
+- Tooltip implementation: Slint 1.19's built-in `Tooltip`
+  element (input-transparent overlay). A hand-rolled
+  `PopupWindow` tooltip flickered on Windows (showing it
+  grabbed pointer input); do not reintroduce it.
 - Tool buttons are a uniform 32×32px hit area with an 18px
   icon and hover/pressed/disabled/checked states from tokens.
   Toggle buttons (snapping) use `checked` (accent ring).
@@ -91,3 +92,54 @@ markup.
 4. Colors/sizes from `Theme`; run `scripts/check-ui-tokens.sh`.
 5. Verify with the Xvfb screenshot pass (zh + en) before
    committing UI changes.
+
+## Official std-widgets (component plan batch 1)
+
+Form controls are Slint's official std-widgets, not
+hand-rolled: `Button`, `ComboBox`, `LineEdit`, `SpinBox`,
+`Slider`, `CheckBox` (effect-enable semantics), `ScrollView`,
+plus (batch 1) `Switch` (settings toggles),
+`ProgressIndicator` (model download determinate; AI/export
+indeterminate), `RadioGroup` (accent colour; note Slint 1.19
+exposes no public `current-index` — bind `checked` per
+`RadioButton` and guard `toggled` with `if (self.checked)`),
+and `StandardButton` for confirm-dialog kinds
+(cancel/apply/close/reset). Domain controls (IconButton,
+Splitter, timeline/mixer/scopes panes) stay custom; see
+`docs/component-library-plan.md` for the per-component ruling.
+
+- Widget style is pinned in `build.rs`:
+  `CompilerConfiguration::with_style("fluent-dark")`, and
+  `Palette.color-scheme` is forced dark in `app.slint` init.
+  `Palette`'s colour properties are read-only `out` in the
+  fluent style, so Theme tokens cannot be mapped into it and
+  the accent colour does not recolour std widgets (their
+  fluent-dark accent is a fixed light blue); Theme remains
+  the single colour source for custom components.
+- `StandardButton` labels come from Slint's `@tr`, not the
+  i18n table. The zh strings ship as a bundled translation
+  (`crates/strandcut-app/translations/zh/LC_MESSAGES/
+  strandcut-app.po`, context `StandardButton`), selected in
+  `apply_language` via `select_bundled_translation`. Adding
+  a new StandardButton kind needs no new entry (all kinds are
+  translated); a new `@tr` string elsewhere does.
+
+## Settings page
+
+Settings is a full page (`page == 2`), not an overlay:
+entered from the home rail, the editor title-bar gear, or
+Ctrl+, (`app.settings` toggles), exited with Esc / × /
+Ctrl+, back to the page it was entered from; playback pauses
+on entry. Nine categories (general / appearance / shortcuts /
+transcriber / voice / enhance / automation / version /
+about); the selected category persists across restarts
+(`settings_category=` in preferences.txt). The 8 catalog
+models are cards grouped transcriber (RadioGroup
+single-select, persisted as `caption_model=<id>` and
+mirrored in the auto-captions picker) / voice / enhance
+(denoise included), with bilingual descriptions, an
+installed/disk footer summary, and per-category
+engine-missing notes sharing the AI panels' presence
+checks. Automation and version state the real current
+behaviour instead of placeholder controls. See
+`docs/settings-page-plan.md`.

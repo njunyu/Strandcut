@@ -369,19 +369,10 @@ fn download_to_part(
     received_base: u64,
     total: u64,
 ) -> Result<(), String> {
-    // Platform verifier (OS certificate store) instead of
-    // bundled webpki roots: corporate/egress proxies with a
-    // locally installed CA keep working, as with browsers.
-    // Proxy settings come from the environment when present.
-    let agent = ureq::Agent::config_builder()
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .proxy(ureq::Proxy::try_from_env())
-        .build()
-        .new_agent();
+    // Shared HTTPS agent (net.rs): OS certificate store +
+    // proxy from the environment. No global timeout —
+    // downloads are long, progress-reporting, cancellable.
+    let agent = crate::net::https_agent(None);
     let mut response = agent
         .get(url)
         .call()

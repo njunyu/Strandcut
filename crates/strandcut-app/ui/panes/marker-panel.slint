@@ -1,7 +1,7 @@
 // Markers overlay panel (study #3): list + edit fields.
 // All edits go out as callbacks; Rust owns the model.
 import { Theme } from "../theme.slint";
-import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView, StandardButton } from "std-widgets.slint";
 import { ListRowView } from "../types.slint";
 
 export component MarkerPanel inherits Rectangle {
@@ -25,7 +25,6 @@ export component MarkerPanel inherits Rectangle {
     in-out property <string> t-prev-marker;
     in-out property <string> t-next-marker;
     in-out property <string> t-markers-empty;
-    in-out property <string> t-close;
     in-out property <string> t-color-yellow;
     in-out property <string> t-color-red;
     in-out property <string> t-color-cyan;
@@ -186,8 +185,8 @@ export component MarkerPanel inherits Rectangle {
                             root.marker-color-index);
                     }
                 }
-                Button {
-                    text: root.t-close;
+                StandardButton {
+                    kind: StandardButtonKind.close;
                     clicked => { root.marker-panel-visible = false; }
                 }
             }

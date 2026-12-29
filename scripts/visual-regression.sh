@@ -3,6 +3,32 @@
 # (1280x800) in zh + en, screenshot via ffmpeg x11grab, and
 # compare against docs/visual-baseline/:
 #   {zh,en}.png       editor, empty project (argv open)
+#   settings-{zh,en}.png settings full page (general
+#                     category), entered at startup via
+#                     STRANDCUT_OPEN_SETTINGS with a fresh
+#                     config (default category/prefs)
+#   settings-models-{zh,en}.png settings transcriber cards
+#                     (batch 2): fresh config/data, so no
+#                     model is installed, Base is the
+#                     preselected tier, and the whisper-cli
+#                     engine-missing note shows (CI installs
+#                     no AI engines; a machine with whisper-cli
+#                     on PATH would render without the note)
+#   settings-automation-{zh,en}.png settings automation
+#                     (batch 3): fresh config, so the MCP
+#                     HTTP server is off, no token exists,
+#                     port 7420 — fully deterministic
+#   settings-version-{zh,en}.png settings version
+#                     (batch 4): fresh config, update check
+#                     never run this session (manual only,
+#                     so no network in the scene)
+#   settings-about-{zh,en}.png settings about (batch 4):
+#                     system-info rows. FFmpeg version and
+#                     thread count are machine facts and
+#                     may differ between the baseline host
+#                     and CI; that is two text rows, far
+#                     inside the 0.5% tolerance (the gate
+#                     is not widened for it)
 #   home-{zh,en}.png  home page, fake recent list injected via
 #                     STRANDCUT_HOME_FIXTURE (no argv): 4 cards
 #                     covering cover / placeholder / missing
@@ -148,7 +174,26 @@ shoot_once() {
   sleep 1
   local -a app_args=() app_env=()
   local delay=4
-  if [ "$scene" = "home" ]; then
+  if [ "$scene" = "settings" ] || [ "$scene" = "settings-models" ] || [ "$scene" = "settings-automation" ] || [ "$scene" = "settings-version" ] || [ "$scene" = "settings-about" ]; then
+    # No argv -> home page, then the QA hook enters the
+    # settings page. Fresh config/data per launch so the
+    # remembered category and prefs are the defaults.
+    rm -rf /tmp/strandcut-visual/config /tmp/strandcut-visual/data
+    app_env=(STRANDCUT_OPEN_SETTINGS=1)
+    if [ "$scene" = "settings-models" ]; then
+      app_env+=(STRANDCUT_SETTINGS_CATEGORY=3)
+    fi
+    if [ "$scene" = "settings-automation" ]; then
+      app_env+=(STRANDCUT_SETTINGS_CATEGORY=6)
+    fi
+    if [ "$scene" = "settings-version" ]; then
+      app_env+=(STRANDCUT_SETTINGS_CATEGORY=7)
+    fi
+    if [ "$scene" = "settings-about" ]; then
+      app_env+=(STRANDCUT_SETTINGS_CATEGORY=8)
+    fi
+    delay=4
+  elif [ "$scene" = "home" ]; then
     # No argv -> home page; fixture injects the fake recent
     # list. Fresh config/data per launch: no leftover crash
     # journal (recovery banner) or thumb cache, so covers
@@ -218,7 +263,17 @@ fail=0
 UPDATE=0
 [ "${1:-}" = "--update" ] && UPDATE=1
 for spec in "editor zh zh_CN.UTF-8 zh" "editor en en_US.UTF-8 en" \
-            "home zh zh_CN.UTF-8 home-zh" "home en en_US.UTF-8 home-en"; do
+            "home zh zh_CN.UTF-8 home-zh" "home en en_US.UTF-8 home-en" \
+            "settings zh zh_CN.UTF-8 settings-zh" \
+            "settings en en_US.UTF-8 settings-en" \
+            "settings-models zh zh_CN.UTF-8 settings-models-zh" \
+            "settings-models en en_US.UTF-8 settings-models-en" \
+            "settings-automation zh zh_CN.UTF-8 settings-automation-zh" \
+            "settings-automation en en_US.UTF-8 settings-automation-en" \
+            "settings-version zh zh_CN.UTF-8 settings-version-zh" \
+            "settings-version en en_US.UTF-8 settings-version-en" \
+            "settings-about zh zh_CN.UTF-8 settings-about-zh" \
+            "settings-about en en_US.UTF-8 settings-about-en"; do
   set -- $spec
   scene="$1"; lang="$2"; lc="$3"; name="$4"
   shot="/tmp/strandcut-visual/$name.png"

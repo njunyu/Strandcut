@@ -1,0 +1,1184 @@
+// Settings full page (settings plan batches 1-2): page == 2,
+// entered from the home page, the editor title bar, or
+// Ctrl+, (app.settings); Esc / x / Ctrl+, returns to the
+// page it was entered from. Left category rail (9 items) +
+// right content. General / Appearance / Shortcuts / About
+// migrated from the old overlay. The 8 catalog models are
+// cards grouped Transcriber (global indices 0..3, RadioGroup
+// single-select persisted as caption_model) / Voice (4) /
+// Enhance (5..7, denoise included), with an installed/disk
+// footer summary and per-category engine-missing notes.
+// Automation (batch 3) is the real loopback MCP-over-HTTP
+// server: enable switch (intent persisted as mcp_enabled),
+// read-only 127.0.0.1 address, editable port (explicit
+// apply restarts the listener), bearer token masked with
+// show/copy/regenerate, live connection count, and the
+// real failure text when a bind fails. Version (batch 4)
+// is a manual-only update check against GitHub releases
+// (query on click, never automatic, never installs; a
+// newer release offers its download page). About shows
+// real system information rows with a copy button, real
+// links, and log/config folder buttons only when those
+// directories exist.
+// Only real preferences, persisted in preferences.txt.
+import { Theme } from "../theme.slint";
+import { Button, ComboBox, LineEdit, ProgressIndicator, RadioGroup, ScrollView, StandardButton, Switch } from "std-widgets.slint";
+import { IconButton } from "../components/widgets.slint";
+import { ModelCardView, ShortcutRowView, SystemInfoRowView } from "../types.slint";
+
+component CategoryRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: 38px;
+    border-radius: Theme.radius-m;
+    background: root.selected ? Theme.bg-hover-strong
+        : touch.has-hover ? Theme.bg-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: Theme.space-m;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: Theme.icon-m;
+                height: Theme.icon-m;
+                colorize: root.selected ? Theme.text-primary : Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text-primary : Theme.text-secondary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <ShortcutRowView> row-data;
+    in property <string> t-unbind;
+    in property <string> t-capturing;
+    callback begin-capture();
+    callback unbind();
+    spacing: 8px;
+    height: 30px;
+    Text {
+        text: root.row-data.category;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        width: 74px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.row-data.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        width: 150px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        border-width: 1px;
+        border-color: root.row-data.capturing ? Theme.primary : Theme.border;
+        background: root.row-data.capturing ? Theme.bg-hover-strong
+            : key-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+        accessible-role: button;
+        accessible-label: root.row-data.label;
+        Text {
+            text: root.row-data.capturing ? root.t-capturing : root.row-data.keys;
+            color: root.row-data.overridden ? Theme.accent-light : Theme.text-primary;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        key-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.begin-capture(); }
+        }
+    }
+    Rectangle {
+        width: 52px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        background: unbind-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-unbind;
+        Text {
+            text: root.t-unbind;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        unbind-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.unbind(); }
+        }
+    }
+}
+
+// Card body shared by all three model categories: name +
+// in-use badge, one-line description, size / state /
+// relative speed segments, download/delete/cancel actions.
+// Transcriber cards render this inside a RadioButton (the
+// radio circle sits in the left padding); voice/enhance
+// cards wrap it in ModelCard below. Download stays an
+// explicit click (size on the card), single-flight via
+// any-busy, corrupt state says re-download.
+component ModelCardContent inherits HorizontalLayout {
+    in property <ModelCardView> card;
+    in property <bool> busy;
+    in property <bool> any-busy;
+    in property <bool> selectable;
+    in property <string> t-download;
+    in property <string> t-downloading;
+    in property <string> t-delete-model;
+    in property <string> t-model-ready;
+    in property <string> t-model-missing;
+    in property <string> t-model-corrupt;
+    in property <string> t-model-in-use;
+    in property <string> t-model-speed;
+    callback download();
+    callback delete-model();
+    callback cancel-download();
+    padding-left: root.selectable ? 48px : 14px;
+    padding-right: 14px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 3px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.card.name;
+                color: Theme.text-primary;
+                font-size: Theme.font-title;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            // Badge only when the selected transcriber is
+            // actually downloaded; deleting it removes the
+            // badge (selection itself is kept, no silent
+            // re-pick of another model).
+            if root.card.selected && root.card.state == 1: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px;
+                    width: badge-text.preferred-width + 16px;
+                    border-radius: 10px;
+                    background: Theme.primary;
+                    badge-text := Text {
+                        text: root.t-model-in-use;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-small;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        Text {
+            text: root.card.description;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: root.card.size-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.card.state == 1 ? root.t-model-ready
+                    : root.card.state == 2 ? root.t-model-corrupt
+                    : root.t-model-missing;
+                color: root.card.state == 2 ? Theme.error
+                    : root.card.state == 1 ? Theme.meter-ok
+                    : Theme.text-dim;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            if root.card.speed-tier > 0: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.t-model-speed;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+                for segment[index] in [0, 1, 2, 3]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 5px;
+                        border-radius: 2px;
+                        background: index < root.card.speed-tier
+                            ? Theme.primary : Theme.bg-hover-strong;
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.busy: IconButton {
+            icon: @image-url("../icons/x.svg");
+            label: root.t-downloading;
+            clicked => { root.cancel-download(); }
+        }
+        if !root.busy && root.card.state != 1: IconButton {
+            icon: @image-url("../icons/download.svg");
+            label: root.t-download;
+            primary: true;
+            enabled: !root.any-busy;
+            clicked => { root.download(); }
+        }
+        if !root.busy && root.card.state != 0: IconButton {
+            icon: @image-url("../icons/trash.svg");
+            label: root.t-delete-model;
+            enabled: !root.any-busy;
+            clicked => { root.delete-model(); }
+        }
+    }
+}
+
+// Voice/enhance card: filled surface + border around the
+// shared body. Transcriber cards get the same surface from
+// a backdrop layer behind the RadioGroup (a filled child
+// of RadioButton would paint over its circle).
+component ModelCard inherits Rectangle {
+    in property <ModelCardView> card;
+    in property <bool> busy;
+    in property <bool> any-busy;
+    in property <string> t-download;
+    in property <string> t-downloading;
+    in property <string> t-delete-model;
+    in property <string> t-model-ready;
+    in property <string> t-model-missing;
+    in property <string> t-model-corrupt;
+    in property <string> t-model-in-use;
+    in property <string> t-model-speed;
+    callback download();
+    callback delete-model();
+    callback cancel-download();
+    height: 88px;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.bg-panel;
+    ModelCardContent {
+        width: 100%;
+        height: 100%;
+        card: root.card;
+        busy: root.busy;
+        any-busy: root.any-busy;
+        selectable: false;
+        t-download: root.t-download;
+        t-downloading: root.t-downloading;
+        t-delete-model: root.t-delete-model;
+        t-model-ready: root.t-model-ready;
+        t-model-missing: root.t-model-missing;
+        t-model-corrupt: root.t-model-corrupt;
+        t-model-in-use: root.t-model-in-use;
+        t-model-speed: root.t-model-speed;
+        download => { root.download(); }
+        delete-model => { root.delete-model(); }
+        cancel-download => { root.cancel-download(); }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Theme.bg-window;
+    // 0 general, 1 appearance, 2 shortcuts, 3 transcriber,
+    // 4 voice, 5 enhance, 6 automation, 7 version, 8 about.
+    // Owned by Rust (persisted across restarts).
+    in-out property <int> category: 0;
+    in-out property <int> language-index;
+    in-out property <bool> pref-snap;
+    in-out property <bool> pref-click-seek;
+    in-out property <bool> pref-proxy;
+    in-out property <int> pref-log-level;
+    in-out property <int> pref-accent;
+    in-out property <int> pref-autosave-interval;
+    in-out property <int> pref-autosave-versions;
+    // Model cards per category (global catalog index on
+    // each card): transcriber 0..3, voice 4, enhance 5..7.
+    in-out property <[ModelCardView]> transcriber-cards;
+    in-out property <[ModelCardView]> voice-cards;
+    in-out property <[ModelCardView]> enhance-cards;
+    in-out property <int> model-busy-index: -1;
+    // Footer summary (installed count + disk, computed in
+    // Rust over all 8 models) and the current category's
+    // engine-missing note (empty when engines are present).
+    in-out property <string> model-summary;
+    in-out property <string> model-engine-note;
+    // Enhance footnote: vidstab needs no model + its real
+    // availability, computed in Rust.
+    in-out property <string> model-vidstab-note;
+    in-out property <string> model-progress;
+    // Download fraction 0..1; negative = indeterminate
+    // (verifying), shown by ProgressIndicator.
+    in-out property <float> model-progress-frac: -1;
+    // Automation (batch 3): mcp-enabled is the persisted
+    // intent; mcp-status is the real state line composed
+    // in Rust (running at <endpoint> / stopped / bind
+    // failure), mcp-status-error colours failures.
+    // mcp-port-text is the editable field, reset to the
+    // applied port on page entry and after each apply.
+    in-out property <bool> mcp-enabled;
+    in-out property <string> mcp-status;
+    in-out property <bool> mcp-status-error;
+    in-out property <int> mcp-connected;
+    in-out property <string> mcp-endpoint;
+    in-out property <string> mcp-port-text;
+    in-out property <string> mcp-token;
+    // Token visibility is page-local and resets to masked
+    // whenever the settings page is recreated.
+    property <bool> mcp-token-visible;
+    in-out property <string> version-label;
+    // Version (batch 4): manual update check state,
+    // composed in Rust (idle / checking / up to date /
+    // available / verbatim failure). The download-page
+    // button shows only when a newer release exists.
+    in-out property <bool> update-checking;
+    in-out property <string> update-status;
+    in-out property <bool> update-status-error;
+    in-out property <string> update-last-checked;
+    in-out property <bool> update-available;
+    // About (batch 4): system-info rows + the English
+    // copyable text (copy source), folder buttons gated
+    // on the directories really existing.
+    in-out property <[SystemInfoRowView]> system-info-rows;
+    in-out property <string> system-info-text;
+    in-out property <string> about-status;
+    in-out property <bool> about-has-log-dir;
+    in-out property <bool> about-has-config-dir;
+    in-out property <string> t-settings;
+    in-out property <string> t-general;
+    in-out property <string> t-appearance;
+    in-out property <string> t-shortcuts;
+    in-out property <string> t-transcriber;
+    in-out property <string> t-voice;
+    in-out property <string> t-enhance;
+    in-out property <string> t-automation;
+    in-out property <string> t-automation-note;
+    in-out property <string> t-mcp-enable;
+    in-out property <string> t-mcp-connected;
+    in-out property <string> t-mcp-address;
+    in-out property <string> t-mcp-port;
+    in-out property <string> t-mcp-apply-port;
+    in-out property <string> t-mcp-token;
+    in-out property <string> t-mcp-token-none;
+    in-out property <string> t-mcp-show-token;
+    in-out property <string> t-mcp-hide-token;
+    in-out property <string> t-mcp-copy-token;
+    in-out property <string> t-mcp-regenerate;
+    in-out property <string> t-mcp-security-note;
+    in-out property <string> t-version-note;
+    in-out property <string> t-check-updates;
+    in-out property <string> t-checking-updates;
+    in-out property <string> t-open-download-page;
+    in-out property <string> t-system-info;
+    in-out property <string> t-copy-system-info;
+    in-out property <string> t-home-docs;
+    in-out property <string> t-home-github;
+    in-out property <string> t-home-report-issue;
+    in-out property <string> t-open-log-folder;
+    in-out property <string> t-open-config-folder;
+    in-out property <string> t-sys-probe-note;
+    in-out property <string> t-about;
+    in-out property <string> t-language;
+    in-out property <string> t-lang-system;
+    in-out property <string> t-snap;
+    in-out property <string> t-click-seek;
+    in-out property <string> t-proxy;
+    in-out property <string> t-log-level;
+    in-out property <string> t-autosave-interval;
+    in-out property <string> t-autosave-versions;
+    in-out property <string> t-autosave-note;
+    in-out property <string> t-accent;
+    in-out property <string> t-accent-blue;
+    in-out property <string> t-accent-green;
+    in-out property <string> t-accent-purple;
+    in-out property <string> t-theme-note;
+    in-out property <string> t-models-note;
+    in-out property <string> t-download;
+    in-out property <string> t-downloading;
+    in-out property <string> t-delete-model;
+    in-out property <string> t-model-ready;
+    in-out property <string> t-model-missing;
+    in-out property <string> t-model-corrupt;
+    in-out property <string> t-model-in-use;
+    in-out property <string> t-model-speed;
+    in-out property <string> t-model-local;
+    in-out property <string> t-version;
+    in-out property <string> t-license;
+    in-out property <string> t-close;
+    in-out property <[ShortcutRowView]> shortcut-rows;
+    in-out property <string> shortcut-status;
+    in-out property <string> t-sc-hint;
+    in-out property <string> t-sc-unbind;
+    in-out property <string> t-sc-capturing;
+    in-out property <string> t-sc-fixed-note;
+    callback close-settings();
+    callback set-category(int);
+    callback set-language(int);
+    // key: 0 snap, 1 click-seek, 2 proxy (bool as int 0/1)
+    callback set-pref-bool(int, bool);
+    callback set-log-level(int);
+    // key: 0 interval choice index, 1 versions choice index
+    callback set-autosave-pref(int, int);
+    callback set-accent(int);
+    callback download-model(int);
+    callback delete-model(int);
+    callback cancel-model-download();
+    // Transcriber single-select: whisper tier index 0..3
+    // (persisted as caption_model=<id> in Rust; selecting
+    // an undownloaded tier preselects it, never downloads).
+    callback select-caption-model(int);
+    // Automation: enable intent toggle, explicit port
+    // apply (restarts the listener, result in mcp-status),
+    // token regeneration (old token dies immediately),
+    // copy confirmation for the status bar.
+    callback set-mcp-enabled(bool);
+    callback apply-mcp-port(string);
+    callback regenerate-mcp-token();
+    callback mcp-token-copied();
+    // Version/About (batch 4): manual update check,
+    // open the newer release's download page in the
+    // browser, copy confirmation, real links (same
+    // targets as the home rail), open log/config folder
+    // (0 = log, 1 = config; buttons exist only when the
+    // directory does).
+    callback check-updates();
+    callback open-download-page();
+    callback system-info-copied();
+    callback open-about-link(int);
+    callback open-about-folder(int);
+    callback begin-capture(int);
+    callback unbind-shortcut(int);
+    callback reset-shortcuts();
+
+    function pick(index: int) {
+        root.category = index;
+        root.set-category(index);
+    }
+
+    VerticalLayout {
+        // Top bar: centred gear + title, close at the right.
+        Rectangle {
+            height: 48px;
+            background: Theme.bg-pane;
+            HorizontalLayout {
+                padding-left: Theme.space-l;
+                padding-right: Theme.space-l;
+                alignment: center;
+                spacing: Theme.space-m;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../icons/settings.svg");
+                        width: Theme.icon-l;
+                        height: Theme.icon-l;
+                        colorize: Theme.text-primary;
+                    }
+                }
+                Text {
+                    text: root.t-settings;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-title;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+            IconButton {
+                x: parent.width - self.width - Theme.space-m;
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("../icons/x.svg");
+                label: "";
+                tooltip: root.t-close;
+                clicked => { root.close-settings(); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // Left category rail.
+            Rectangle {
+                width: 220px;
+                background: Theme.bg-pane;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    alignment: start;
+                    CategoryRow { icon: @image-url("../icons/sliders-horizontal.svg"); label: root.t-general; selected: root.category == 0; clicked => { root.pick(0); } }
+                    CategoryRow { icon: @image-url("../icons/eye.svg"); label: root.t-appearance; selected: root.category == 1; clicked => { root.pick(1); } }
+                    CategoryRow { icon: @image-url("../icons/zap.svg"); label: root.t-shortcuts; selected: root.category == 2; clicked => { root.pick(2); } }
+                    CategoryRow { icon: @image-url("../icons/audio-lines.svg"); label: root.t-transcriber; selected: root.category == 3; clicked => { root.pick(3); } }
+                    CategoryRow { icon: @image-url("../icons/mic.svg"); label: root.t-voice; selected: root.category == 4; clicked => { root.pick(4); } }
+                    CategoryRow { icon: @image-url("../icons/sparkles.svg"); label: root.t-enhance; selected: root.category == 5; clicked => { root.pick(5); } }
+                    CategoryRow { icon: @image-url("../icons/lock.svg"); label: root.t-automation; selected: root.category == 6; clicked => { root.pick(6); } }
+                    CategoryRow { icon: @image-url("../icons/activity.svg"); label: root.t-version; selected: root.category == 7; clicked => { root.pick(7); } }
+                    CategoryRow { icon: @image-url("../icons/clapperboard.svg"); label: root.t-about; selected: root.category == 8; clicked => { root.pick(8); } }
+                }
+            }
+            Rectangle { width: 1px; background: Theme.border; }
+            // Right content, capped at ~1080px and centred.
+            ScrollView {
+                vertical-scrollbar-policy: always-off;
+                horizontal-scrollbar-policy: always-off;
+                horizontal-stretch: 1;
+                content-width: self.width;
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: min(1080px, parent.width - 48px);
+                            padding-top: 24px;
+                            padding-bottom: 24px;
+                            spacing: 12px;
+                            alignment: start;
+
+                            if root.category == 0: VerticalLayout {
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-language; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    ComboBox {
+                                        model: [root.t-lang-system, "中文", "English"];
+                                        current-index <=> root.language-index;
+                                        selected => { root.set-language(self.current-index); }
+                                    }
+                                }
+                                Switch {
+                                    text: root.t-snap;
+                                    checked <=> root.pref-snap;
+                                    toggled => { root.set-pref-bool(0, self.checked); }
+                                }
+                                Switch {
+                                    text: root.t-click-seek;
+                                    checked <=> root.pref-click-seek;
+                                    toggled => { root.set-pref-bool(1, self.checked); }
+                                }
+                                Switch {
+                                    text: root.t-proxy;
+                                    checked <=> root.pref-proxy;
+                                    toggled => { root.set-pref-bool(2, self.checked); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-log-level; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    ComboBox {
+                                        model: ["Error", "Warn", "Info", "Debug"];
+                                        current-index <=> root.pref-log-level;
+                                        selected => { root.set-log-level(self.current-index); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-autosave-interval; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    ComboBox {
+                                        model: ["1s", "2s", "5s", "10s", "30s", "60s"];
+                                        current-index <=> root.pref-autosave-interval;
+                                        selected => { root.set-autosave-pref(0, self.current-index); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-autosave-versions; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    ComboBox {
+                                        model: ["1", "3", "5", "10", "20"];
+                                        current-index <=> root.pref-autosave-versions;
+                                        selected => { root.set-autosave-pref(1, self.current-index); }
+                                    }
+                                }
+                                Text {
+                                    text: root.t-autosave-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if root.category == 1: VerticalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: root.t-theme-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                // RadioGroup has no public
+                                // current-index in Slint 1.19:
+                                // selection binds per button.
+                                RadioGroup {
+                                    title: root.t-accent;
+                                    RadioButton {
+                                        text: root.t-accent-blue;
+                                        checked: root.pref-accent == 0;
+                                        toggled => { if (self.checked) { root.set-accent(0); } }
+                                    }
+                                    RadioButton {
+                                        text: root.t-accent-green;
+                                        checked: root.pref-accent == 1;
+                                        toggled => { if (self.checked) { root.set-accent(1); } }
+                                    }
+                                    RadioButton {
+                                        text: root.t-accent-purple;
+                                        checked: root.pref-accent == 2;
+                                        toggled => { if (self.checked) { root.set-accent(2); } }
+                                    }
+                                }
+                            }
+
+                            if root.category == 2: VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: root.t-sc-hint;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.shortcut-status;
+                                        color: Theme.accent-light;
+                                        font-size: Theme.font-body;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    StandardButton {
+                                        kind: StandardButtonKind.reset;
+                                        clicked => { root.reset-shortcuts(); }
+                                    }
+                                }
+                                for row[index] in root.shortcut-rows: ShortcutRow {
+                                    row-data: row;
+                                    t-unbind: root.t-sc-unbind;
+                                    t-capturing: root.t-sc-capturing;
+                                    begin-capture => { root.begin-capture(index); }
+                                    unbind => { root.unbind-shortcut(index); }
+                                }
+                                Text {
+                                    text: root.t-sc-fixed-note;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // Model categories 3/4/5: cards +
+                            // engine note + footer summary.
+                            // Transcriber is a RadioGroup
+                            // single-select; voice/enhance
+                            // models are unique (no radio).
+                            if root.category >= 3 && root.category <= 5: VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.t-models-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                if root.model-engine-note != "": Rectangle {
+                                    border-radius: Theme.radius-m;
+                                    background: Theme.banner-bg;
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        Text {
+                                            text: root.model-engine-note;
+                                            color: Theme.accent-warn;
+                                            font-size: Theme.font-body;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                if root.model-progress != "": VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: root.model-progress;
+                                        color: Theme.accent-light;
+                                        font-size: Theme.font-body;
+                                        wrap: word-wrap;
+                                    }
+                                    ProgressIndicator {
+                                        indeterminate: root.model-progress-frac < 0;
+                                        progress: max(0, root.model-progress-frac);
+                                    }
+                                }
+                                if root.category == 3: transcriber-box := Rectangle {
+                                    // 4 tiers x 88px cards + 3x8px
+                                    // RadioGroup grid spacing. The
+                                    // backdrop layer paints each
+                                    // card surface behind the
+                                    // RadioGroup so the radio
+                                    // circles stay visible (a
+                                    // filled RadioButton child
+                                    // would cover them); selected
+                                    // + downloaded cards highlight.
+                                    height: 376px;
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        for card in root.transcriber-cards: Rectangle {
+                                            height: 88px;
+                                            border-radius: Theme.radius-l;
+                                            border-width: card.selected ? 2px : 1px;
+                                            border-color: card.selected ? Theme.primary : Theme.border;
+                                            background: card.selected && card.state == 1
+                                                ? Theme.primary-wash : Theme.bg-panel;
+                                        }
+                                    }
+                                    RadioGroup {
+                                        width: 100%;
+                                        for card[index] in root.transcriber-cards: RadioButton {
+                                            height: 88px;
+                                            // The group's GridLayout
+                                            // sizes its column to
+                                            // preferred width; bind
+                                            // to the backdrop so the
+                                            // card body fills it.
+                                            width: transcriber-box.width;
+                                            accessible-role: radio-button;
+                                            accessible-label: card.name;
+                                            checked: card.selected;
+                                            toggled => {
+                                                if (self.checked) {
+                                                    root.select-caption-model(index);
+                                                }
+                                            }
+                                            ModelCardContent {
+                                                width: 100%;
+                                                height: 100%;
+                                                card: card;
+                                                busy: root.model-busy-index == card.index;
+                                                any-busy: root.model-busy-index >= 0;
+                                                selectable: true;
+                                                t-download: root.t-download;
+                                                t-downloading: root.t-downloading;
+                                                t-delete-model: root.t-delete-model;
+                                                t-model-ready: root.t-model-ready;
+                                                t-model-missing: root.t-model-missing;
+                                                t-model-corrupt: root.t-model-corrupt;
+                                                t-model-in-use: root.t-model-in-use;
+                                                t-model-speed: root.t-model-speed;
+                                                download => { root.download-model(card.index); }
+                                                delete-model => { root.delete-model(card.index); }
+                                                cancel-download => { root.cancel-model-download(); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.category == 4: VerticalLayout {
+                                    spacing: 8px;
+                                    for card in root.voice-cards: ModelCard {
+                                        card: card;
+                                        busy: root.model-busy-index == card.index;
+                                        any-busy: root.model-busy-index >= 0;
+                                        t-download: root.t-download;
+                                        t-downloading: root.t-downloading;
+                                        t-delete-model: root.t-delete-model;
+                                        t-model-ready: root.t-model-ready;
+                                        t-model-missing: root.t-model-missing;
+                                        t-model-corrupt: root.t-model-corrupt;
+                                        t-model-in-use: root.t-model-in-use;
+                                        t-model-speed: root.t-model-speed;
+                                        download => { root.download-model(card.index); }
+                                        delete-model => { root.delete-model(card.index); }
+                                        cancel-download => { root.cancel-model-download(); }
+                                    }
+                                }
+                                if root.category == 5: VerticalLayout {
+                                    spacing: 8px;
+                                    for card in root.enhance-cards: ModelCard {
+                                        card: card;
+                                        busy: root.model-busy-index == card.index;
+                                        any-busy: root.model-busy-index >= 0;
+                                        t-download: root.t-download;
+                                        t-downloading: root.t-downloading;
+                                        t-delete-model: root.t-delete-model;
+                                        t-model-ready: root.t-model-ready;
+                                        t-model-missing: root.t-model-missing;
+                                        t-model-corrupt: root.t-model-corrupt;
+                                        t-model-in-use: root.t-model-in-use;
+                                        t-model-speed: root.t-model-speed;
+                                        download => { root.download-model(card.index); }
+                                        delete-model => { root.delete-model(card.index); }
+                                        cancel-download => { root.cancel-model-download(); }
+                                    }
+                                    Text {
+                                        text: root.model-vidstab-note;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-body;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                // Footer summary over all 8
+                                // models (real count + disk).
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.model-summary;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "·";
+                                        color: Theme.text-dim;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("../icons/check.svg");
+                                            width: Theme.icon-m;
+                                            height: Theme.icon-m;
+                                            colorize: Theme.meter-ok;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.t-model-local;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Automation (batch 3): loopback
+                            // MCP-over-HTTP server controls.
+                            // The address is read-only by
+                            // design (127.0.0.1 only); the
+                            // port applies explicitly and
+                            // restarts the listener; the
+                            // token is masked until the eye
+                            // toggle, copyable, regenerable.
+                            if root.category == 6: VerticalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: root.t-automation-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                Switch {
+                                    text: root.t-mcp-enable;
+                                    checked <=> root.mcp-enabled;
+                                    toggled => { root.set-mcp-enabled(self.checked); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.mcp-status;
+                                        color: root.mcp-status-error ? Theme.error : Theme.text-secondary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: root.t-mcp-connected;
+                                        color: Theme.text-dim;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-mcp-address; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    Text {
+                                        text: root.mcp-endpoint;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-mcp-port; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    LineEdit {
+                                        width: 110px;
+                                        text <=> root.mcp-port-text;
+                                        input-type: number;
+                                        accepted => { root.apply-mcp-port(root.mcp-port-text); }
+                                    }
+                                    Button {
+                                        text: root.t-mcp-apply-port;
+                                        horizontal-stretch: 0;
+                                        clicked => { root.apply-mcp-port(root.mcp-port-text); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-mcp-token; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 30px;
+                                        border-radius: Theme.radius-s;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        background: Theme.bg-panel;
+                                        token-input := TextInput {
+                                            x: 8px;
+                                            width: parent.width - 16px;
+                                            height: 100%;
+                                            text: root.mcp-token;
+                                            read-only: true;
+                                            single-line: true;
+                                            input-type: root.mcp-token-visible ? InputType.text : InputType.password;
+                                            color: Theme.text-primary;
+                                            font-size: Theme.font-small;
+                                            vertical-alignment: center;
+                                            selection-background-color: Theme.primary;
+                                            selection-foreground-color: Theme.text-primary;
+                                        }
+                                        if root.mcp-token == "": Text {
+                                            x: 8px;
+                                            width: parent.width - 16px;
+                                            height: 100%;
+                                            text: root.t-mcp-token-none;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-small;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    IconButton {
+                                        icon: root.mcp-token-visible
+                                            ? @image-url("../icons/eye-off.svg")
+                                            : @image-url("../icons/eye.svg");
+                                        label: "";
+                                        tooltip: root.mcp-token-visible ? root.t-mcp-hide-token : root.t-mcp-show-token;
+                                        enabled: root.mcp-token != "";
+                                        clicked => { root.mcp-token-visible = !root.mcp-token-visible; }
+                                    }
+                                    IconButton {
+                                        icon: @image-url("../icons/copy.svg");
+                                        label: "";
+                                        tooltip: root.t-mcp-copy-token;
+                                        enabled: root.mcp-token != "";
+                                        clicked => {
+                                            token-input.select-all();
+                                            token-input.copy();
+                                            token-input.clear-selection();
+                                            root.mcp-token-copied();
+                                        }
+                                    }
+                                    Button {
+                                        text: root.t-mcp-regenerate;
+                                        clicked => { root.regenerate-mcp-token(); }
+                                    }
+                                }
+                                Text {
+                                    text: root.t-mcp-security-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // Version (batch 4): manual check
+                            // only. Clicking queries GitHub
+                            // releases/latest in Rust; the
+                            // result (up to date / newer /
+                            // verbatim failure) and the real
+                            // last-checked time show here.
+                            // No in-app download/install and
+                            // no version switching controls.
+                            if root.category == 7: VerticalLayout {
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.t-version; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+                                    Text {
+                                        text: root.version-label;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button {
+                                        text: root.update-checking ? root.t-checking-updates : root.t-check-updates;
+                                        enabled: !root.update-checking;
+                                        clicked => { root.check-updates(); }
+                                    }
+                                    if root.update-available: Button {
+                                        text: root.t-open-download-page;
+                                        primary: true;
+                                        clicked => { root.open-download-page(); }
+                                    }
+                                }
+                                if root.update-checking: ProgressIndicator {
+                                    indeterminate: true;
+                                }
+                                Text {
+                                    text: root.update-status;
+                                    color: root.update-status-error ? Theme.error : Theme.text-secondary;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                if root.update-last-checked != "": Text {
+                                    text: root.update-last-checked;
+                                    color: Theme.text-dim;
+                                    font-size: Theme.font-body;
+                                }
+                                Text {
+                                    text: root.t-version-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // About (batch 4): real system
+                            // information rows, copy button,
+                            // real links, folder buttons
+                            // only for existing directories.
+                            if root.category == 8: VerticalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: "Strandcut";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-heading;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.t-version + " " + root.version-label;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-body;
+                                }
+                                Text {
+                                    text: root.t-license;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.t-system-info;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-title;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                    Button {
+                                        text: root.t-copy-system-info;
+                                        clicked => {
+                                            sysinfo-input.select-all();
+                                            sysinfo-input.copy();
+                                            sysinfo-input.clear-selection();
+                                            root.system-info-copied();
+                                        }
+                                    }
+                                }
+                                // Copy source: Slint has no
+                                // public clipboard API, so the
+                                // English system-info text
+                                // lives in this read-only input
+                                // and the button copies it via
+                                // select-all + copy (same
+                                // mechanism as the automation
+                                // token). Zero-height: the rows
+                                // below are the display.
+                                sysinfo-input := TextInput {
+                                    height: 0px;
+                                    opacity: 0;
+                                    text: root.system-info-text;
+                                    read-only: true;
+                                    single-line: false;
+                                }
+                                for row in root.system-info-rows: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: row.label;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-body;
+                                        width: 260px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: row.value;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                Text {
+                                    text: root.t-sys-probe-note;
+                                    color: Theme.text-dim;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button {
+                                        text: root.t-home-github;
+                                        clicked => { root.open-about-link(1); }
+                                    }
+                                    Button {
+                                        text: root.t-home-docs;
+                                        clicked => { root.open-about-link(0); }
+                                    }
+                                    Button {
+                                        text: root.t-home-report-issue;
+                                        clicked => { root.open-about-link(2); }
+                                    }
+                                    if root.about-has-log-dir: Button {
+                                        text: root.t-open-log-folder;
+                                        clicked => { root.open-about-folder(0); }
+                                    }
+                                    if root.about-has-config-dir: Button {
+                                        text: root.t-open-config-folder;
+                                        clicked => { root.open-about-folder(1); }
+                                    }
+                                }
+                                if root.about-status != "": Text {
+                                    text: root.about-status;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

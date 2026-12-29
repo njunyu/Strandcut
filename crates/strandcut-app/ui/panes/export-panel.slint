@@ -1,6 +1,6 @@
 // Export settings overlay panel.
 import { Theme } from "../theme.slint";
-import { Button, ComboBox, Slider } from "std-widgets.slint";
+import { Button, ComboBox, ProgressIndicator, Slider, StandardButton } from "std-widgets.slint";
 
 export component ExportPanel inherits Rectangle {
     in-out property <bool> exporting;
@@ -35,7 +35,6 @@ export component ExportPanel inherits Rectangle {
     in-out property <string> t-software-encoder-hevc;
     in-out property <string> t-software-encoder-av1;
     in-out property <string> t-audio-bitrate;
-    in-out property <string> t-close;
     in-out property <string> t-export;
     in-out property <string> t-exporting;
     callback export-mp4();
@@ -282,12 +281,13 @@ export component ExportPanel inherits Rectangle {
                 font-size: 13px;
                 wrap: word-wrap;
             }
+            if root.exporting: ProgressIndicator { indeterminate: true; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
-                Button {
-                    text: root.t-close;
+                StandardButton {
+                    kind: StandardButtonKind.close;
                     clicked => { root.export-panel-visible = false; }
                 }
                 Button {

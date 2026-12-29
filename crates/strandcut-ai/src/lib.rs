@@ -33,6 +33,7 @@ pub mod denoise;
 pub mod engines;
 pub mod matte;
 pub mod models;
+pub mod net;
 mod sha256;
 pub mod stabilize;
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub use models::{
     download_model, model_path, model_status, models_dir, verify_model_file, DownloadPhase,
     ModelStatus,
 };
+pub use net::{fetch_latest_release, LatestRelease, LATEST_RELEASE_API};
 pub use stabilize::{
     smoothing_for_strength, stabilize_video_segment, vidstab_available, StabilizeInfo,
     StabilizeMode, StabilizeParams, VIDSTAB_MISSING,

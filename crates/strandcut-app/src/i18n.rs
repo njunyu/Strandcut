@@ -258,7 +258,7 @@ pub fn save_language_preference_to(path: &Path, pref: LangPref) -> Result<(), St
 /// App preferences beyond language, same `key=value` file.
 /// Defaults match the pre-settings behaviour (snap on, proxies
 /// on, click-selects-only, info logging, blue accent).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPrefs {
     pub snap: bool,
     pub click_seek: bool,
@@ -271,6 +271,32 @@ pub struct AppPrefs {
     pub autosave_interval_secs: i32,
     /// Journal snapshots kept in the autosave ring.
     pub autosave_versions: i32,
+    /// Last settings-page category (0..=8), remembered
+    /// across restarts (settings plan batch 1 decision).
+    pub settings_category: i32,
+    /// Selected transcriber model id (`caption_model=` in
+    /// preferences.txt, settings plan batch 2). Stored as
+    /// the catalog id, not an index, so reordering tiers
+    /// cannot silently change the user's pick; an unknown
+    /// id falls back to the catalog default at resolve time
+    /// (`settings::caption_model_index`), never here.
+    pub caption_model: String,
+    /// Automation MCP HTTP server intent (`mcp_enabled=`,
+    /// settings plan batch 3). Default off; when on, the
+    /// app listens on 127.0.0.1:`mcp_port` at startup. A
+    /// failed bind keeps the intent on and surfaces the
+    /// error — the switch is never silently flipped off.
+    pub mcp_enabled: bool,
+    /// Automation port (`mcp_port=`, default 7420, valid
+    /// range 1024..=65535 enforced by
+    /// `settings::parse_mcp_port`; out-of-range file values
+    /// fall back to the default here).
+    pub mcp_port: u16,
+    /// Automation bearer token (`mcp_token=`), generated
+    /// on first enable, stored in plaintext in
+    /// preferences.txt (docs/privacy.md). Empty = not yet
+    /// generated.
+    pub mcp_token: String,
 }
 
 impl Default for AppPrefs {
@@ -283,6 +309,15 @@ impl Default for AppPrefs {
             accent: 0,
             autosave_interval_secs: 1,
             autosave_versions: 5,
+            settings_category: 0,
+            // Mirrors strandcut_ai::DEFAULT_MODEL_ID; i18n
+            // stays catalog-free, resolution validates.
+            caption_model: "base".to_string(),
+            mcp_enabled: false,
+            // Mirrors strandcut_mcp::http::DEFAULT_PORT;
+            // i18n stays transport-free.
+            mcp_port: 7420,
+            mcp_token: String::new(),
         }
     }
 }
@@ -316,6 +351,25 @@ pub fn parse_app_prefs(text: &str) -> AppPrefs {
                 if let Ok(n) = v.parse::<i32>() {
                     prefs.autosave_versions = n.clamp(1, 50);
                 }
+            }
+            ("settings_category", v) => {
+                if let Ok(n) = v.parse::<i32>() {
+                    prefs.settings_category = n.clamp(0, 8);
+                }
+            }
+            ("caption_model", v) if !v.is_empty() => {
+                prefs.caption_model = v.to_string();
+            }
+            ("mcp_enabled", v) => prefs.mcp_enabled = v == "1",
+            ("mcp_port", v) => {
+                if let Ok(n) = v.parse::<u16>() {
+                    if n >= 1024 {
+                        prefs.mcp_port = n;
+                    }
+                }
+            }
+            ("mcp_token", v) => {
+                prefs.mcp_token = v.to_string();
             }
             _ => {}
         }
@@ -452,7 +506,6 @@ string_table! {
     AiEngineMissing => "whisper-cli engine not found beside the app or on PATH; auto captions unavailable.", "未找到 whisper-cli 引擎（应用旁或 PATH），自动字幕不可用。";
     AiDownloadAndGenerate => "Download & generate", "下载并生成";
     AiGenerate => "Generate captions", "生成字幕";
-    AiCancel => "Cancel", "取消";
     AiDeleteModel => "Delete model", "删除模型";
     AiDownloading => "Downloading model… {0}%", "正在下载模型… {0}%";
     AiVerifying => "Verifying model SHA-256…", "正在校验模型 SHA-256…";
@@ -559,7 +612,39 @@ string_table! {
     SetGeneral => "General", "通用";
     SetAppearance => "Appearance", "外观";
     SetShortcuts => "Shortcuts", "快捷键";
-    SetModels => "Model downloads", "模型下载";
+    SetTranscriber => "Transcriber", "转录器";
+    SetVoice => "Voice", "语音";
+    SetEnhance => "Enhance", "增强";
+    SetAutomation => "Automation", "自动化";
+    SetAutomationNote => "External tools (MCP clients) can drive Strandcut through this local server. It works on its own project session and never touches the project open on screen. The stdio form also remains available: `strandcut mcp [project]`.", "外部工具（MCP 客户端）可通过此本地服务器驱动 Strandcut。它使用独立的项目会话，不会动屏幕上打开的项目。stdio 形式同样可用：`strandcut mcp [project]`。";
+    SetMcpEnable => "Enable automation server (MCP over HTTP)", "启用自动化服务器（MCP HTTP）";
+    SetMcpRunning => "Running at {0}", "运行中：{0}";
+    SetMcpStopped => "Stopped. Nothing is listening.", "已停止，未监听任何端口。";
+    SetMcpFailed => "Failed to start: {0}", "启动失败：{0}";
+    SetMcpConnected => "{0} connected", "已连接 {0} 个";
+    SetMcpAddress => "Address (this computer only)", "地址（仅本机）";
+    SetMcpPort => "Port", "端口";
+    SetMcpApplyPort => "Apply port", "应用端口";
+    SetMcpPortInvalid => "Port must be a whole number from 1024 to 65535; nothing was changed.", "端口须为 1024–65535 的整数；未做任何更改。";
+    SetMcpToken => "Access token", "访问令牌";
+    SetMcpTokenNone => "Not generated yet — turn the server on", "尚未生成——开启服务器后生成";
+    SetMcpShowToken => "Show token", "显示令牌";
+    SetMcpHideToken => "Hide token", "隐藏令牌";
+    SetMcpCopyToken => "Copy token", "复制令牌";
+    SetMcpTokenCopied => "Automation token copied.", "自动化令牌已复制。";
+    SetMcpRegenerate => "Generate new token", "生成新令牌";
+    SetMcpSecurityNote => "Requests must send this token as `Authorization: Bearer <token>`. The token is stored in plaintext in preferences.txt in your config folder; anyone who can read it and reach this computer's loopback interface can drive the automation session with your file permissions — there is no sandbox. Generating a new token invalidates the old one immediately. Browser requests (Origin header) and non-loopback Host headers are rejected. Long tools return only their final response over HTTP (no progress stream); disconnecting cancels them.", "请求必须以 `Authorization: Bearer <令牌>` 携带此令牌。令牌以明文存放在配置目录的 preferences.txt 中；任何能读到它并能访问本机回环接口的人，都能以你的文件权限驱动自动化会话——没有沙箱。生成新令牌后旧令牌立即失效。浏览器请求（带 Origin 头）与非本机 Host 头会被拒绝。长任务在 HTTP 下只返回最终响应（无进度流）；断开连接即取消。";
+    SetVersionNote => "Update checks run only when you click the button: Strandcut queries GitHub for the latest release tag. Nothing is checked automatically, no project or media data is sent, and updates are never downloaded or installed by the app — the download page opens in your browser.", "检查更新仅在点击按钮时运行：Strandcut 向 GitHub 查询最新发布标签。不会自动检查、不发送项目或素材数据，应用也不会自行下载或安装更新——下载页在浏览器中打开。";
+    SetCheckUpdates => "Check for updates", "检查更新";
+    SetCheckingUpdates => "Checking…", "正在检查…";
+    SetUpdateIdle => "Not checked yet in this session.", "本次运行尚未检查。";
+    SetUpdateAvailable => "A new version is available: {0} (you have {1}).", "有新版本：{0}（当前版本 {1}）。";
+    SetUpdateUpToDate => "You are up to date ({0} is the latest release).", "已是最新版本（最新发布为 {0}）。";
+    SetUpdateCurrentNewer => "Your version {0} is newer than the latest published release ({1}).", "当前版本 {0} 比最新发布 {1} 还新。";
+    SetUpdateFailed => "Update check failed: {0}", "检查更新失败：{0}";
+    SetUpdateUnrecognized => "The latest release tag {0} is not a recognized version number.", "最新发布标签 {0} 不是可识别的版本号。";
+    SetUpdateLastChecked => "Last checked: {0}", "上次检查：{0}";
+    SetOpenDownloadPage => "Open download page", "打开下载页";
     SetAbout => "About", "关于";
     SetSnap => "Timeline snapping", "时间线吸附";
     SetClickSeek => "Clicking a clip moves the playhead", "点击片段移动播放头";
@@ -580,8 +665,51 @@ string_table! {
     SetModelReady => "Downloaded", "已下载";
     SetModelMissing => "Not downloaded", "未下载";
     SetModelCorrupt => "Corrupt — re-download", "已损坏，需重新下载";
+    // Model cards (settings plan batch 2). Descriptions are
+    // truthful per docs/ai.md: all four whisper tiers are
+    // multilingual q5 (no English-only variant), tiny/base
+    // speeds are the local measurements, small/large only
+    // claim relative tiers, small is the Chinese starting
+    // recommendation, Kokoro ships 103 voices of which the
+    // picker names 5.
+    SetModelDescTiny => "Fastest multilingual tier (q5); ~6x realtime measured locally. Weakest Chinese.", "多语言最快档（q5 量化）；本机实测约 6 倍实时，中文较弱。";
+    SetModelDescBase => "Default balance of speed and accuracy (q5); ~1.9x realtime measured locally.", "默认档，速度与准确度均衡（q5 量化）；本机实测约 1.9 倍实时。";
+    SetModelDescSmall => "Recommended starting tier for Chinese (q5); slower than Base, more accurate.", "中文推荐起步档（q5 量化）；比 Base 慢、更准。";
+    SetModelDescLarge => "Best accuracy (q5); slowest on CPU.", "准确度最佳（q5 量化）；CPU 上最慢。";
+    SetModelDescKokoro => "Chinese/English voiceover; 103 voices in the model, 5 named voices in the picker.", "中英文配音；模型含 103 个音色，面板提供 5 个常用音色。";
+    SetModelDescDenoise => "Speech denoise for voice tracks (48 kHz).", "人声降噪（48 kHz），用于语音轨道。";
+    SetModelDescMatte => "Portrait background removal with alpha output.", "人像抠图，输出带透明通道。";
+    SetModelDescUpscale => "4x image/video upscaling; slow on CPU, short clips only.", "图像/视频 4 倍超分；CPU 推理慢，仅建议短片段。";
+    SetModelInUse => "In use", "使用中";
+    SetModelSpeed => "Speed", "速度";
+    SetModelSummary => "{0} installed · {1} on disk", "已安装 {0} 个 · 占用磁盘 {1}";
+    SetModelLocal => "Runs locally", "在本地运行";
+    SetEngineWhisperMissing => "whisper-cli engine not found beside the app or on PATH; auto captions are unavailable until it is installed. Models can still be downloaded.", "未找到 whisper-cli 引擎（应用旁或 PATH），安装前自动字幕不可用；模型仍可下载。";
+    SetEngineSherpaMissing => "sherpa-onnx engine not found beside the app or on PATH; voiceover and denoise are unavailable until it is installed. Models can still be downloaded.", "未找到 sherpa-onnx 引擎（应用旁或 PATH），安装前配音与降噪不可用；模型仍可下载。";
+    SetEngineOrtMissing => "ONNX Runtime library not found beside the app; background removal and upscaling are unavailable until it is installed. Models can still be downloaded.", "未找到 ONNX Runtime 库（应用旁），安装前抠图与超分不可用；模型仍可下载。";
+    SetVidstabNote => "Stabilization uses FFmpeg's built-in vidstab; no model download needed. {0}", "稳定化使用 FFmpeg 内置 vidstab，无需下载模型。{0}";
     SetVersion => "Version", "版本";
     SetLicense => "License: AGPL-3.0-or-later. Third-party notices in the bundled NOTICE file.", "许可证：AGPL-3.0-or-later。第三方声明见随包 NOTICE 文件。";
+    SetSystemInfo => "System information", "系统信息";
+    SetCopySystemInfo => "Copy system information", "复制系统信息";
+    SetSystemInfoCopied => "System information copied.", "系统信息已复制。";
+    SetSysApplication => "Application", "应用程序";
+    SetSysBuild => "Build", "构建";
+    SetSysRenderer => "Renderer", "渲染器";
+    SetSysLibav => "Linked libav", "链接 libav";
+    SetSysOs => "Operating system", "操作系统";
+    SetSysProcessor => "Processor", "处理器";
+    SetSysProjectFormat => "Project format version", "项目格式版本";
+    SetSysToolchain => "Toolchain", "工具链";
+    SetSysNotFound => "not found", "未找到";
+    SetSysOn => "on", "开";
+    SetSysOff => "off", "关";
+    SetSysThreads => "threads", "线程";
+    SetSysUnknown => "unknown", "未知";
+    SetOpenLogFolder => "Open log folder", "打开日志目录";
+    SetOpenConfigFolder => "Open config folder", "打开配置目录";
+    SetOpenFolderFailed => "Could not open folder: {0}", "无法打开目录：{0}";
+    SetSysProbeNote => "FFmpeg presence is probed once per session; restart Strandcut after installing it.", "FFmpeg 是否存在每会话只探一次；安装后请重启 Strandcut。";
     ScAltSnap => "Disable snapping while dragging", "拖拽时临时关闭吸附";
     JumpEnd => "Go to end", "跳到结尾";
     // Title editor row
@@ -651,8 +779,6 @@ string_table! {
     CanvasNote => "Width/height must be even (H.264 yuv420p), 16–7680. Titles keep canvas-relative position and font size.",
         "宽高必须为偶数（H.264 yuv420p），范围 16–7680。标题保持相对画布的位置与字号。";
     MatchFirstMedia => "Match first media", "匹配首个素材";
-    Cancel => "Cancel", "取消";
-    ApplyCanvas => "Apply canvas", "应用画布";
     // Export panel
     ExportSettings => "Export settings", "导出设置";
     Resolution => "Resolution", "分辨率";
@@ -866,7 +992,6 @@ string_table! {
     HistBatch => "Batch edit ({0} commands)", "批量编辑（{0} 条命令）";
     // Shortcut editor (registry-driven, study #15)
     ScEditHint => "Click a key button, then press the new shortcut. Esc cancels. Changes apply immediately and are saved.", "点击按键按钮后按下新快捷键，Esc 取消。修改立即生效并保存。";
-    ScResetDefaults => "Restore defaults", "恢复默认";
     ScUnbind => "Unbind", "解绑";
     ScUnbound => "Unbound", "未绑定";
     ScCapturing => "Press a key…", "请按键…";
@@ -1432,7 +1557,7 @@ mod tests {
     fn app_prefs_parse_defaults_and_clamps() {
         assert_eq!(parse_app_prefs(""), AppPrefs::default());
         let prefs = parse_app_prefs(
-            "language=zh\nsnap=0\nclick_seek=1\nproxy=0\nlog_level=3\naccent=2\nautosave_interval=10\nautosave_versions=3\n",
+            "language=zh\nsnap=0\nclick_seek=1\nproxy=0\nlog_level=3\naccent=2\nautosave_interval=10\nautosave_versions=3\nsettings_category=6\ncaption_model=small\nmcp_enabled=1\nmcp_port=8000\nmcp_token=abc123\n",
         );
         assert_eq!(
             prefs,
@@ -1444,15 +1569,49 @@ mod tests {
                 accent: 2,
                 autosave_interval_secs: 10,
                 autosave_versions: 3,
+                settings_category: 6,
+                caption_model: "small".to_string(),
+                mcp_enabled: true,
+                mcp_port: 8000,
+                mcp_token: "abc123".to_string(),
             }
         );
+        // Automation defaults: off, port 7420, no token yet.
+        // Out-of-range / unparseable ports keep the default;
+        // mcp_enabled is strictly "1".
+        let defaults = AppPrefs::default();
+        assert!(!defaults.mcp_enabled);
+        assert_eq!(defaults.mcp_port, 7420);
+        assert_eq!(defaults.mcp_token, "");
+        assert_eq!(parse_app_prefs("mcp_port=80\n").mcp_port, 7420);
+        assert_eq!(parse_app_prefs("mcp_port=nope\n").mcp_port, 7420);
+        assert_eq!(parse_app_prefs("mcp_port=65535\n").mcp_port, 65535);
+        assert!(!parse_app_prefs("mcp_enabled=yes\n").mcp_enabled);
+        assert_eq!(parse_app_prefs("mcp_token=\n").mcp_token, "");
+        // caption_model: default base, empty value ignored,
+        // unknown ids pass through (resolution falls back).
+        assert_eq!(AppPrefs::default().caption_model, "base");
+        assert_eq!(parse_app_prefs("caption_model=\n").caption_model, "base");
+        assert_eq!(
+            parse_app_prefs("caption_model = large-v3-turbo \n").caption_model,
+            "large-v3-turbo"
+        );
+        assert_eq!(
+            parse_app_prefs("caption_model=nope\n").caption_model,
+            "nope"
+        );
         let clamped = parse_app_prefs(
-            "log_level=99\naccent=-1\nautosave_interval=0\nautosave_versions=999\nunknown=x\n",
+            "log_level=99\naccent=-1\nautosave_interval=0\nautosave_versions=999\nsettings_category=99\nunknown=x\n",
         );
         assert_eq!(clamped.log_level, 3);
         assert_eq!(clamped.accent, 0);
         assert_eq!(clamped.autosave_interval_secs, 1);
         assert_eq!(clamped.autosave_versions, 50);
+        assert_eq!(clamped.settings_category, 8);
+        assert_eq!(
+            parse_app_prefs("settings_category=-3\n").settings_category,
+            0
+        );
     }
     #[test]
     fn history_labels_and_marker_errors_localize() {

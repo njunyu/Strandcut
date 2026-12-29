@@ -1,6 +1,6 @@
 // Local AI auto-captions overlay panel.
 import { Theme } from "../theme.slint";
-import { Button, ComboBox } from "std-widgets.slint";
+import { Button, ComboBox, ProgressIndicator, StandardButton } from "std-widgets.slint";
 
 export component AiCaptionsPanel inherits Rectangle {
     in-out property <bool> ai-panel-visible;
@@ -22,9 +22,7 @@ export component AiCaptionsPanel inherits Rectangle {
     in-out property <string> t-ai-scope;
     in-out property <string> t-ai-scope-timeline;
     in-out property <string> t-ai-scope-clip;
-    in-out property <string> t-ai-cancel;
     in-out property <string> t-ai-delete-model;
-    in-out property <string> t-close;
     callback ai-settings-changed(int, int, int);
     callback ai-start();
     callback ai-cancel();
@@ -149,6 +147,7 @@ export component AiCaptionsPanel inherits Rectangle {
                 font-size: 13px;
                 wrap: word-wrap;
             }
+            if root.ai-busy: ProgressIndicator { indeterminate: true; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
@@ -157,12 +156,12 @@ export component AiCaptionsPanel inherits Rectangle {
                     clicked => { root.ai-delete-model(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Button {
-                    text: root.t-close;
+                StandardButton {
+                    kind: StandardButtonKind.close;
                     clicked => { root.ai-panel-visible = false; }
                 }
-                if root.ai-busy: Button {
-                    text: root.t-ai-cancel;
+                if root.ai-busy: StandardButton {
+                    kind: StandardButtonKind.cancel;
                     clicked => { root.ai-cancel(); }
                 }
                 Button {
