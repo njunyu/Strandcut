@@ -54,10 +54,6 @@ jobs:
           & "$dir\bin\clang.exe" --version
           "LIBCLANG_PATH=$dir\bin" >> $env:GITHUB_ENV
           "BINDGEN_EXTRA_CLANG_ARGS=-D_IMMINTRIN_H" >> $env:GITHUB_ENV
-          } else {
-            choco install llvm -y --no-progress
-            "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
-          }
       - name: Package Windows zip
         shell: pwsh
         run: .\scripts\package-windows.ps1
