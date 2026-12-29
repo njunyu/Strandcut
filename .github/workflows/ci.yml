@@ -12,14 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust (stable, per rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.101.0
+          rustc --version
       # GUI build dependencies:
       # - Windows (the P0 target): none beyond MSVC; Slint uses the
       #   system windowing/font stack and rfd uses Win32 dialogs.
@@ -71,14 +73,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust (stable, per rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.101.0
+          rustc --version
       # Ubuntu: distro FFmpeg dev packages (6.1 on 24.04) +
       # libclang for bindgen (ffmpeg-sys-the-third) + ALSA headers
       # for cpal. Runtime ffmpeg binary for export/tests.
@@ -104,8 +108,50 @@ jobs:
           $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
           "FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
           "$dir\bin" >> $env:GITHUB_PATH
+      # Pin LLVM 18.1.8 for bindgen: the runner image's clang
+      # 20.1.8 intermittently crashes ffmpeg-sys-the-third's
+      # build script (0xc0000409) parsing intrinsics headers.
+      # Official llvm-project release tarball, SHA-256 checked;
+      # LIBCLANG_PATH points bindgen at it, and
+      # BINDGEN_EXTRA_CLANG_ARGS skips immintrin.h as a second
+      # layer (binding regeneration verified locally on Linux).
+      - name: Install LLVM 18.1.8 (pinned, for bindgen/libclang)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-pc-windows-msvc.tar.xz"
+          Invoke-WebRequest $url -OutFile llvm.tar.xz
+          $hash = (Get-FileHash llvm.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "22c5907db053026cc2a8ff96d21c0f642a90d24d66c23c6d28ee7b1d572b82e8") { throw "LLVM tarball SHA-256 mismatch: $hash" }
+          7z x llvm.tar.xz -y | Out-Null
+          7z x llvm.tar -ollvm-dist -y | Out-Null
+          $dir = (Get-ChildItem llvm-dist -Directory | Select-Object -First 1).FullName
+          if (-not (Test-Path "$dir\bin\libclang.dll")) { throw "libclang.dll not found under $dir" }
+          & "$dir\bin\clang.exe" --version
+          "LIBCLANG_PATH=$dir\bin" >> $env:GITHUB_ENV
+          "BINDGEN_EXTRA_CLANG_ARGS=-D_IMMINTRIN_H" >> $env:GITHUB_ENV
+      # Windows intermittently crashes (retry kept as backstop) the ffmpeg-sys-the-third
+      # build script (bindgen/libclang) with 0xc0000409
+      # STATUS_STACK_BUFFER_OVERRUN before any lint runs
+      # (root cause in docs/quality.md). Retry only that crash
+      # signature, up to 3 attempts; real clippy failures fail
+      # immediately. The job itself is never skipped.
       - name: Clippy (libav, zero warnings)
-        run: cargo clippy --workspace --all-targets --features libav -- -D warnings
+        shell: bash
+        run: |
+          set -o pipefail
+          attempt=1
+          while true; do
+            if cargo clippy --workspace --all-targets --features libav -- -D warnings 2>&1 | tee clippy-libav.log; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ] || ! grep -qE '0xc0000409|STATUS_STACK_BUFFER_OVERRUN' clippy-libav.log; then
+              echo "::error title=libav clippy failed::attempt $attempt; see log above"
+              exit 1
+            fi
+            echo "ffmpeg-sys build-script crash (0xc0000409), retrying clippy (attempt $((attempt + 1))/3)"
+            attempt=$((attempt + 1))
+          done
       - name: Test (libav)
         shell: bash
         run: |
@@ -116,28 +162,36 @@ jobs:
   # only until a remote repository exists; first real run may need
   # adjustment (runner fonts for visual regression in particular).
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component llvm-tools-preview
+          rustup default 1.101.0
+          rustc --version
       - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev ffmpeg
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Install cargo-llvm-cov 0.9.4 (pinned)
+        run: cargo install --locked --version 0.9.4 cargo-llvm-cov
       - name: Coverage gate (ratchet floor, target 95%)
         run: bash scripts/coverage.sh
 
   supply-chain:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@cargo-deny
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal 
+          rustup default 1.101.0
+          rustc --version
+      - name: Install cargo-deny 0.22.3 (pinned)
+        run: cargo install --locked --version 0.22.3 cargo-deny
       - name: cargo-deny (licenses/advisories/bans/sources)
         shell: bash
         run: |
@@ -145,12 +199,24 @@ jobs:
           cargo deny check 2>&1 | tee deny.log || { grep -E 'error|denied|unmatched|advisory' deny.log | head -60 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - name: SBOM generation smoke test
         run: bash scripts/sbom.sh /tmp/sbom.json
+      # Layered-dependency gate + UI theme-token gate
+      # (batch 6). Golden-frame pixel checks run inside
+      # `cargo test` (strandcut-media compose tests).
+      - name: Layered dependency check
+        run: bash scripts/check-layers.sh
+      - name: UI theme token check
+        run: bash scripts/check-ui-tokens.sh
 
   visual-regression:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal 
+          rustup default 1.101.0
+          rustc --version
       - name: Install GUI + screenshot dependencies
         run: |
           sudo apt-get update
@@ -165,7 +231,7 @@ jobs:
           bash scripts/visual-regression.sh 2>&1 | tee visual.log || { msg=$(cat visual.log | tail -20 | sed 's/%/%25/g' | paste -sd'|' -); echo "::error title=visual regression::$msg"; exit 1; }
       - name: Upload visual shots
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-shots
           path: /tmp/strandcut-visual/*.png
@@ -175,10 +241,15 @@ jobs:
   # runner-specific baseline is calibrated.
   perf:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal 
+          rustup default 1.101.0
+          rustc --version
       - name: Install build dependencies
         run: |
           sudo apt-get update
