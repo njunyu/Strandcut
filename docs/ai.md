@@ -249,12 +249,52 @@ y 幅 9px/2.3Hz，320×240 3s 30fps，强度 80 裁剪模式），
 7.02 → 1.11、强度 100 → 0.000。真实手持 footage 未实测。
 
 
+## 人声/伴奏分离（Spleeter + UVR 双档）
+
+方案与选型调研见 docs/audio-separation-plan.md（用户
+2026-12-29 拍板双档一起上、默认静音原片段、输出两轨）。
+引擎同为 sherpa-onnx 子进程
+`sherpa-onnx-offline-source-separation`（Apache-2.0，
+打包脚本已加第三个引擎）。
+
+| 档 | 模型 | 许可 | 体积 | 实测（本机 1.5 CPU 配额 VM） |
+|---|---|---|---|---|
+| 快速（默认） | Spleeter 2stems fp16（Deezer） | 代码 MIT；权重 MIT（JOSS 论文声明，README 措辞有歧义） | 39 MB（2 文件，HF `csukuangfj/sherpa-onnx-spleeter-2stems-fp16` 逐文件直下钉 SHA） | 中文歌 26.1s（sherpa 官方样本 qi-feng-le-zh）引擎 RTF 0.058 单线程；CLI 全程 3.6s |
+| 高质量 | UVR-MDX-NET-Voc_FT（UVR 团队 Anjok07/aufr33） | UVR README 声明 MIT；MDX-Net 架构 kuielab MIT | 67 MB（单文件，sherpa `source-separation-models` release 资产钉 SHA；与 TRvlvr 原版大小/哈希略不同，钉的是 sherpa 资产） | 同歌 10s 单线程 RTF 1.15；内存随时长涨约 230MB/s（5s 峰值 1.4GB、10s 2.5GB、16s 3.7GB，26s 整段在 6GB 容器 OOM） |
+
+不用 Demucs（权重许可受限）与 Kim_Vocal_2（许可仅
+issue 发言），理由见方案文档。以上为公开信息整理，
+非法律意见。
+
+管线（crates/strandcut-ai/src/separate.rs）：输入须
+44.1kHz 立体声 16-bit WAV（调用方 ffmpeg 抽取/重采样，
+单声道复制双声道）；长音频分块分离防内存爆（Spleeter
+30s/块、UVR 8s/块，1s 线性交叉淡化 overlap-add），
+短音频单次直跑。分块后 UVR 跑完整 26.1s 中文歌：
+44.9s、峰值 RSS 2.5GB、输出时长与原曲一致（26.102s）；
+两档人声轨 mean -16.5/-16.4dB、伴奏轨 -17.7dB（原曲
+-13.7dB）。合成验证：纯音双正弦混合人声轨 -49.1dB
+（近静音，正确）；中文 TTS 人声+和弦垫混合，两档人声
+轨 -24.4/-24.0dB、伴奏轨 -26.6/-28.2dB，人声主要落
+人声轨。**真人听测分离质量未做**（无声卡），中文歌曲
+实际效果需用户真机听测，不预先承诺。
+
+语义：选中音频/视频片段分离其源跨度，产物两 wav 进
+生成素材目录，落 Vocals（上）/Accompaniment（下）两条
+新音频轨，与原片段同起点同时长，继承原片段变速与
+音量（静态+关键帧，变速片段保持对齐）；原片段按开关
+静音（默认开，音量 0 并清音量关键帧，不删除）；整批
+一步撤销；茎轨同区间已有片段明确报错不挪位。CLI：
+`strandcut separate <input> <vocals.wav> <accompaniment.wav> [--tier spleeter|uvr] [--download]`；
+MCP：`ai_separate_clip`（不自动下载模型）。
+
 ## 引擎部署现状（如实）
 
-whisper-cli、sherpa-onnx 两个二进制、libonnxruntime（抠图与
+whisper-cli、sherpa-onnx 三个二进制（tts/denoiser/
+source-separation）、libonnxruntime（抠图与
 超分共用）均按
 「可执行文件旁 / PATH / 环境变量」发现，**Windows 随包打包与
-真机验证仍未做**（CI 未实跑）。模型下载机制五件共用（稳定无模型）：确认后
+真机验证仍未做**（CI 未实跑）。模型下载机制七件共用（稳定无模型）：确认后
 官方源下载、逐文件 SHA-256、失败清理、可删除（面板或
 `strandcut models delete <id>`）。
 

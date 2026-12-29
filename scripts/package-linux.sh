@@ -69,6 +69,7 @@ fi
 if [ -n "${STRANDCUT_SHERPA_SRC:-}" ] && [ -d "$STRANDCUT_SHERPA_SRC/bin" ]; then
   cp "$STRANDCUT_SHERPA_SRC/bin/sherpa-onnx-offline-tts" \
      "$STRANDCUT_SHERPA_SRC/bin/sherpa-onnx-offline-denoiser" \
+     "$STRANDCUT_SHERPA_SRC/bin/sherpa-onnx-offline-source-separation" \
      "$stage/libexec/"
   cp "$STRANDCUT_SHERPA_SRC/lib/libonnxruntime.so" "$stage/lib/"
 else

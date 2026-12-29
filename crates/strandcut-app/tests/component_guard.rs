@@ -45,27 +45,58 @@ fn ui_dir() -> PathBuf {
     manifest_dir().join("ui")
 }
 
-/// All `.slint` files under ui/ (relative path, source).
+/// `.slint` files reachable from `app.slint` through
+/// relative imports (relative path, source). Only
+/// reachable files render; an unreferenced leftover file
+/// (snapshot pushes cannot delete files, so the remote may
+/// carry one — CI #78 failed exactly this way on the
+/// deleted settings-panel.slint) is not part of the UI.
+/// Same rule as single_entry_guard.rs.
 fn slint_files() -> Vec<(String, String)> {
-    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(dir).expect("read ui dir") {
-            let path = entry.expect("ui entry").path();
-            if path.is_dir() {
-                walk(&path, base, out);
-            } else if path.extension().is_some_and(|e| e == "slint") {
-                let rel = path
-                    .strip_prefix(base)
-                    .expect("under ui")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let source = std::fs::read_to_string(&path).expect("read slint file");
-                out.push((rel, source));
+    fn normalize(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                other => out.push(other.as_os_str()),
             }
         }
+        out
     }
     let base = ui_dir();
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut stack = vec![base.join("app.slint")];
     let mut out = Vec::new();
-    walk(&base, &base, &mut out);
+    while let Some(file) = stack.pop() {
+        let file = normalize(&file);
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("read reachable slint file");
+        for line in source.lines() {
+            let line = line.trim();
+            if !line.starts_with("import") {
+                continue;
+            }
+            if let Some(start) = line.find('"') {
+                if let Some(end) = line[start + 1..].find('"') {
+                    let import = &line[start + 1..start + 1 + end];
+                    if import.ends_with(".slint") && import != "std-widgets.slint" {
+                        stack.push(file.parent().expect("slint parent dir").join(import));
+                    }
+                }
+            }
+        }
+        let rel = file
+            .strip_prefix(&base)
+            .expect("under ui")
+            .to_string_lossy()
+            .replace('\\', "/");
+        out.push((rel, source));
+    }
     out.sort();
     out
 }

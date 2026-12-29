@@ -35,7 +35,7 @@
 
 | 项 | 固定方式 | 说明 |
 |---|---|---|
-| 模型文件（whisper ggml×4、Kokoro、DPDFNet、MODNet、Real-ESRGAN） | catalog 内确切 `size_bytes` + SHA-256 | URL 为 HF `resolve/main`，内容由哈希钉死，下载后校验，不符即报错（`crates/strandcut-ai/src/catalog.rs`） |
+| 模型文件（whisper ggml×4、Kokoro、DPDFNet、MODNet、Real-ESRGAN、Spleeter 2stems fp16×2、UVR-MDX-NET-Voc_FT） | catalog 内确切 `size_bytes` + SHA-256 | URL 为 HF `resolve/main`，内容由哈希钉死，下载后校验，不符即报错（`crates/strandcut-ai/src/catalog.rs`） |
 | whisper.cpp 引擎 | 用户放置；实测版 v1.9.6（docs/ai.md） | 不自动下载；升级实测后更新本表 |
 | sherpa-onnx 引擎 | 用户放置（`STRANDCUT_SHERPA_DIR`） | 同上；其 `lib/libonnxruntime` 可兼作 ort 运行时 |
 | ONNX Runtime 库 | 用户放置，≥ 1.17 | ort rc.15 动态加载协商；缺失/过旧显式报错 |

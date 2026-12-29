@@ -9,6 +9,7 @@
 #     whisper-cli.exe whisper.dll ggml*.dll   whisper.cpp b5907
 #     sherpa-onnx-offline-tts.exe
 #     sherpa-onnx-offline-denoiser.exe
+#     sherpa-onnx-offline-source-separation.exe
 #     onnxruntime.dll (+ providers shared)    sherpa-onnx v2.0.4 MT
 #     vcruntime140*.dll msvcp140.dll          VC++ runtime (app-local)
 #     LICENSE NOTICE README.md CHANGELOG.md
@@ -110,6 +111,7 @@ $sherpaBin = Get-ChildItem $sherpaDir -Directory | Select-Object -First 1 |
     ForEach-Object { Join-Path $_.FullName 'bin' }
 Copy-Item "$sherpaBin\sherpa-onnx-offline-tts.exe" $stage
 Copy-Item "$sherpaBin\sherpa-onnx-offline-denoiser.exe" $stage
+Copy-Item "$sherpaBin\sherpa-onnx-offline-source-separation.exe" $stage
 Copy-Item "$sherpaBin\onnxruntime.dll" $stage
 Copy-Item "$sherpaBin\onnxruntime_providers_shared.dll" $stage
 

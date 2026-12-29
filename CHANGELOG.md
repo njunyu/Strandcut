@@ -12,6 +12,18 @@
 
 ### 新增（Added）
 
+- 人声/伴奏分离双档（Spleeter 快速 39MB / UVR MDX-Net
+  高质量 67MB，sherpa-onnx 子进程，模型用户确认下载
+  钉大小+SHA-256 不打包）：左栏音频分类唯一入口，
+  档位选择+分离后静音原片段开关（默认开）；产物落
+  Vocals/Accompaniment 两轨对齐原片段（继承变速/音量），
+  一步撤销；设置增强分类新增两张模型卡；CLI
+  `strandcut separate` 与 MCP `ai_separate_clip`
+  （工具增至 36 个）；长音频分块分离防内存爆（UVR
+  实测约 230MB/s，分块后 26s 中文歌峰值 2.5GB）。
+  修复 CI #78：component_guard 与 token 脚本改只扫
+  app.slint import 可达文件（远程残留已删
+  settings-panel.slint 误报，同单入口守卫规则）。
 - 设置全页面（page 2，替代原设置弹窗）：左分类 9 项
   （通用/外观/快捷键/转录器/语音/增强/自动化/版本/
   关于）+ 右内容，首页左栏新增设置入口，编辑器顶栏

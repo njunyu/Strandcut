@@ -24,7 +24,7 @@ GUI 可绑定的在设置页列出。
   `Keymap::lookup` 查命令 id 后调用与按钮相同的回调；
   禁用命令按键会在状态栏给出原因，不静默无反应。
 - **设置 > 快捷键**：注册表行直接生成编辑列表。
-- **MCP 工具**：35 个工具的 title 与描述首句来自注册表
+- **MCP 工具**：36 个工具的 title 与描述首句来自注册表
   （英文标签/描述），工具定义处只补 MCP 特有细节
   （参数/失败模式）；测试断言每个工具都有注册表行、
   每个注册表 MCP 行都是真实工具。
@@ -210,6 +210,7 @@ MCP 是独立界面，均不计入 GUI 入口数；下表「唯一 GUI
 | `ai.auto_captions` | 左栏字幕分类自动字幕（开 AI 面板执行） |
 | `ai.tts_voiceover` | 左栏音频分类 AI 配音 |
 | `ai.denoise_clip` | 左栏音频分类 AI 降噪 |
+| `ai.separate_clip` | 左栏音频分类人声/伴奏分离 |
 | `ai.remove_background` | 左栏效果分类 AI 抠图 |
 | `ai.upscale_clip` | 左栏效果分类 AI 超分 |
 | `ai.stabilize_clip` | 左栏效果分类视频稳定 |

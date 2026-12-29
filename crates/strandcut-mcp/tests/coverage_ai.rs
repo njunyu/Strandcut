@@ -86,7 +86,11 @@ impl EnvGuard {
     fn fake_engine_files(&self) {
         let whisper = self.engines.join(Self::exe_name("whisper-cli"));
         std::fs::write(&whisper, b"fake").unwrap();
-        for name in ["sherpa-onnx-offline-tts", "sherpa-onnx-offline-denoiser"] {
+        for name in [
+            "sherpa-onnx-offline-tts",
+            "sherpa-onnx-offline-denoiser",
+            "sherpa-onnx-offline-source-separation",
+        ] {
             std::fs::write(self.engines.join(Self::exe_name(name)), b"fake").unwrap();
         }
         let ort = self.engines.join("libonnxruntime.so");
@@ -150,6 +154,18 @@ impl EnvGuard {
         self.place_model_file("realesr-general-x4v3.onnx", 4_871_181);
     }
 
+    fn place_separation_models(&self) {
+        self.place_model_file(
+            "sherpa-onnx-spleeter-2stems-fp16/vocals.fp16.onnx",
+            19_681_017,
+        );
+        self.place_model_file(
+            "sherpa-onnx-spleeter-2stems-fp16/accompaniment.fp16.onnx",
+            19_681_024,
+        );
+        self.place_model_file("UVR-MDX-NET-Voc_FT.onnx", 66_762_795);
+    }
+
     /// Install a runnable fake engine script (unix only).
     #[cfg(unix)]
     fn install_script(&self, name: &str, body: &str) -> PathBuf {
@@ -202,12 +218,18 @@ fn ai_models_status_isolated() {
         "dpdfnet-48k",
         "modnet",
         "realesr-general-x4v3",
+        "spleeter-2stems-fp16",
+        "uvr-mdx-net-voc-ft",
     ] {
         assert_eq!(model_status(&status, id), "not_downloaded", "{id}");
     }
     assert_eq!(status["engines"]["whisper_cli"]["available"], true);
     assert_eq!(status["engines"]["sherpa_onnx_tts"]["available"], true);
     assert_eq!(status["engines"]["sherpa_onnx_denoiser"]["available"], true);
+    assert_eq!(
+        status["engines"]["sherpa_onnx_source_separation"]["available"],
+        true
+    );
     assert_eq!(status["engines"]["onnxruntime"]["available"], true);
     assert!(status["engines"]["whisper_cli"]["path"]
         .as_str()
@@ -234,6 +256,7 @@ fn ai_models_status_isolated() {
         "whisper_cli",
         "sherpa_onnx_tts",
         "sherpa_onnx_denoiser",
+        "sherpa_onnx_source_separation",
         "onnxruntime",
     ] {
         assert_eq!(status["engines"][engine]["available"], false, "{engine}");
@@ -302,7 +325,7 @@ fn ai_missing_model_guidance_never_downloads() {
     // Every model-backed tool refuses with the download
     // command and the never-downloads note; the empty
     // models dir stays empty (nothing was fetched).
-    let cases: [(&str, Value, &str); 5] = [
+    let cases: [(&str, Value, &str); 7] = [
         (
             "ai_auto_captions",
             json!({}),
@@ -327,6 +350,16 @@ fn ai_missing_model_guidance_never_downloads() {
             "ai_upscale_clip",
             json!({ "clip_id": image["clip_id"] }),
             "strandcut models download realesr-general-x4v3",
+        ),
+        (
+            "ai_separate_clip",
+            json!({ "clip_id": video["clip_id"] }),
+            "strandcut models download spleeter-2stems-fp16",
+        ),
+        (
+            "ai_separate_clip",
+            json!({ "clip_id": video["clip_id"], "tier": "uvr" }),
+            "strandcut models download uvr-mdx-net-voc-ft",
         ),
     ];
     for (tool, args, needle) in cases {
@@ -391,6 +424,11 @@ fn ai_missing_engine_guidance() {
         "sherpa-onnx engine not found",
     );
     client.expect_tool_err(
+        "ai_separate_clip",
+        json!({ "clip_id": video["clip_id"] }),
+        "sherpa-onnx engine not found",
+    );
+    client.expect_tool_err(
         "ai_remove_background",
         json!({ "clip_id": image["clip_id"] }),
         "ONNX Runtime library (>= 1.17) not found",
@@ -416,6 +454,7 @@ fn ai_clip_kind_and_lookup_errors() {
     // Unknown clip ids.
     for tool in [
         "ai_denoise_clip",
+        "ai_separate_clip",
         "ai_remove_background",
         "ai_upscale_clip",
         "ai_stabilize_clip",
@@ -425,6 +464,7 @@ fn ai_clip_kind_and_lookup_errors() {
     // Title/subtitle clips have no media source.
     for tool in [
         "ai_denoise_clip",
+        "ai_separate_clip",
         "ai_remove_background",
         "ai_upscale_clip",
         "ai_stabilize_clip",
@@ -445,6 +485,11 @@ fn ai_clip_kind_and_lookup_errors() {
         "ai_denoise_clip",
         json!({ "clip_id": image["clip_id"] }),
         "denoise needs a video or audio clip",
+    );
+    client.expect_tool_err(
+        "ai_separate_clip",
+        json!({ "clip_id": image["clip_id"] }),
+        "separation needs a video or audio clip",
     );
     client.expect_tool_err(
         "ai_remove_background",
@@ -531,6 +576,18 @@ fn install_fake_sherpa(env: &EnvGuard, tts_fixture_wav: &Path) {
          \x20 esac\n\
          done\n\
          cp \"$in\" \"$out\"\n",
+    );
+    env.install_script(
+        "sherpa-onnx-offline-source-separation",
+        "#!/bin/sh\n\
+         for arg in \"$@\"; do\n\
+         \x20 case \"$arg\" in\n\
+         \x20   --input-wav=*) in=\"${arg#--input-wav=}\";;\n\
+         \x20   --output-vocals-wav=*) v=\"${arg#--output-vocals-wav=}\";;\n\
+         \x20   --output-accompaniment-wav=*) a=\"${arg#--output-accompaniment-wav=}\";;\n\
+         \x20 esac\n\
+         done\n\
+         cp \"$in\" \"$v\"; cp \"$in\" \"$a\"\n",
     );
     std::env::set_var("STRANDCUT_SHERPA_DIR", &env.engines);
 }
@@ -750,6 +807,101 @@ fn ai_denoise_swaps_source_for_video_and_audio() {
     let file = result["file"].as_str().unwrap();
     assert!(file.ends_with(".wav"), "{file}");
     assert_eq!(result["clip"]["kind"], "audio");
+}
+
+#[cfg(unix)]
+#[test]
+fn ai_separate_lands_stems_mutes_and_undoes() {
+    let Some(media) = media() else { return };
+    let env = EnvGuard::new("ai-separate");
+    install_fake_sherpa(&env, &media.audio);
+    env.place_separation_models();
+    let (mut client, video, audio, _image, _title) = project_with_clips(media);
+
+    // Default tier + mute: stems land aligned on new
+    // Vocals (above) / Accompaniment tracks, original muted.
+    let result = client.call("ai_separate_clip", json!({ "clip_id": video["clip_id"] }));
+    assert_eq!(result["tier"], "spleeter");
+    assert_eq!(result["muted_original"], true);
+    for key in ["vocals_clip", "accompaniment_clip"] {
+        assert_eq!(result[key]["kind"], "audio", "{key}");
+        assert_eq!(result[key]["start_secs"], video["start_secs"], "{key}");
+        assert_eq!(
+            result[key]["duration_secs"], video["duration_secs"],
+            "{key}"
+        );
+    }
+    assert!(result["vocals_clip"]["name"]
+        .as_str()
+        .unwrap()
+        .ends_with(" vocals"));
+    assert!(Path::new(result["vocals_file"].as_str().unwrap()).is_file());
+    assert!(Path::new(result["accompaniment_file"].as_str().unwrap()).is_file());
+    let snapshot = client.snapshot();
+    let track_names: Vec<&str> = snapshot["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    let vocals_at = track_names.iter().position(|n| *n == "Vocals").unwrap();
+    let acc_at = track_names
+        .iter()
+        .position(|n| *n == "Accompaniment")
+        .unwrap();
+    assert!(
+        vocals_at < acc_at,
+        "vocals above accompaniment: {track_names:?}"
+    );
+    let original = clip_by_id(&snapshot, video["clip_id"].as_u64().unwrap());
+    assert_eq!(original["p1"]["volume"], 0.0, "original muted: {original}");
+
+    // Re-separating the same range overlaps the stems:
+    // explicit error, nothing changes.
+    client.expect_tool_err(
+        "ai_separate_clip",
+        json!({ "clip_id": video["clip_id"] }),
+        "would overlap clip",
+    );
+
+    // One undo removes both stems and un-mutes.
+    client.call("history_undo", json!({}));
+    let snapshot = client.snapshot();
+    assert_eq!(
+        track_by_name(&snapshot, "Vocals")["clips"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let original = clip_by_id(&snapshot, video["clip_id"].as_u64().unwrap());
+    assert!(
+        original["p1"].get("volume").is_none(),
+        "un-muted: {original}"
+    );
+    client.call("history_redo", json!({}));
+
+    // UVR tier without muting, on the audio clip.
+    let result = client.call(
+        "ai_separate_clip",
+        json!({ "clip_id": audio["clip_id"], "tier": "uvr", "mute_original": false }),
+    );
+    assert_eq!(result["tier"], "uvr");
+    assert_eq!(result["muted_original"], false);
+    assert_eq!(result["vocals_clip"]["start_secs"], audio["start_secs"]);
+    let snapshot = client.snapshot();
+    let original = clip_by_id(&snapshot, audio["clip_id"].as_u64().unwrap());
+    assert!(
+        original["p1"].get("volume").is_none(),
+        "not muted: {original}"
+    );
+    assert_eq!(
+        track_by_name(&snapshot, "Vocals")["clips"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]

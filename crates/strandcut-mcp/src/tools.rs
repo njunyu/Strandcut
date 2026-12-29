@@ -706,6 +706,27 @@ pub fn tool_definitions() -> Vec<Value> {
             false,
         ),
         tool(
+            "ai_separate_clip",
+            "AI separate vocals",
+            "Separate a video/audio clip's sound into vocals and accompaniment locally \
+             and land both stems on new Vocals/Accompaniment tracks aligned to the \
+             clip (speed/volume inherited), as one undo step; the original clip is \
+             muted by default (mute_original) but kept. tier spleeter is fast \
+             (39 MB model, weaker quality); tier uvr is high quality (67 MB MDX-Net, \
+             roughly realtime or slower on CPU). Requires the tier's model downloaded \
+             and sherpa-onnx installed (see ai_models_status).",
+            schema(
+                json!({
+                    "clip_id": clip_id(),
+                    "tier": e("Separation model tier. Default spleeter (fast).", &["spleeter", "uvr"]),
+                    "mute_original": b("Mute the original clip after separation. Default true."),
+                }),
+                &["clip_id"],
+            ),
+            false,
+            false,
+        ),
+        tool(
             "ai_remove_background",
             "AI remove background",
             "Remove a video/image clip's background locally (MODNet portrait matting): \
@@ -795,6 +816,7 @@ pub fn tool_names() -> Vec<&'static str> {
         "ai_auto_captions",
         "ai_tts_voiceover",
         "ai_denoise_clip",
+        "ai_separate_clip",
         "ai_remove_background",
         "ai_upscale_clip",
         "ai_stabilize_clip",
@@ -974,6 +996,18 @@ pub fn call_tool(
             opt_f64(args, "strength")?.unwrap_or(80.0),
             progress,
         )?),
+        "ai_separate_clip" => {
+            let tier = match opt_enum(args, "tier", &["spleeter", "uvr"])? {
+                Some("uvr") => strandcut_ai::SeparationTier::Uvr,
+                _ => strandcut_ai::SeparationTier::Spleeter,
+            };
+            Ok(state.ai_separate_clip(
+                req_u64(args, "clip_id")?,
+                tier,
+                opt_bool(args, "mute_original", true)?,
+                progress,
+            )?)
+        }
         "ai_remove_background" => {
             let quality = match opt_enum(args, "quality", &["fast", "balanced", "quality"])? {
                 Some("fast") => strandcut_ai::MatteQuality::Fast,

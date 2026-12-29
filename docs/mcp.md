@@ -182,7 +182,7 @@ curl -s http://127.0.0.1:7420/mcp \
   annotations（`readOnlyHint` / `destructiveHint` 等），
   供客户端做确认策略。
 
-## 工具清单（35 个）
+## 工具清单（36 个）
 
 | 工具 | 作用 | 副作用/备注 |
 |---|---|---|
@@ -217,6 +217,7 @@ curl -s http://127.0.0.1:7420/mcp \
 | `ai_auto_captions` | whisper.cpp 自动字幕落 Subtitles 轨 | 一步撤销；需模型+whisper-cli |
 | `ai_tts_voiceover` | Kokoro 配音落 Voiceover 轨 | 一步撤销；需模型+sherpa-onnx |
 | `ai_denoise_clip` | DPDFNet 降噪换源 | 一步撤销；原文件保留 |
+| `ai_separate_clip` | 人声/伴奏分离落 Vocals/Accompaniment 两轨 | 一步撤销；`tier` spleeter（快）/uvr（高质量慢）；原片段默认静音保留 |
 | `ai_remove_background` | MODNet 抠图（图→alpha PNG，视频→alpha WebM） | 一步撤销；CPU 慢 |
 | `ai_upscale_clip` | Real-ESRGAN 2x/4x 超分换源 | 一步撤销；CPU 很慢，短片段 |
 | `ai_stabilize_clip` | vidstab 两遍稳定换源 | 一步撤销；需带 libvidstab 的 FFmpeg |

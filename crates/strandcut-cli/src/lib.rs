@@ -32,6 +32,8 @@ USAGE:
     strandcut models [list|download <id>|delete <id>]
     strandcut tts \"<text>\" <output.wav> [--voice <sid>] [--speed 0.5..2] [--download]
     strandcut denoise <input> <output.wav> [--strength 0..100] [--download]
+    strandcut separate <input> <vocals.wav> <accompaniment.wav>
+        [--tier spleeter|uvr] [--download]
     strandcut matte <input> <output.png|output.webm>
         [--quality fast|balanced|quality] [--start <s>] [--duration <s>]
         [--fps <n>] [--download]
@@ -75,9 +77,12 @@ cues are added to the project's Subtitles track (overlapping
 existing cues skipped) and the project is saved, unless
 --srt-only is given.
 
-Local AI tools: tts (Kokoro, Chinese+English voices) and
-denoise (DPDFNet) run through sherpa-onnx binaries
-(sherpa-onnx-offline-tts / -denoiser beside the executable,
+Local AI tools: tts (Kokoro, Chinese+English voices),
+denoise (DPDFNet) and separate (vocals/accompaniment;
+spleeter = fast 39 MB model, uvr = high-quality 67 MB
+MDX-Net, slow) run through sherpa-onnx binaries
+(sherpa-onnx-offline-tts / -denoiser /
+-source-separation beside the executable,
 on PATH, or STRANDCUT_SHERPA_DIR); matte (MODNet) and
 upscale (Real-ESRGAN) load ONNX Runtime dynamically
 (libonnxruntime beside the executable or
@@ -335,6 +340,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("models") => models_command(&args[1..]),
         Some("tts") => tts_command(&args[1..]),
         Some("denoise") => denoise_command(&args[1..]),
+        Some("separate") => separate_command(&args[1..]),
         Some("matte") => matte_command(&args[1..]),
         Some("upscale") => upscale_command(&args[1..]),
         Some("stabilize") => stabilize_command(&args[1..]),
@@ -383,7 +389,11 @@ fn models_command(args: &[String]) -> Result<(), String> {
                     strandcut_ai::WHISPER_CLI_MISSING
                 ),
             }
-            for binary in ["sherpa-onnx-offline-tts", "sherpa-onnx-offline-denoiser"] {
+            for binary in [
+                "sherpa-onnx-offline-tts",
+                "sherpa-onnx-offline-denoiser",
+                strandcut_ai::SEPARATION_BINARY,
+            ] {
                 match strandcut_ai::find_sherpa_binary(binary) {
                     Some(path) => println!("{binary}: {}", path.display()),
                     None => println!("{binary}: NOT FOUND ({})", strandcut_ai::SHERPA_MISSING),
@@ -416,7 +426,8 @@ fn models_command(args: &[String]) -> Result<(), String> {
             let model = strandcut_ai::ai_model(id).ok_or_else(|| {
                 format!(
                     "unknown model '{id}' (tiny|base|small|large-v3-turbo|\
-                     kokoro-int8-multi-lang-v1_1|dpdfnet-48k|modnet|realesr-general-x4v3)"
+                     kokoro-int8-multi-lang-v1_1|dpdfnet-48k|modnet|realesr-general-x4v3|\
+                     spleeter-2stems-fp16|uvr-mdx-net-voc-ft)"
                 )
             })?;
             ensure_ai_model(model, true)?;
@@ -807,6 +818,69 @@ fn denoise_command(args: &[String]) -> Result<(), String> {
     result?;
     eprintln!();
     println!("wrote {output} (strength {strength})");
+    Ok(())
+}
+
+/// `strandcut separate <input> <vocals.wav>
+/// <accompaniment.wav> [--tier spleeter|uvr] [--download]`
+/// — vocal/accompaniment separation via sherpa-onnx.
+/// Input audio is extracted to 44.1 kHz stereo first
+/// (ffmpeg; mono sources are duplicated to both channels
+/// by the resampler).
+fn separate_command(args: &[String]) -> Result<(), String> {
+    let usage = "usage: strandcut separate <input> <vocals.wav> <accompaniment.wav> [flags]";
+    let input = args.first().ok_or(usage)?;
+    let vocals = args.get(1).ok_or(usage)?;
+    let accompaniment = args.get(2).ok_or(usage)?;
+    let mut tier = strandcut_ai::SeparationTier::Spleeter;
+    let mut allow_download = false;
+    let mut rest = args.iter().skip(3);
+    while let Some(flag) = rest.next() {
+        let mut value = |name: &str| -> Result<&String, String> {
+            rest.next()
+                .ok_or_else(|| format!("{name} needs a value\n\n{USAGE}"))
+        };
+        match flag.as_str() {
+            "--tier" => {
+                let v = value("--tier")?;
+                tier = strandcut_ai::SeparationTier::parse(v)
+                    .ok_or_else(|| format!("unknown --tier '{v}' (spleeter|uvr)"))?;
+            }
+            "--download" => allow_download = true,
+            other => return Err(format!("unknown separate flag '{other}'\n\n{USAGE}")),
+        }
+    }
+    let model = strandcut_ai::ai_model(tier.model_id()).expect("catalog");
+    let dir = ensure_ai_model(model, allow_download)?;
+    let tmp =
+        std::env::temp_dir().join(format!("strandcut-separate-in-{}.wav", std::process::id()));
+    let extract = std::process::Command::new(strandcut_ai::captions::ffmpeg_binary())
+        .args([
+            "-v", "error", "-y", "-i", input, "-vn", "-ac", "2", "-ar", "44100",
+        ])
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
+    if !extract.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!(
+            "no usable audio in {input} (ffmpeg extraction failed)"
+        ));
+    }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let result = strandcut_ai::separate_wav(
+        &dir,
+        tier,
+        &tmp,
+        Path::new(vocals),
+        Path::new(accompaniment),
+        &cancel,
+        |message| eprint!("\rseparating {message}"),
+    );
+    let _ = std::fs::remove_file(&tmp);
+    result?;
+    eprintln!();
+    println!("wrote {vocals} + {accompaniment} (tier {})", tier.id());
     Ok(())
 }
 

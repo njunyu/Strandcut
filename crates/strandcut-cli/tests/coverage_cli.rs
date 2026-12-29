@@ -397,6 +397,18 @@ fn install_fake_sherpa(env: &EnvGuard, fixture_wav: &Path) {
          done\n\
          cp \"$in\" \"$out\"\n",
     );
+    env.install_script(
+        "sherpa-onnx-offline-source-separation",
+        "#!/bin/sh\n\
+         for arg in \"$@\"; do\n\
+         \x20 case \"$arg\" in\n\
+         \x20   --input-wav=*) in=\"${arg#--input-wav=}\";;\n\
+         \x20   --output-vocals-wav=*) v=\"${arg#--output-vocals-wav=}\";;\n\
+         \x20   --output-accompaniment-wav=*) a=\"${arg#--output-accompaniment-wav=}\";;\n\
+         \x20 esac\n\
+         done\n\
+         cp \"$in\" \"$v\"; cp \"$in\" \"$a\"\n",
+    );
     std::env::set_var("STRANDCUT_SHERPA_DIR", &env.engines);
 }
 
@@ -821,6 +833,118 @@ fn tts_and_denoise_argument_and_input_errors() {
     run_err(
         &["denoise", &s(&wav), &s(&out), "--strength", "NaN"],
         "denoise strength",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn separate_success_both_tiers_with_fake_sherpa() {
+    if !ffmpeg_available() {
+        eprintln!("ffmpeg not available; skipping");
+        return;
+    }
+    let env = EnvGuard::new("separate");
+    let fixture = make_wav(&env.dir, "fixture.wav");
+    install_fake_sherpa(&env, &fixture);
+    env.place_ai_model("spleeter-2stems-fp16");
+    env.place_ai_model("uvr-mdx-net-voc-ft");
+    // Default tier (spleeter) on a video: audio extracted
+    // to 44.1 kHz stereo first.
+    let video = make_video(&env.dir, "clip.mp4");
+    let vocals = env.dir.join("vocals.wav");
+    let acc = env.dir.join("acc.wav");
+    run(&["separate", &s(&video), &s(&vocals), &s(&acc)]).unwrap();
+    for stem in [&vocals, &acc] {
+        let info = strandcut_ai::wav_info(stem).unwrap();
+        assert_eq!(info.sample_rate, 44_100);
+        assert_eq!(info.channels, 2);
+        assert!((info.duration_secs - 2.0).abs() < 0.1);
+    }
+    // UVR tier on a mono WAV (duplicated to stereo).
+    let vocals2 = env.dir.join("vocals2.wav");
+    let acc2 = env.dir.join("acc2.wav");
+    run(&[
+        "separate",
+        &s(&fixture),
+        &s(&vocals2),
+        &s(&acc2),
+        "--tier",
+        "uvr",
+    ])
+    .unwrap();
+    assert!(vocals2.is_file() && acc2.is_file());
+    // models list/download/delete know the new ids.
+    run(&["models", "list"]).unwrap();
+    run(&["models", "delete", "spleeter-2stems-fp16"]).unwrap();
+    assert_eq!(
+        strandcut_ai::ai_model_status(
+            &env.models,
+            strandcut_ai::ai_model("spleeter-2stems-fp16").unwrap()
+        ),
+        strandcut_ai::ModelStatus::Missing
+    );
+    // Without --download a missing tier model is explicit.
+    run_err(
+        &["separate", &s(&fixture), &s(&vocals), &s(&acc)],
+        "is not downloaded; re-run with --download",
+    );
+}
+
+#[test]
+fn separate_argument_and_input_errors() {
+    if !ffmpeg_available() {
+        eprintln!("ffmpeg not available; skipping");
+        return;
+    }
+    let env = EnvGuard::new("separate-err");
+    env.place_ai_model("spleeter-2stems-fp16");
+    env.place_ai_model("uvr-mdx-net-voc-ft");
+    env.fake_engine_files();
+    let vocals = env.dir.join("v.wav");
+    let acc = env.dir.join("a.wav");
+    run_err(&["separate"], "usage: strandcut separate");
+    run_err(&["separate", "in.wav"], "usage: strandcut separate");
+    run_err(
+        &["separate", "in.wav", &s(&vocals)],
+        "usage: strandcut separate",
+    );
+    run_err(
+        &["separate", "in.wav", &s(&vocals), &s(&acc), "--bogus"],
+        "unknown separate flag",
+    );
+    run_err(
+        &["separate", "in.wav", &s(&vocals), &s(&acc), "--tier"],
+        "--tier needs a value",
+    );
+    run_err(
+        &[
+            "separate",
+            "in.wav",
+            &s(&vocals),
+            &s(&acc),
+            "--tier",
+            "demucs",
+        ],
+        "unknown --tier 'demucs' (spleeter|uvr)",
+    );
+    let silent = make_silent_video(&env.dir, "silent.mp4");
+    run_err(
+        &["separate", &s(&silent), &s(&vocals), &s(&acc)],
+        "no usable audio",
+    );
+    run_err(
+        &[
+            "separate",
+            &s(&env.dir.join("missing.wav")),
+            &s(&vocals),
+            &s(&acc),
+        ],
+        "no usable audio",
+    );
+    // Unknown model id lists the separation models too.
+    run_err(
+        &["models", "download", "nope"],
+        "spleeter-2stems-fp16|uvr-mdx-net-voc-ft",
     );
 }
 

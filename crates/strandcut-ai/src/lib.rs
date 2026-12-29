@@ -4,7 +4,9 @@
 //! -> subtitle track), text-to-speech (Kokoro via
 //! sherpa-onnx), speech denoise (DPDFNet via sherpa-onnx),
 //! background removal (MODNet via ONNX Runtime), AI
-//! upscaling (Real-ESRGAN via ONNX Runtime) and video
+//! upscaling (Real-ESRGAN via ONNX Runtime), vocal/
+//! accompaniment separation (Spleeter / UVR MDX-Net via
+//! sherpa-onnx) and video
 //! stabilization (FFmpeg vidstab two-pass). The
 //! model catalog, download manager and engine-discovery
 //! rules here are the shared infrastructure every AI
@@ -34,6 +36,7 @@ pub mod engines;
 pub mod matte;
 pub mod models;
 pub mod net;
+pub mod separate;
 mod sha256;
 pub mod stabilize;
 #[cfg(test)]
@@ -65,6 +68,7 @@ pub use models::{
     ModelStatus,
 };
 pub use net::{fetch_latest_release, LatestRelease, LATEST_RELEASE_API};
+pub use separate::{separate_wav, SeparationTier, SEPARATION_BINARY, SEPARATION_SAMPLE_RATE};
 pub use stabilize::{
     smoothing_for_strength, stabilize_video_segment, vidstab_available, StabilizeInfo,
     StabilizeMode, StabilizeParams, VIDSTAB_MISSING,

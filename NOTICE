@@ -136,7 +136,9 @@ Third-party components
 - sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx), the
   speech engine invoked as external subprocesses
   (`sherpa-onnx-offline-tts` for Kokoro voiceover,
-  `sherpa-onnx-offline-denoiser` for DPDFNet denoise), is
+  `sherpa-onnx-offline-denoiser` for DPDFNet denoise,
+  `sherpa-onnx-offline-source-separation` for vocal/
+  accompaniment separation), is
   Apache-2.0 licensed. It is not linked into Strandcut;
   release bundles ship the binaries (and their ONNX Runtime
   library) beside the executable with license notices
@@ -152,6 +154,19 @@ Third-party components
   licensed; the ONNX export is downloaded by the user from
   the sherpa-onnx release host after explicit confirmation
   (SHA-256 verified, never bundled).
+- Spleeter model weights (Deezer,
+  https://github.com/deezer/spleeter; code MIT, weights
+  MIT per the JOSS paper) in the sherpa-onnx fp16 ONNX
+  conversion (Hugging Face
+  csukuangfj/sherpa-onnx-spleeter-2stems-fp16) are
+  downloaded by the user after explicit confirmation
+  (SHA-256 verified, never bundled).
+- UVR-MDX-NET-Voc_FT model weights (Ultimate Vocal
+  Remover team, Anjok07/aufr33; the UVR project README
+  declares MIT, MDX-Net architecture by kuielab, MIT) in
+  the sherpa-onnx `source-separation-models` release
+  asset are downloaded by the user after explicit
+  confirmation (SHA-256 verified, never bundled).
 - MODNet model weights (Zhanghan Ke et al.,
   https://github.com/ZHKKKe/MODNet; code, models and demos
   Apache-2.0) in the ONNX export by Xenova

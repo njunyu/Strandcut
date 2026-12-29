@@ -119,6 +119,10 @@ pub fn ai_models_status() -> ToolResult {
                 strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-denoiser"),
                 strandcut_ai::SHERPA_MISSING,
             ),
+            "sherpa_onnx_source_separation": engine(
+                strandcut_ai::find_sherpa_binary(strandcut_ai::SEPARATION_BINARY),
+                strandcut_ai::SHERPA_MISSING,
+            ),
             "onnxruntime": engine(strandcut_ai::find_onnxruntime(), strandcut_ai::ONNXRUNTIME_MISSING),
             "vidstab": if strandcut_ai::vidstab_available() {
                 json!({ "available": true })
@@ -331,6 +335,99 @@ impl McpState {
             "clip": self.clip_json_by_id(clip_id)?,
             "file": out.display().to_string(),
             "strength": strength,
+        }))
+    }
+
+    /// Separate a clip's audio into vocals + accompaniment
+    /// stems on their own tracks (one undo step, original
+    /// optionally muted). Extracts the clip's source span
+    /// to 44.1 kHz stereo first; stems inherit the clip's
+    /// speed/volume so they stay aligned.
+    pub fn ai_separate_clip(
+        &mut self,
+        clip_id: u64,
+        tier: strandcut_ai::SeparationTier,
+        mute_original: bool,
+        progress: &mut dyn Progress,
+    ) -> ToolResult {
+        let (clip, source) = self.clip_media_source(clip_id)?;
+        if clip.kind == ClipKind::Image {
+            return Err("separation needs a video or audio clip".into());
+        }
+        if strandcut_ai::find_sherpa_binary(strandcut_ai::SEPARATION_BINARY).is_none() {
+            return Err(strandcut_ai::SHERPA_MISSING.to_string());
+        }
+        let dir = ai_model_ready(tier.model_id())?;
+        let generated_dir = self.generated_media_dir();
+        std::fs::create_dir_all(&generated_dir)
+            .map_err(|e| format!("cannot create {}: {e}", generated_dir.display()))?;
+        let stem = file_stem(&source);
+        let raw = generated_file(&generated_dir, "separate-in", "wav");
+        let vocals = generated_file(&generated_dir, &format!("{stem}-vocals"), "wav");
+        let accompaniment = generated_file(&generated_dir, &format!("{stem}-accompaniment"), "wav");
+        let cancel = AtomicBool::new(false);
+        let sync_cancel = |progress: &mut dyn Progress| {
+            if progress.cancelled() {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        };
+        progress.report(Some(0.05), "extracting audio");
+        sync_cancel(progress);
+        let span = clip.source_span_secs();
+        run_ffmpeg(
+            &[
+                os("-v"),
+                os("error"),
+                os("-y"),
+                os("-ss"),
+                os(&format!("{:.6}", clip.source_in_secs)),
+                os("-i"),
+                osp(&source),
+                os("-t"),
+                os(&format!("{span:.6}")),
+                os("-vn"),
+                os("-ac"),
+                os("2"),
+                os("-ar"),
+                os("44100"),
+                osp(&raw),
+            ],
+            &cancel,
+        )
+        .map_err(|e| {
+            if e == "cancelled" {
+                e
+            } else {
+                format!("no usable audio in {}: {e}", source.display())
+            }
+        })?;
+        let separated = {
+            let mut report = |message: String| {
+                sync_cancel(progress);
+                let fraction = parse_percent(&message).map(|pct| 0.1 + pct * 0.85);
+                progress.report(fraction, "separating vocals and accompaniment");
+            };
+            strandcut_ai::separate_wav(
+                &dir,
+                tier,
+                &raw,
+                &vocals,
+                &accompaniment,
+                &cancel,
+                &mut report,
+            )
+        };
+        let _ = std::fs::remove_file(&raw);
+        separated?;
+        let (vocals_id, accompaniment_id) =
+            self.add_separated_clips(clip_id, &vocals, &accompaniment, mute_original)?;
+        Ok(json!({
+            "vocals_clip": self.clip_json_by_id(vocals_id)?,
+            "accompaniment_clip": self.clip_json_by_id(accompaniment_id)?,
+            "vocals_file": vocals.display().to_string(),
+            "accompaniment_file": accompaniment.display().to_string(),
+            "tier": tier.id(),
+            "muted_original": mute_original,
         }))
     }
 

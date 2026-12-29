@@ -243,7 +243,49 @@ const REALESRGAN_FILES: &[ModelFile] = &[ModelFile {
     sha256: "09b757accd747d7e423c1d352b3e8f23e77cc5742d04bae958d4eb8082b76fa4",
 }];
 
-pub const AI_MODELS: [AiModel; 4] = [
+/// Spleeter 2stems fp16 (Deezer; code MIT, weights MIT per
+/// the JOSS paper), sherpa-onnx conversion hosted file by
+/// file in the k2-fsa project's Hugging Face repo
+/// (`csukuangfj/sherpa-onnx-spleeter-2stems-fp16`) so the
+/// downloader needs no archive unpacking. Sizes/hashes
+/// pinned 2026-12-29 from the repo file listing (LFS object
+/// ids) and verified against a real download + separation
+/// run (26 s Chinese song, RTF 0.058 single-thread).
+const SPLEETER_FILES: &[ModelFile] = &[
+    ModelFile {
+        file_name: "sherpa-onnx-spleeter-2stems-fp16/vocals.fp16.onnx",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/vocals.fp16.onnx",
+        size_bytes: 19_681_017,
+        sha256: "24cef84aedcd1fe87c0b743ef3370ad34dc1fabf6c9014d6128a75a538c7b668",
+    },
+    ModelFile {
+        file_name: "sherpa-onnx-spleeter-2stems-fp16/accompaniment.fp16.onnx",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/accompaniment.fp16.onnx",
+        size_bytes: 19_681_024,
+        sha256: "d14cea55793cc531a5875f5f4da08207d1c5ab9292e8e0099a104eecb014fcc0",
+    },
+];
+
+/// UVR-MDX-NET-Voc_FT (Ultimate Vocal Remover team,
+/// Anjok07/aufr33; UVR README declares MIT), the
+/// high-quality separation tier. Single native ONNX file
+/// from the sherpa-onnx `source-separation-models` release
+/// (same official host pattern as DPDFNet). Note the
+/// sherpa asset differs slightly from the TRvlvr
+/// `all_public_uvr_models` original (66,762,795 vs
+/// 66,762,490 bytes); the pinned size/hash are the sherpa
+/// asset's, verified against a real download + run
+/// 2026-12-29 (RTF ~1.15 single-thread, ~2.5 GB peak RSS
+/// for 10 s — the pipeline chunks long audio, see
+/// separate.rs).
+const UVR_FILES: &[ModelFile] = &[ModelFile {
+    file_name: "UVR-MDX-NET-Voc_FT.onnx",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/UVR-MDX-NET-Voc_FT.onnx",
+    size_bytes: 66_762_795,
+    sha256: "e411182ce2c53541fefdcc99a8f46f2fe03978eb22038b9497c1d9d95a00fad4",
+}];
+
+pub const AI_MODELS: [AiModel; 6] = [
     AiModel {
         id: "kokoro-int8-multi-lang-v1_1",
         label: "Kokoro TTS (zh/en)",
@@ -263,6 +305,16 @@ pub const AI_MODELS: [AiModel; 4] = [
         id: "realesr-general-x4v3",
         label: "Real-ESRGAN upscale (4x)",
         files: REALESRGAN_FILES,
+    },
+    AiModel {
+        id: "spleeter-2stems-fp16",
+        label: "Spleeter separation (fast)",
+        files: SPLEETER_FILES,
+    },
+    AiModel {
+        id: "uvr-mdx-net-voc-ft",
+        label: "UVR MDX-Net separation (high quality)",
+        files: UVR_FILES,
     },
 ];
 
@@ -315,13 +367,15 @@ mod tests {
         // Official hosts only: the sherpa-onnx/Kokoro/MODNet
         // publishers' own Hugging Face repos and the
         // k2-fsa GitHub release. No mirrors, no bundling.
-        const OFFICIAL_PREFIXES: [&str; 4] = [
+        const OFFICIAL_PREFIXES: [&str; 6] = [
             KOKORO_BASE,
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/",
             "https://huggingface.co/Xenova/modnet/resolve/main/",
             "https://huggingface.co/Heliosoph/realesrgan-onnx/resolve/main/",
+            "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/",
         ];
-        assert_eq!(AI_MODELS.len(), 4);
+        assert_eq!(AI_MODELS.len(), 6);
         for model in &AI_MODELS {
             assert!(!model.files.is_empty(), "{}", model.id);
             assert!(model.total_size() > 1_000_000, "{}", model.id);
@@ -364,6 +418,27 @@ mod tests {
             ai_model("realesr-general-x4v3").unwrap().size_label(),
             "5 MB"
         );
+        // Separation tiers: Spleeter two grouped files,
+        // UVR one file; fast tier is the smaller download.
+        let spleeter = ai_model("spleeter-2stems-fp16").unwrap();
+        assert_eq!(spleeter.files.len(), 2);
+        assert_eq!(spleeter.total_size(), 39_362_041);
+        assert_eq!(spleeter.size_label(), "39 MB");
+        for file in spleeter.files {
+            assert!(
+                file.file_name
+                    .starts_with("sherpa-onnx-spleeter-2stems-fp16/"),
+                "{}",
+                file.file_name
+            );
+            let base = file.file_name.rsplit('/').next().unwrap();
+            assert!(file.url.ends_with(base), "{}", file.url);
+        }
+        let uvr = ai_model("uvr-mdx-net-voc-ft").unwrap();
+        assert_eq!(uvr.files.len(), 1);
+        assert_eq!(uvr.total_size(), 66_762_795);
+        assert_eq!(uvr.size_label(), "67 MB");
+        assert!(spleeter.total_size() < uvr.total_size());
         assert!(ai_model("nope").is_none());
     }
 
@@ -395,6 +470,8 @@ mod tests {
             "dpdfnet-48k",
             "modnet",
             "realesr-general-x4v3",
+            "spleeter-2stems-fp16",
+            "uvr-mdx-net-voc-ft",
         ] {
             let model = ai_model(id).unwrap();
             assert_eq!(model.id, id);
