@@ -91,8 +91,9 @@ export component ColorPane inherits Panel {
             wrap: word-wrap;
         }
         ScrollView {
-            vertical-stretch: 1;
+            vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
+            vertical-stretch: 1;
             content-width: self.width;
             VerticalLayout {
                 width: parent.width;

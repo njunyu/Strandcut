@@ -8,7 +8,7 @@
 //! until dedicated panes land in later batches) and restores
 //! that workspace's remembered widths/category/section.
 //! Persisted in preferences.txt as `workspace=` +
-//! `layout.<n>=left,right,category,section` lines.
+//! `layout.<n>=left,right,category,section,source` lines.
 
 /// Workspace indices, in top-bar tab order.
 pub const WORKSPACE_COUNT: usize = 6;
@@ -53,6 +53,9 @@ pub struct WorkspaceLayout {
     pub right_width: i32,
     pub library_category: i32,
     pub inspector_section: i32,
+    /// Source monitor shown beside Program (user-toggleable
+    /// per workspace; defaults from workspace_shows_source).
+    pub source_visible: bool,
 }
 
 impl WorkspaceLayout {
@@ -78,36 +81,42 @@ pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
         right_width: 284,
         library_category: 0,
         inspector_section: 0,
+        source_visible: true,
     },
     WorkspaceLayout {
         left_width: 360,
         right_width: 260,
         library_category: 0,
         inspector_section: 0,
+        source_visible: true,
     },
     WorkspaceLayout {
         left_width: 300,
         right_width: 340,
         library_category: 5,
         inspector_section: 4,
+        source_visible: false,
     },
     WorkspaceLayout {
         left_width: 280,
         right_width: 320,
         library_category: 5,
         inspector_section: 2,
+        source_visible: true,
     },
     WorkspaceLayout {
         left_width: 340,
         right_width: 300,
         library_category: 1,
         inspector_section: 0,
+        source_visible: false,
     },
     WorkspaceLayout {
         left_width: 280,
         right_width: 320,
         library_category: 3,
         inspector_section: 5,
+        source_visible: false,
     },
 ];
 
@@ -147,11 +156,12 @@ impl LayoutState {
         let mut lines = vec![format!("workspace={}", self.current)];
         for (index, layout) in self.layouts.iter().enumerate() {
             lines.push(format!(
-                "layout.{index}={},{},{},{}",
+                "layout.{index}={},{},{},{},{}",
                 layout.left_width,
                 layout.right_width,
                 layout.library_category,
-                layout.inspector_section
+                layout.inspector_section,
+                layout.source_visible as i32
             ));
         }
         lines
@@ -183,12 +193,20 @@ impl LayoutState {
                 .split(',')
                 .filter_map(|field| field.trim().parse::<i32>().ok())
                 .collect();
-            if fields.len() == 4 {
+            // 4 fields = pre-source-toggle prefs (keep the
+            // workspace default); 5th field is source_visible.
+            if fields.len() == 4 || fields.len() == 5 {
+                let source_visible = if fields.len() == 5 {
+                    fields[4] != 0
+                } else {
+                    workspace_shows_source(index)
+                };
                 state.layouts[index] = WorkspaceLayout {
                     left_width: fields[0],
                     right_width: fields[1],
                     library_category: fields[2],
                     inspector_section: fields[3],
+                    source_visible,
                 }
                 .clamped();
             }
@@ -265,5 +283,23 @@ mod tests {
         assert!(!workspace_shows_source(WS_AUDIO));
         assert!(!workspace_shows_source(WS_SUBTITLES));
         assert!(!workspace_shows_source(99));
+    }
+
+    #[test]
+    fn source_visible_defaults_and_round_trips() {
+        for (index, layout) in DEFAULT_LAYOUTS.iter().enumerate() {
+            assert_eq!(layout.source_visible, workspace_shows_source(index));
+        }
+        let mut state = LayoutState::default();
+        state.active_mut().source_visible = false;
+        state.switch(WS_AUDIO);
+        state.active_mut().source_visible = true;
+        let loaded = LayoutState::from_pref_text(&state.to_pref_lines().join("\n"));
+        assert!(!loaded.layouts[WS_EDITING].source_visible);
+        assert!(loaded.layouts[WS_AUDIO].source_visible);
+        // Old 4-field lines keep workspace defaults.
+        let loaded = LayoutState::from_pref_text("layout.0=228,284,0,0\nlayout.4=340,300,1,0\n");
+        assert!(loaded.layouts[WS_EDITING].source_visible);
+        assert!(!loaded.layouts[WS_AUDIO].source_visible);
     }
 }

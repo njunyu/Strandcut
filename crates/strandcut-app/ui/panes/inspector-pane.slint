@@ -155,6 +155,8 @@ export component InspectorPane inherits Panel {
             wrap: word-wrap;
         }
         ScrollView {
+            vertical-scrollbar-policy: always-off;
+            horizontal-scrollbar-policy: always-off;
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;

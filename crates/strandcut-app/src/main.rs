@@ -1680,6 +1680,7 @@ fn apply_layout(window: &MainWindow, st: &AppState) {
     window.set_right_pane_width(layout.right_width as f32);
     window.set_library_category(layout.library_category);
     window.set_inspector_section(layout.inspector_section);
+    window.set_source_visible(layout.source_visible);
 }
 
 /// Remember the window's current side-pane arrangement into
@@ -6350,6 +6351,19 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             switch_workspace(&window, &mut st, index.max(0) as usize);
             refresh(&window, &mut st);
             update_preview(&window, &mut st);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_toggle_source_visible(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let layout = st.layout.active_mut();
+            layout.source_visible = !layout.source_visible;
+            let visible = layout.source_visible;
+            window.set_source_visible(visible);
+            persist_layout(&st);
         });
     }
     {

@@ -160,8 +160,9 @@ export component LibraryPane inherits Panel {
             CategoryTab { icon: @image-url("../icons/sparkles.svg"); label: root.t-cat-effects; selected: root.category == 5; clicked => { root.category = 5; root.category-changed(5); } }
         }
         scroll := ScrollView {
-            vertical-stretch: 1;
+            vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
+            vertical-stretch: 1;
             content-width: self.width;
             VerticalLayout {
                 width: parent.width;

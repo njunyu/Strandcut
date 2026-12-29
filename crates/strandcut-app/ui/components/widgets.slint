@@ -74,11 +74,25 @@ export component IconButton inherits Rectangle {
         clicked => { tip.close(); root.clicked(); }
     }
     property <bool> hovered: touch.has-hover;
+    // Delayed show: instant show/close flickered on Windows
+    // (popup steals hover, closes, hover returns, reshows).
+    // 450ms dwell + close on hover-out breaks the loop.
     changed hovered => {
         if (root.hovered && root.tooltip != "") {
-            tip.show();
+            tip-timer.running = true;
         } else {
+            tip-timer.running = false;
             tip.close();
+        }
+    }
+    tip-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.hovered && root.tooltip != "") {
+                tip.show();
+            }
         }
     }
     tip := PopupWindow {

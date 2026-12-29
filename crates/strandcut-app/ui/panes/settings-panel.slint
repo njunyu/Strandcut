@@ -214,8 +214,9 @@ export component SettingsPanel inherits Rectangle {
                     CategoryRow { label: root.t-about; selected: root.category == 4; clicked => { root.category = 4; } }
                 }
                 ScrollView {
-                    horizontal-stretch: 1;
+                    vertical-scrollbar-policy: always-off;
                     horizontal-scrollbar-policy: always-off;
+                    horizontal-stretch: 1;
                     content-width: self.width;
                     VerticalLayout {
                         width: parent.width;

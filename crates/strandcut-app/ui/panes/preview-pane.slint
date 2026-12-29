@@ -5,6 +5,8 @@ import { IconButton } from "../components/widgets.slint";
 
 export component PreviewPane inherits VerticalLayout {
     in-out property <string> title;
+    in-out property <bool> source-visible: true;
+    in-out property <string> t-toggle-source;
     in-out property <bool> active: true;
     in-out property <string> timecode;
     in-out property <string> duration-label;
@@ -31,6 +33,7 @@ export component PreviewPane inherits VerticalLayout {
     in-out property <string> t-zoom-in;
     in-out property <string> t-zoom-out;
     callback activate();
+    callback toggle-source();
     callback play-pause();
     callback zoom-in();
     callback zoom-out();
@@ -39,11 +42,25 @@ export component PreviewPane inherits VerticalLayout {
     callback jump-to-end();
     horizontal-stretch: 1;
     spacing: 4px;
-    Text {
-        text: root.title;
-        color: root.active ? Theme.accent-light : Theme.text-secondary;
-        font-size: Theme.font-small;
-        font-weight: 700;
+    HorizontalLayout {
+        spacing: Theme.space-s;
+        Text {
+            text: root.title;
+            color: root.active ? Theme.accent-light : Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        IconButton {
+            icon: root.source-visible
+                ? @image-url("../icons/eye.svg")
+                : @image-url("../icons/eye-off.svg");
+            label: "";
+            tooltip: root.t-toggle-source;
+            checked: root.source-visible;
+            clicked => { root.toggle-source(); }
+        }
     }
     Rectangle {
         vertical-stretch: 1;
