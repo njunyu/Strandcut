@@ -289,7 +289,7 @@ export component MainWindow inherits Window {
     in-out property <string> ai-progress: "";
     in-out property <string> ai-start-label: "Generate captions";
     // Local AI tools panel: tool 0 TTS, 1 denoise, 2 matte,
-    // 3 upscale, 4 stabilize (no model download).
+    // 3 upscale, 4 stabilize (no model download), 5 separate.
     in-out property <bool> ai-tool-panel-visible: false;
     in-out property <int> ai-tool-index: 0;
     in-out property <string> ai-tool-title: "";
@@ -301,6 +301,8 @@ export component MainWindow inherits Window {
     in-out property <int> ai-upscale-index: 0;
     in-out property <float> ai-stabilize-strength: 50;
     in-out property <int> ai-stabilize-mode-index: 0;
+    in-out property <int> ai-separate-tier-index: 0;
+    in-out property <bool> ai-separate-mute: true;
     in-out property <bool> ai-tool-busy: false;
     in-out property <bool> ai-tool-model-ready: false;
     in-out property <string> ai-tool-model-state: "";
@@ -343,6 +345,7 @@ export component MainWindow inherits Window {
     in-out property <string> t-ai-matte: "Remove background (AI)…";
     in-out property <string> t-ai-upscale: "Upscale clip (AI)…";
     in-out property <string> t-ai-stabilize: "Stabilize clip…";
+    in-out property <string> t-ai-separate: "Separate vocals/accompaniment (AI)…";
     in-out property <string> t-ai-tts-text: "Text";
     in-out property <string> t-ai-tts-hint: "Text to speak";
     in-out property <string> t-ai-voice: "Voice";
@@ -366,6 +369,11 @@ export component MainWindow inherits Window {
     in-out property <string> t-ai-mode-crop: "Crop / zoom in";
     in-out property <string> t-ai-mode-black: "Keep frame (black borders)";
     in-out property <string> t-ai-stabilize-hint: "";
+    in-out property <string> t-ai-separate-tier: "Model tier";
+    in-out property <string> t-ai-tier-spleeter: "Fast — Spleeter (39 MB)";
+    in-out property <string> t-ai-tier-uvr: "High quality — UVR MDX-Net (67 MB)";
+    in-out property <string> t-ai-separate-mute: "Mute original clip after separation";
+    in-out property <string> t-ai-separate-hint: "";
     in-out property <string> t-canvas: "Canvas";
     in-out property <string> t-export-mp4: "Export MP4…";
     in-out property <string> t-cancel-export: "Cancel export";
@@ -740,6 +748,7 @@ export component MainWindow inherits Window {
     callback ai-tool-start();
     callback ai-tool-cancel();
     callback ai-tool-open-model-settings();
+    callback ai-separate-tier-changed();
     callback clear-proxies();
     callback apply-title(string, int, int, int);
     callback recover-autosave();
@@ -1023,6 +1032,7 @@ export component MainWindow inherits Window {
                         t-ai-captions <=> root.t-ai-captions;
                         t-ai-tts <=> root.t-ai-tts;
                         t-ai-denoise <=> root.t-ai-denoise;
+                        t-ai-separate <=> root.t-ai-separate;
                         t-ai-matte <=> root.t-ai-matte;
                         t-ai-upscale <=> root.t-ai-upscale;
                         t-ai-stabilize <=> root.t-ai-stabilize;
@@ -1465,6 +1475,8 @@ export component MainWindow inherits Window {
             ai-upscale-index <=> root.ai-upscale-index;
             ai-stabilize-strength <=> root.ai-stabilize-strength;
             ai-stabilize-mode-index <=> root.ai-stabilize-mode-index;
+            ai-separate-tier-index <=> root.ai-separate-tier-index;
+            ai-separate-mute <=> root.ai-separate-mute;
             ai-tool-busy <=> root.ai-tool-busy;
             ai-tool-model-ready <=> root.ai-tool-model-ready;
             ai-tool-model-state <=> root.ai-tool-model-state;
@@ -1497,9 +1509,15 @@ export component MainWindow inherits Window {
             t-ai-mode-crop <=> root.t-ai-mode-crop;
             t-ai-mode-black <=> root.t-ai-mode-black;
             t-ai-stabilize-hint <=> root.t-ai-stabilize-hint;
+            t-ai-separate-tier <=> root.t-ai-separate-tier;
+            t-ai-tier-spleeter <=> root.t-ai-tier-spleeter;
+            t-ai-tier-uvr <=> root.t-ai-tier-uvr;
+            t-ai-separate-mute <=> root.t-ai-separate-mute;
+            t-ai-separate-hint <=> root.t-ai-separate-hint;
             ai-tool-start => { root.ai-tool-start(); }
             ai-tool-cancel => { root.ai-tool-cancel(); }
             ai-tool-open-model-settings => { root.ai-tool-open-model-settings(); }
+            ai-separate-tier-changed => { root.ai-separate-tier-changed(); }
         }
         if root.page == 2: SettingsPage {
             width: 100%;

@@ -227,13 +227,13 @@ pub fn model_settings_category(category: usize) -> i32 {
 pub fn ai_tool_settings_category(tool: i32) -> Option<i32> {
     match tool {
         0 => Some(model_settings_category(MODEL_CATEGORY_VOICE)),
-        1..=3 => Some(model_settings_category(MODEL_CATEGORY_ENHANCE)),
+        1..=3 | 5 => Some(model_settings_category(MODEL_CATEGORY_ENHANCE)),
         _ => None,
     }
 }
 
 /// Card category for a global model index, or `None` when
-/// the index is outside the 8-model catalog.
+/// the index is outside the 10-model catalog.
 pub fn model_card_category(global_index: usize) -> Option<usize> {
     let speech = strandcut_ai::SPEECH_MODELS.len();
     let total = speech + strandcut_ai::AI_MODELS.len();
@@ -582,6 +582,7 @@ mod tests {
         assert_eq!(ai_tool_settings_category(2), Some(5));
         assert_eq!(ai_tool_settings_category(3), Some(5));
         assert_eq!(ai_tool_settings_category(4), None); // stabilize
+        assert_eq!(ai_tool_settings_category(5), Some(5)); // separate -> enhance
         assert_eq!(ai_tool_settings_category(99), None);
         assert_eq!(
             model_settings_category(MODEL_CATEGORY_TRANSCRIBER),
@@ -807,9 +808,10 @@ mod tests {
     }
 
     #[test]
-    fn model_cards_group_all_eight_catalog_models() {
+    fn model_cards_group_all_ten_catalog_models() {
         // Global index protocol: 0..3 whisper, 4 Kokoro,
-        // 5 denoise, 6 matte, 7 upscale. Denoise is Enhance.
+        // 5 denoise, 6 matte, 7 upscale, 8 Spleeter,
+        // 9 UVR. Denoise/separation are Enhance.
         let expected = [
             MODEL_CATEGORY_TRANSCRIBER,
             MODEL_CATEGORY_TRANSCRIBER,
@@ -819,11 +821,13 @@ mod tests {
             MODEL_CATEGORY_ENHANCE,
             MODEL_CATEGORY_ENHANCE,
             MODEL_CATEGORY_ENHANCE,
+            MODEL_CATEGORY_ENHANCE,
+            MODEL_CATEGORY_ENHANCE,
         ];
         for (index, category) in expected.iter().enumerate() {
             assert_eq!(model_card_category(index), Some(*category), "index {index}");
         }
-        assert_eq!(model_card_category(8), None);
+        assert_eq!(model_card_category(10), None);
         assert_eq!(model_card_category(usize::MAX), None);
         // The grouping rests on catalog order; pin it by id
         // so a reorder fails here instead of misgrouping.
@@ -837,6 +841,8 @@ mod tests {
             strandcut_ai::AI_MODELS[3].id,
             strandcut_ai::UPSCALE_MODEL_ID
         );
+        assert_eq!(strandcut_ai::AI_MODELS[4].id, "spleeter-2stems-fp16");
+        assert_eq!(strandcut_ai::AI_MODELS[5].id, "uvr-mdx-net-voc-ft");
         assert_eq!(model_settings_category(MODEL_CATEGORY_TRANSCRIBER), 3);
         assert_eq!(model_settings_category(MODEL_CATEGORY_VOICE), 4);
         assert_eq!(model_settings_category(MODEL_CATEGORY_ENHANCE), 5);
@@ -883,7 +889,7 @@ mod tests {
             )
             .collect();
         let (count, bytes) = installed_model_summary(&all);
-        assert_eq!(count, 8);
-        assert_eq!(format_model_disk(bytes), "1054 MB");
+        assert_eq!(count, 10);
+        assert_eq!(format_model_disk(bytes), "1161 MB");
     }
 }

@@ -64,8 +64,14 @@ pub const SUBTITLE_CLIP_DURATION_SECS: f64 = 2.0;
 /// of the track list on first AI-TTS clip; reused afterwards).
 pub const VOICEOVER_TRACK_NAME: &str = "Voiceover";
 
+/// Dedicated separation stem tracks (created at the bottom
+/// on first separation, Vocals above Accompaniment).
+pub const VOCALS_TRACK_NAME: &str = "Vocals";
+pub const ACCOMPANIMENT_TRACK_NAME: &str = "Accompaniment";
+
 /// Timeline DISPLAY order (model indices, top row first): media
-/// tracks pinned at the top, then Titles, Subtitles, Voiceover.
+/// tracks pinned at the top, then Titles, Subtitles, Voiceover,
+/// Vocals, Accompaniment.
 /// Display-only — compositing/mixing keep model order (index 0
 /// topmost), so titles still render above video even though
 /// their row sits below it. Stable within each group.
@@ -75,6 +81,8 @@ pub fn display_track_order(timeline: &strandcut_core::Timeline) -> Vec<usize> {
             TITLE_TRACK_NAME => 1,
             SUBTITLE_TRACK_NAME => 2,
             VOICEOVER_TRACK_NAME => 3,
+            VOCALS_TRACK_NAME => 4,
+            ACCOMPANIMENT_TRACK_NAME => 5,
             _ => 0,
         }
     }
@@ -1132,6 +1140,143 @@ impl Session {
         self.selected_clip = Some(clip_id);
         self.mark_dirty();
         Ok(clip_id)
+    }
+
+    /// Land separated vocals/accompaniment wavs (local-AI
+    /// separation) on their own tracks aligned to the
+    /// original clip: same start/duration, inheriting its
+    /// speed and volume (static + keyframed) so retimed
+    /// clips stay in sync; optionally mute the original
+    /// (volume 0, volume keyframes cleared, clip kept).
+    /// One undo step for the whole landing; the vocals clip
+    /// becomes the selection. Stem-track overlap with an
+    /// existing clip is an explicit error before anything
+    /// mutates. `vocals_suffix`/`accompaniment_suffix` are
+    /// the localized clip-name suffixes. Mirrors the MCP
+    /// `add_separated_clips` semantics.
+    pub fn add_separated_clips(
+        &mut self,
+        original_clip_id: ClipId,
+        vocals_path: &Path,
+        accompaniment_path: &Path,
+        mute_original: bool,
+        vocals_suffix: &str,
+        accompaniment_suffix: &str,
+    ) -> Result<(ClipId, ClipId), String> {
+        let timeline_id = self.timeline_id()?;
+        let original = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            timeline
+                .find_clip(original_clip_id)
+                .map(|(_, clip)| clip.clone())
+                .map_err(|e| e.to_string())?
+        };
+        for (path, track_name) in [
+            (vocals_path, VOCALS_TRACK_NAME),
+            (accompaniment_path, ACCOMPANIMENT_TRACK_NAME),
+        ] {
+            let info = strandcut_media::probe_file(path).map_err(|e| e.to_string())?;
+            if !info.has_audio {
+                return Err(format!("{} has no audio stream", path.display()));
+            }
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            if let Some(track) = timeline.tracks.iter().find(|t| t.name == track_name) {
+                if let Some(other) = track.clips.iter().find(|c| {
+                    original.start_secs < c.end_secs() && c.start_secs < original.end_secs()
+                }) {
+                    return Err(format!(
+                        "separation of clip {original_clip_id} ({:.2}..{:.2}s) would overlap clip {} ({:.2}..{:.2}s) on the {track_name} track; move or delete that clip first",
+                        original.start_secs,
+                        original.end_secs(),
+                        other.id,
+                        other.start_secs,
+                        other.end_secs()
+                    ));
+                }
+            }
+        }
+        let vocals_info = strandcut_media::probe_file(vocals_path).map_err(|e| e.to_string())?;
+        let acc_info =
+            strandcut_media::probe_file(accompaniment_path).map_err(|e| e.to_string())?;
+        let vocals_media = self.add_media_item(vocals_path, &vocals_info);
+        let acc_media = self.add_media_item(accompaniment_path, &acc_info);
+        // Accompaniment at the very bottom, Vocals above it.
+        let acc_track = self.ensure_named_track(ACCOMPANIMENT_TRACK_NAME, usize::MAX)?;
+        let vocals_index = {
+            let timeline = self
+                .editor
+                .project
+                .timeline(timeline_id)
+                .map_err(|e| e.to_string())?;
+            timeline
+                .tracks
+                .iter()
+                .position(|t| t.id == acc_track)
+                .unwrap_or(timeline.tracks.len())
+        };
+        let vocals_track = self.ensure_named_track(VOCALS_TRACK_NAME, vocals_index)?;
+        let stem_p1 = |original: &Clip| {
+            let mut p1 = strandcut_core::ClipP1::default();
+            p1.volume = original.p1.volume;
+            p1.speed = original.p1.speed;
+            p1.keyframes.volume = original.p1.keyframes.volume.clone();
+            p1.keyframes.speed = original.p1.keyframes.speed.clone();
+            p1
+        };
+        let vocals_id = self.editor.project.alloc_id();
+        let acc_id = self.editor.project.alloc_id();
+        let stem_clip = |id, media_id, suffix: &str| Clip {
+            id,
+            kind: ClipKind::Audio,
+            media_id: Some(media_id),
+            name: format!("{} {suffix}", original.name),
+            start_secs: original.start_secs,
+            duration_secs: original.duration_secs,
+            source_in_secs: 0.0,
+            text: None,
+            text_style: None,
+            opacity: 1.0,
+            p1: stem_p1(&original),
+        };
+        let mut commands = vec![
+            Command::AddClip {
+                timeline_id,
+                track_id: vocals_track,
+                clip: stem_clip(vocals_id, vocals_media, vocals_suffix),
+            },
+            Command::AddClip {
+                timeline_id,
+                track_id: acc_track,
+                clip: stem_clip(acc_id, acc_media, accompaniment_suffix),
+            },
+        ];
+        if mute_original {
+            let mut muted = original.p1.clone();
+            muted.volume = 0.0;
+            muted.keyframes.volume.clear();
+            if muted != original.p1 {
+                commands.push(Command::UpdateClipP1 {
+                    timeline_id,
+                    clip_id: original_clip_id,
+                    old: original.p1.clone(),
+                    new: muted,
+                });
+            }
+        }
+        self.editor
+            .execute_batch(commands)
+            .map_err(|e| e.to_string())?;
+        self.selected_clip = Some(vocals_id);
+        self.mark_dirty();
+        Ok((vocals_id, acc_id))
     }
 
     /// Replace the selected media clip's source with a generated
@@ -4534,6 +4679,81 @@ mod tests {
         assert!(session.add_voiceover_clip(&wav, -1.0, "x").is_err());
         assert!(session.add_voiceover_clip(&wav, f64::NAN, "x").is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn separated_stems_land_aligned_mute_and_undo() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not available; skipping separation test");
+            return;
+        }
+        let dir = temp_dir("separated");
+        let vocals = synth_wav(&dir, "a-vocals.wav");
+        let acc = synth_wav(&dir, "a-accompaniment.wav");
+        let mut session = session_with_clips();
+        // Give clip 100 a speed + volume the stems inherit.
+        {
+            let clip = &mut session.editor.project.timelines[0].tracks[0].clips[0];
+            clip.p1.speed = 2.0;
+            clip.p1.volume = 0.5;
+        }
+        let (vocals_id, acc_id) = session
+            .add_separated_clips(100, &vocals, &acc, true, "人声", "伴奏")
+            .unwrap();
+        let timeline = &session.project().timelines[0];
+        let names: Vec<&str> = timeline.tracks.iter().map(|t| t.name.as_str()).collect();
+        let vocals_at = names.iter().position(|n| *n == VOCALS_TRACK_NAME).unwrap();
+        let acc_at = names
+            .iter()
+            .position(|n| *n == ACCOMPANIMENT_TRACK_NAME)
+            .unwrap();
+        assert!(vocals_at < acc_at, "vocals above accompaniment: {names:?}");
+        let vocals_clip = &timeline.tracks[vocals_at].clips[0];
+        assert_eq!(vocals_clip.id, vocals_id);
+        assert_eq!(vocals_clip.name, "clip-100 人声");
+        assert_eq!(vocals_clip.start_secs, 0.0);
+        assert_eq!(vocals_clip.duration_secs, 4.0);
+        assert_eq!(vocals_clip.p1.speed, 2.0);
+        assert_eq!(vocals_clip.p1.volume, 0.5);
+        let acc_clip = &timeline.tracks[acc_at].clips[0];
+        assert_eq!(acc_clip.id, acc_id);
+        assert_eq!(acc_clip.name, "clip-100 伴奏");
+        // Original muted; display order puts stems last.
+        assert_eq!(timeline.tracks[0].clips[0].p1.volume, 0.0);
+        let order = display_track_order(timeline);
+        assert_eq!(order[order.len() - 2], vocals_at);
+        assert_eq!(order[order.len() - 1], acc_at);
+        assert_eq!(session.selected_clip, Some(vocals_id));
+
+        // Re-separating the same range overlaps: explicit
+        // error, no new clips.
+        let err = session
+            .add_separated_clips(100, &vocals, &acc, true, "vocals", "accompaniment")
+            .unwrap_err();
+        assert!(err.contains("would overlap clip"), "{err}");
+
+        // One undo removes both stems and un-mutes; redo
+        // reapplies the whole batch.
+        assert!(session.undo().unwrap());
+        let timeline = &session.project().timelines[0];
+        assert!(timeline.tracks[vocals_at].clips.is_empty());
+        assert!(timeline.tracks[acc_at].clips.is_empty());
+        assert_eq!(timeline.tracks[0].clips[0].p1.volume, 0.5);
+        assert!(session.redo().unwrap());
+        let timeline = &session.project().timelines[0];
+        assert_eq!(timeline.tracks[vocals_at].clips.len(), 1);
+        assert_eq!(timeline.tracks[0].clips[0].p1.volume, 0.0);
+
+        // Unknown original clip and silent stem file error.
+        assert!(session
+            .add_separated_clips(999, &vocals, &acc, false, "v", "a")
+            .is_err());
+        let silent = dir.join("silent.wav");
+        std::fs::write(&silent, b"not audio").unwrap();
+        assert!(session
+            .add_separated_clips(101, &silent, &acc, false, "v", "a")
+            .is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -2,7 +2,7 @@
 
 首个 Windows 产物：`strandcut-<version>-windows-x86_64.zip`
 （便携包，解压即用；命名遵循 [release.md](release.md)，
-当前版本 0.1.1）。附
+当前版本 0.1.11）。附
 `strandcut-<version>-SHA256SUMS-windows.txt` 与
 `strandcut-<version>-sbom.cdx.json`（CycloneDX，由
 `scripts/sbom.sh` 从 Cargo.lock 生成）。

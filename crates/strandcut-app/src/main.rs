@@ -296,7 +296,7 @@ struct AppState {
     /// recognition on a thread; events polled in tick).
     ai_cancel: Arc<AtomicBool>,
     ai_events: Option<std::sync::mpsc::Receiver<AiEvent>>,
-    /// Local-AI tools (TTS/denoise/matte/upscale/stabilize)
+    /// Local-AI tools (TTS/denoise/matte/upscale/stabilize/separate)
     /// background job; shares
     /// the cancel flag with auto-captions (one AI job at a time).
     ai_tool_events: Option<std::sync::mpsc::Receiver<AiToolEvent>>,
@@ -354,6 +354,12 @@ enum AiToolOutcome {
         /// 1 denoise, 2 matte, 3 upscale, 4 stabilize
         /// (status message choice).
         tool: i32,
+    },
+    Separated {
+        original_clip_id: ClipId,
+        vocals: PathBuf,
+        accompaniment: PathBuf,
+        mute_original: bool,
     },
 }
 
@@ -637,6 +643,14 @@ fn main() -> Result<(), slint::PlatformError> {
             state.borrow_mut().settings_category = category.clamp(0, 8);
         }
         enter_settings(&window, &mut state.borrow_mut());
+    }
+    // QA/screenshot hook: open an AI tool panel by index
+    // (5 = separation) for visual regression.
+    if let Some(tool) = std::env::var("STRANDCUT_OPEN_AI_TOOL")
+        .ok()
+        .and_then(|value| value.parse::<i32>().ok())
+    {
+        window.invoke_open_ai_tool(tool.clamp(0, 5));
     }
     {
         let lang = state.borrow().lang;
@@ -1053,7 +1067,17 @@ fn ai_tool_engine_missing(tool: i32) -> bool {
     match tool {
         2 | 3 => strandcut_ai::find_onnxruntime().is_none(),
         1 => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-denoiser").is_none(),
+        5 => strandcut_ai::find_sherpa_binary(strandcut_ai::SEPARATION_BINARY).is_none(),
         _ => strandcut_ai::find_sherpa_binary("sherpa-onnx-offline-tts").is_none(),
+    }
+}
+
+/// Separation tier from the panel combo index.
+fn separate_tier(window: &MainWindow) -> strandcut_ai::SeparationTier {
+    if window.get_ai_separate_tier_index() == 1 {
+        strandcut_ai::SeparationTier::Uvr
+    } else {
+        strandcut_ai::SeparationTier::Spleeter
     }
 }
 
@@ -1141,14 +1165,16 @@ fn poll_ai(window: &MainWindow, st: &mut AppState) {
 }
 
 /// Catalog model for an AI tool index (0 TTS, 1 denoise,
-/// 2 matte, 3 upscale). Stabilize (4) needs no model —
-/// it runs FFmpeg's vidstab filters.
-fn ai_tool_model(tool: i32) -> Option<&'static strandcut_ai::AiModel> {
+/// 2 matte, 3 upscale, 5 separate — tier-dependent).
+/// Stabilize (4) needs no model — it runs FFmpeg's
+/// vidstab filters.
+fn ai_tool_model(window: &MainWindow, tool: i32) -> Option<&'static strandcut_ai::AiModel> {
     let id = match tool {
         0 => strandcut_ai::TTS_MODEL_ID,
         1 => strandcut_ai::DENOISE_MODEL_ID,
         2 => strandcut_ai::MATTE_MODEL_ID,
         3 => strandcut_ai::UPSCALE_MODEL_ID,
+        5 => separate_tier(window).model_id(),
         _ => return None,
     };
     Some(strandcut_ai::ai_model(id).expect("catalog contains AI tool models"))
@@ -1156,19 +1182,20 @@ fn ai_tool_model(tool: i32) -> Option<&'static strandcut_ai::AiModel> {
 
 /// Refresh the AI-tools panel title / model state / start label.
 fn refresh_ai_tool_panel(window: &MainWindow, st: &AppState) {
-    let tool = window.get_ai_tool_index().clamp(0, 4);
+    let tool = window.get_ai_tool_index().clamp(0, 5);
     let title_key = match tool {
         1 => Key::AiDenoiseTitle,
         2 => Key::AiMatteTitle,
         3 => Key::AiUpscaleTitle,
         4 => Key::AiStabilizeTitle,
+        5 => Key::AiSeparateTitle,
         _ => Key::AiTtsTitle,
     };
     window.set_ai_tool_title(i18n::tr(st.lang, title_key).into());
     // Stabilize has no downloadable model: the state line
     // reports vidstab availability instead, and the
     // settings-download jump stays hidden (tool index 4).
-    let Some(model) = ai_tool_model(tool) else {
+    let Some(model) = ai_tool_model(window, tool) else {
         window.set_ai_tool_model_ready(false);
         let available = strandcut_ai::vidstab_available();
         window.set_ai_tool_model_state(
@@ -1294,6 +1321,34 @@ fn poll_ai_tool(window: &MainWindow, st: &mut AppState) {
             }
             Err(message) => set_status(window, i18n::trf(st.lang, Key::AiToolFailed, &[&message])),
         },
+        Ok(AiToolOutcome::Separated {
+            original_clip_id,
+            vocals,
+            accompaniment,
+            mute_original,
+        }) => {
+            let (vocals_suffix, acc_suffix) = match st.lang {
+                i18n::Lang::Zh => ("人声", "伴奏"),
+                _ => ("vocals", "accompaniment"),
+            };
+            match st.session.add_separated_clips(
+                original_clip_id,
+                &vocals,
+                &accompaniment,
+                mute_original,
+                vocals_suffix,
+                acc_suffix,
+            ) {
+                Ok(_) => {
+                    window.set_ai_tool_panel_visible(false);
+                    after_edit(window, st);
+                    set_status(window, i18n::tr(st.lang, Key::AiSeparateDone));
+                }
+                Err(message) => {
+                    set_status(window, i18n::trf(st.lang, Key::AiToolFailed, &[&message]))
+                }
+            }
+        }
         Err(message) => set_status(window, i18n::trf(st.lang, Key::AiToolFailed, &[&message])),
     }
     refresh_ai_tool_panel(window, st);
@@ -1387,7 +1442,8 @@ fn apply_accent(window: &MainWindow, accent: i32) {
 
 /// Bilingual card description key per global model index
 /// (0..3 whisper tiers, 4 Kokoro, 5 denoise, 6 matte,
-/// 7 upscale). Wording rules live with the i18n table.
+/// 7 upscale, 8 Spleeter, 9 UVR). Wording rules live
+/// with the i18n table.
 fn model_description_key(global_index: usize) -> Key {
     match global_index {
         0 => Key::SetModelDescTiny,
@@ -1397,6 +1453,8 @@ fn model_description_key(global_index: usize) -> Key {
         4 => Key::SetModelDescKokoro,
         5 => Key::SetModelDescDenoise,
         6 => Key::SetModelDescMatte,
+        8 => Key::SetModelDescSpleeter,
+        9 => Key::SetModelDescUvr,
         _ => Key::SetModelDescUpscale,
     }
 }
@@ -1420,7 +1478,7 @@ fn model_engine_note(lang: Lang, category: i32) -> String {
             }
         }
         5 => {
-            if ai_tool_engine_missing(1) {
+            if ai_tool_engine_missing(1) || ai_tool_engine_missing(5) {
                 lines.push(i18n::tr(lang, Key::SetEngineSherpaMissing));
             }
             if ai_tool_engine_missing(2) {
@@ -1432,7 +1490,7 @@ fn model_engine_note(lang: Lang, category: i32) -> String {
     lines.join("\n")
 }
 
-/// Settings model cards (batch 2): all 8 catalog models
+/// Settings model cards (batch 2): all 10 catalog models
 /// grouped transcriber/voice/enhance, state from the
 /// catalog status checks (size-pinned), transcriber
 /// selection from caption_model, footer installed/disk
@@ -1882,6 +1940,7 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ai_matte(t(Key::AiMatte));
     window.set_t_ai_upscale(t(Key::AiUpscale));
     window.set_t_ai_stabilize(t(Key::AiStabilize));
+    window.set_t_ai_separate(t(Key::AiSeparate));
     window.set_t_ai_tts_text(t(Key::AiTtsText));
     window.set_t_ai_tts_hint(t(Key::AiTtsTextHint));
     window.set_t_ai_voice(t(Key::AiVoice));
@@ -1905,6 +1964,11 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ai_mode_crop(t(Key::AiModeCrop));
     window.set_t_ai_mode_black(t(Key::AiModeBlack));
     window.set_t_ai_stabilize_hint(t(Key::AiStabilizeHint));
+    window.set_t_ai_separate_tier(t(Key::AiSeparateTier));
+    window.set_t_ai_tier_spleeter(t(Key::AiTierSpleeter));
+    window.set_t_ai_tier_uvr(t(Key::AiTierUvr));
+    window.set_t_ai_separate_mute(t(Key::AiSeparateMute));
+    window.set_t_ai_separate_hint(t(Key::AiSeparateHint));
     refresh_ai_tool_panel(window, st);
     window.set_t_canvas(t(Key::Canvas));
     window.set_t_export_mp4(t(Key::ExportMp4));
@@ -6557,7 +6621,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         window.on_open_ai_tool(move |tool| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            window.set_ai_tool_index(tool.clamp(0, 4));
+            window.set_ai_tool_index(tool.clamp(0, 5));
             window.set_ai_tool_progress("".into());
             if tool == 0 {
                 // Prefill from the selected subtitle/title; place
@@ -6595,13 +6659,22 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     );
 
     on!(
+        on_ai_separate_tier_changed,
+        |window: &MainWindow, st: &mut AppState| {
+            refresh_ai_tool_panel(window, st);
+        }
+    );
+
+    on!(
         on_ai_tool_start,
         |window: &MainWindow, st: &mut AppState| {
             if st.ai_tool_events.is_some() || st.ai_events.is_some() {
                 return;
             }
-            let tool = window.get_ai_tool_index().clamp(0, 4);
-            let model = ai_tool_model(tool);
+            let tool = window.get_ai_tool_index().clamp(0, 5);
+            let model = ai_tool_model(window, tool);
+            let separate_tier = separate_tier(window);
+            let separate_mute = window.get_ai_separate_mute();
             let Some(models_dir) = strandcut_ai::models_dir() else {
                 set_status(window, i18n::tr(st.lang, Key::AiSherpaMissing));
                 return;
@@ -6896,6 +6969,67 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                             } else {
                                 Err("upscale needs a video or image clip".to_string())
                             }
+                        }
+                        5 => {
+                            let (clip, source) = selected.expect("checked above");
+                            if clip.kind == ClipKind::Image {
+                                return Err("separation needs a video or audio clip".to_string());
+                            }
+                            let stem = source
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "clip".to_string());
+                            let raw = generated_file(&generated_dir, "separate-in", "wav");
+                            let vocals =
+                                generated_file(&generated_dir, &format!("{stem}-vocals"), "wav");
+                            let accompaniment = generated_file(
+                                &generated_dir,
+                                &format!("{stem}-accompaniment"),
+                                "wav",
+                            );
+                            // Clip source span at the models'
+                            // 44.1 kHz stereo; stems inherit
+                            // speed/volume at landing.
+                            run_ffmpeg(
+                                &[
+                                    os("-v"),
+                                    os("error"),
+                                    os("-y"),
+                                    os("-ss"),
+                                    os(&format!("{:.6}", clip.source_in_secs)),
+                                    os("-i"),
+                                    osp(&source),
+                                    os("-t"),
+                                    os(&format!("{:.6}", clip.source_span_secs())),
+                                    os("-vn"),
+                                    os("-ac"),
+                                    os("2"),
+                                    os("-ar"),
+                                    os("44100"),
+                                    osp(&raw),
+                                ],
+                                &cancel,
+                            )
+                            .map_err(|e| format!("no usable audio in {}: {e}", source.display()))?;
+                            let separated = strandcut_ai::separate_wav(
+                                &models_dir,
+                                separate_tier,
+                                &raw,
+                                &vocals,
+                                &accompaniment,
+                                &cancel,
+                                |message| {
+                                    send_progress(i18n::trf(lang, Key::AiWorking, &[&message]));
+                                },
+                            );
+                            let _ = std::fs::remove_file(&raw);
+                            separated?;
+                            Ok(AiToolOutcome::Separated {
+                                original_clip_id: clip.id,
+                                vocals,
+                                accompaniment,
+                                mute_original: separate_mute,
+                            })
                         }
                         _ => {
                             let (clip, source) = selected.expect("checked above");
@@ -7989,6 +8123,7 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "ai.remove_background" => window.invoke_open_ai_tool(2),
         "ai.upscale_clip" => window.invoke_open_ai_tool(3),
         "ai.stabilize_clip" => window.invoke_open_ai_tool(4),
+        "ai.separate_clip" => window.invoke_open_ai_tool(5),
         _ => {}
     }
 }

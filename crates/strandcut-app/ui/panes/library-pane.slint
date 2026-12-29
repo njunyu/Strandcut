@@ -156,6 +156,7 @@ export component LibraryPane inherits Panel {
     in-out property <string> t-ai-captions;
     in-out property <string> t-ai-tts;
     in-out property <string> t-ai-denoise;
+    in-out property <string> t-ai-separate;
     in-out property <string> t-ai-matte;
     in-out property <string> t-ai-upscale;
     in-out property <string> t-ai-stabilize;
@@ -264,6 +265,12 @@ export component LibraryPane inherits Panel {
             label: root.t-ai-denoise;
             btn-width: root.width - 16px;
             clicked => { root.open-ai-tool(1); }
+        }
+        if root.category == 1: IconButton {
+            icon: @image-url("../icons/split.svg");
+            label: root.t-ai-separate;
+            btn-width: root.width - 16px;
+            clicked => { root.open-ai-tool(5); }
         }
         // Text / subtitles / effects: bounded row counts,
         // plain scrolling column.

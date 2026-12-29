@@ -202,6 +202,12 @@ shoot_once() {
     rm -rf /tmp/strandcut-visual/config /tmp/strandcut-visual/data
     app_env=(STRANDCUT_HOME_FIXTURE=/tmp/strandcut-visual/home-fixture.json)
     delay=6
+  elif [ "$scene" = "ai-separate" ]; then
+    # Editor scene + QA hook opens the separation panel.
+    # Fresh data so model state reads not-downloaded.
+    rm -rf /tmp/strandcut-visual/config /tmp/strandcut-visual/data
+    app_args=(/tmp/strandcut-visual/scene.strandcut.json)
+    app_env=(STRANDCUT_OPEN_AI_TOOL=5)
   else
     app_args=(/tmp/strandcut-visual/scene.strandcut.json)
   fi
@@ -273,7 +279,9 @@ for spec in "editor zh zh_CN.UTF-8 zh" "editor en en_US.UTF-8 en" \
             "settings-version zh zh_CN.UTF-8 settings-version-zh" \
             "settings-version en en_US.UTF-8 settings-version-en" \
             "settings-about zh zh_CN.UTF-8 settings-about-zh" \
-            "settings-about en en_US.UTF-8 settings-about-en"; do
+            "settings-about en en_US.UTF-8 settings-about-en" \
+            "ai-separate zh zh_CN.UTF-8 ai-separate-zh" \
+            "ai-separate en en_US.UTF-8 ai-separate-en"; do
   set -- $spec
   scene="$1"; lang="$2"; lc="$3"; name="$4"
   shot="/tmp/strandcut-visual/$name.png"

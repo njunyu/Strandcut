@@ -1,6 +1,6 @@
-// Local AI tools overlay panel (TTS/denoise/matte/upscale/stabilize).
+// Local AI tools overlay panel (TTS/denoise/matte/upscale/stabilize/separate).
 import { Theme } from "../theme.slint";
-import { Button, ComboBox, LineEdit, ProgressIndicator, Slider, StandardButton } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ProgressIndicator, Slider, StandardButton, Switch } from "std-widgets.slint";
 
 export component AiToolPanel inherits Rectangle {
     in-out property <bool> ai-tool-panel-visible;
@@ -14,6 +14,8 @@ export component AiToolPanel inherits Rectangle {
     in-out property <int> ai-upscale-index;
     in-out property <float> ai-stabilize-strength;
     in-out property <int> ai-stabilize-mode-index;
+    in-out property <int> ai-separate-tier-index;
+    in-out property <bool> ai-separate-mute;
     in-out property <bool> ai-tool-busy;
     in-out property <bool> ai-tool-model-ready;
     in-out property <string> ai-tool-model-state;
@@ -46,12 +48,20 @@ export component AiToolPanel inherits Rectangle {
     in-out property <string> t-ai-mode-crop;
     in-out property <string> t-ai-mode-black;
     in-out property <string> t-ai-stabilize-hint;
+    in-out property <string> t-ai-separate-tier;
+    in-out property <string> t-ai-tier-spleeter;
+    in-out property <string> t-ai-tier-uvr;
+    in-out property <string> t-ai-separate-mute;
+    in-out property <string> t-ai-separate-hint;
     callback ai-tool-start();
     callback ai-tool-cancel();
     // Navigation only (single-entry #9): model download/
     // delete live in Settings; the panel keeps status.
     // Stabilize (index 4) has no model and shows no jump.
     callback ai-tool-open-model-settings();
+    // Tier switch changes which model the state line
+    // describes; Rust refreshes it.
+    callback ai-separate-tier-changed();
     background: Theme.scrim;
     TouchArea {
         clicked => { root.ai-tool-panel-visible = false; }
@@ -80,7 +90,9 @@ export component AiToolPanel inherits Rectangle {
                                 ? @image-url("../icons/scan-face.svg")
                                 : root.ai-tool-index == 3
                                     ? @image-url("../icons/scaling.svg")
-                                    : @image-url("../icons/activity.svg");
+                                    : root.ai-tool-index == 5
+                                        ? @image-url("../icons/split.svg")
+                                        : @image-url("../icons/activity.svg");
                     width: 20px;
                     height: 20px;
                     colorize: Theme.accent-warn;
@@ -260,6 +272,44 @@ export component AiToolPanel inherits Rectangle {
                 }
                 Text {
                     text: root.t-ai-stabilize-hint;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            if root.ai-tool-index == 5: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.t-ai-separate-tier;
+                        color: Theme.text-secondary;
+                        width: 110px;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        enabled: !root.ai-tool-busy;
+                        model: [root.t-ai-tier-spleeter, root.t-ai-tier-uvr];
+                        current-index <=> root.ai-separate-tier-index;
+                        selected => { root.ai-separate-tier-changed(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.t-ai-separate-mute;
+                        color: Theme.text-secondary;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Switch {
+                        enabled: !root.ai-tool-busy;
+                        checked <=> root.ai-separate-mute;
+                    }
+                }
+                Text {
+                    text: root.t-ai-separate-hint;
                     color: Theme.text-dim;
                     font-size: Theme.font-small;
                     wrap: word-wrap;

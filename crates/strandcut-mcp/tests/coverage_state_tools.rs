@@ -1242,7 +1242,7 @@ fn export_video_subtitle_modes_and_codecs() {
     }
 }
 
-const ALL_TOOLS: [&str; 35] = [
+const ALL_TOOLS: [&str; 36] = [
     "project_new",
     "project_open",
     "project_save",
@@ -1275,6 +1275,7 @@ const ALL_TOOLS: [&str; 35] = [
     "ai_auto_captions",
     "ai_tts_voiceover",
     "ai_denoise_clip",
+    "ai_separate_clip",
     "ai_remove_background",
     "ai_upscale_clip",
     "ai_stabilize_clip",
@@ -1656,7 +1657,7 @@ fn ai_models_status_structure() {
     let status = client.call("ai_models_status", json!({}));
     assert!(!status["models_dir"].as_str().unwrap().is_empty());
     let models = status["models"].as_array().unwrap();
-    assert_eq!(models.len(), 8, "4 speech + 4 AI models");
+    assert_eq!(models.len(), 10, "4 speech + 6 AI models");
     for model in models {
         assert!(model["id"].as_str().unwrap().len() > 2);
         assert!(["speech_recognition", "ai_tool"].contains(&model["kind"].as_str().unwrap()));
@@ -1675,6 +1676,7 @@ fn ai_models_status_structure() {
         "whisper_cli",
         "sherpa_onnx_tts",
         "sherpa_onnx_denoiser",
+        "sherpa_onnx_source_separation",
         "onnxruntime",
         "vidstab",
     ] {

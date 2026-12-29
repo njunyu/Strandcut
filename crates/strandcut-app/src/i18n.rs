@@ -520,11 +520,13 @@ string_table! {
     AiMatte => "Remove background (AI)…", "AI 抠图…";
     AiUpscale => "Upscale clip (AI)…", "AI 超分…";
     AiStabilize => "Stabilize clip…", "视频稳定…";
+    AiSeparate => "Separate vocals/accompaniment (AI)…", "人声/伴奏分离（AI）…";
     AiTtsTitle => "Voiceover — local AI (Kokoro)", "AI 配音 — 本地 AI（Kokoro）";
     AiDenoiseTitle => "Denoise — local AI (DPDFNet)", "AI 降噪 — 本地 AI（DPDFNet）";
     AiMatteTitle => "Remove background — local AI (MODNet)", "AI 抠图 — 本地 AI（MODNet）";
     AiUpscaleTitle => "Upscale — local AI (Real-ESRGAN)", "AI 超分 — 本地 AI（Real-ESRGAN）";
     AiStabilizeTitle => "Stabilize — FFmpeg vidstab", "视频稳定 — FFmpeg vidstab";
+    AiSeparateTitle => "Separate vocals/accompaniment — local AI", "人声/伴奏分离 — 本地 AI";
     AiTtsText => "Text", "配音文本";
     AiTtsTextHint => "Text to speak (prefilled from the selected subtitle/title)", "要朗读的文本（已从选中字幕/标题预填）";
     AiVoice => "Voice", "音色";
@@ -547,6 +549,11 @@ string_table! {
     AiStabilizeMode => "Edges", "边缘处理";
     AiModeCrop => "Crop / zoom in (no black borders)", "裁剪放大（无黑边）";
     AiModeBlack => "Keep frame (black borders)", "保留画幅（黑边）";
+    AiSeparateTier => "Model tier", "模型档位";
+    AiTierSpleeter => "Fast — Spleeter (39 MB, weaker separation)", "快速 — Spleeter（39 MB，分离较弱）";
+    AiTierUvr => "High quality — UVR MDX-Net (67 MB, slow on CPU)", "高质量 — UVR MDX-Net（67 MB，CPU 慢）";
+    AiSeparateMute => "Mute original clip after separation", "分离后静音原片段";
+    AiSeparateHint => "Vocals and accompaniment land on new tracks aligned to the selected clip (speed/volume inherited); the original clip is kept. Long clips are separated in chunks.", "人声与伴奏落到新轨道并与选中片段对齐（继承变速/音量），原片段保留；长片段分块分离。";
     AiStabilizeHint => "Two-pass vidstab analysis of the selected clip; audio is kept. No model download needed.", "对选中片段做 vidstab 两遍分析，保留音频，无需下载模型。";
     AiVidstabReady => "vidstab filters available in ffmpeg. Runs fully offline.", "ffmpeg 已含 vidstab 滤镜，完全离线运行。";
     AiVidstabMissing => "ffmpeg has no vidstab filters (needs a GPL build with libvidstab, e.g. BtbN win64-gpl); stabilization is unavailable.", "ffmpeg 无 vidstab 滤镜（需带 libvidstab 的 GPL 构建，如 BtbN win64-gpl），视频稳定不可用。";
@@ -561,6 +568,7 @@ string_table! {
     AiDenoiseDone => "Denoised clip source replaced (original file kept). One undo restores it.", "已替换为降噪后的素材（原文件保留），一次撤销可恢复。";
     AiMatteDone => "Background removed; alpha clip replaced the source (original kept). One undo restores it.", "抠图完成，带透明通道的片段已替换原素材（原文件保留），一次撤销可恢复。";
     AiUpscaleDone => "Upscaled clip source replaced (original file kept). One undo restores it.", "已替换为超分后的素材（原文件保留），一次撤销可恢复。";
+    AiSeparateDone => "Separated into vocals + accompaniment tracks (original kept). One undo removes both stems.", "已分离为人声与伴奏两轨（原片段保留），一次撤销可全部移除。";
     AiStabilizeDone => "Stabilized clip source replaced (original file kept). One undo restores it.", "已替换为稳定后的素材（原文件保留），一次撤销可恢复。";
     AiToolFailed => "AI tool failed: {0}", "AI 工具失败：{0}";
     AiSelectMediaClip => "Select a video, audio or image clip first.", "请先选中一个视频、音频或图片片段。";
@@ -680,6 +688,8 @@ string_table! {
     SetModelDescKokoro => "Chinese/English voiceover; 103 voices in the model, 5 named voices in the picker.", "中英文配音；模型含 103 个音色，面板提供 5 个常用音色。";
     SetModelDescDenoise => "Speech denoise for voice tracks (48 kHz).", "人声降噪（48 kHz），用于语音轨道。";
     SetModelDescMatte => "Portrait background removal with alpha output.", "人像抠图，输出带透明通道。";
+    SetModelDescSpleeter => "Fast vocal/accompaniment separation (Spleeter 2stems).", "快速人声/伴奏分离（Spleeter 2stems）。";
+    SetModelDescUvr => "High-quality vocal/accompaniment separation (UVR MDX-Net); slow on CPU.", "高质量人声/伴奏分离（UVR MDX-Net）；CPU 推理慢。";
     SetModelDescUpscale => "4x image/video upscaling; slow on CPU, short clips only.", "图像/视频 4 倍超分；CPU 推理慢，仅建议短片段。";
     SetModelInUse => "In use", "使用中";
     SetModelSpeed => "Speed", "速度";
