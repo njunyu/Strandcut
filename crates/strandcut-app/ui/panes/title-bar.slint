@@ -59,6 +59,8 @@ export component TitleBar inherits Rectangle {
     in-out property <string> t-export-mp4;
     in-out property <string> t-cancel-export;
     in-out property <string> t-settings;
+    in-out property <string> t-home;
+    callback go-home();
     callback new-project();
     callback open-project();
     callback save-project();
@@ -72,6 +74,11 @@ export component TitleBar inherits Rectangle {
     HorizontalLayout {
     padding: Theme.space-s;
     spacing: Theme.space-s;
+    ToolButton {
+        icon: @image-url("../icons/home.svg");
+        tooltip: root.t-home;
+        clicked => { root.go-home(); }
+    }
     ToolButton {
         icon: @image-url("../icons/file-plus.svg");
         tooltip: root.t-new;

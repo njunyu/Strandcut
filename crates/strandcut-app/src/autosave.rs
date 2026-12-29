@@ -358,6 +358,32 @@ enum LockState {
     Live,
 }
 
+/// `try_lock` with a bounded retry (10 x 5ms). flock locks
+/// are duplicated across fork: a child process spawned by
+/// another thread (ffmpeg extraction) briefly holds a
+/// duplicate of every lock fd until exec closes it
+/// (CLOEXEC), so a just-released journal lock can look live
+/// for a few milliseconds. Retrying distinguishes that
+/// transient duplicate from a genuinely live owner, which
+/// is still holding the lock after the retry window. This
+/// was the root cause of the intermittent
+/// `untitled_autosave_and_recovery_offer` test failure
+/// (~1 in 10 parallel runs) and could equally suppress a
+/// recovery offer or fail a lock claim in the app when a
+/// probe raced an ffmpeg spawn.
+fn try_lock_briefly(file: &File) -> Result<(), std::fs::TryLockError> {
+    let mut attempt = 0;
+    loop {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if attempt < 9 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn lock_state(dir: &Path) -> LockState {
     let file = match std::fs::OpenOptions::new()
         .read(true)
@@ -368,7 +394,7 @@ fn lock_state(dir: &Path) -> LockState {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return LockState::Absent,
         Err(_) => return LockState::Live,
     };
-    match file.try_lock() {
+    match try_lock_briefly(&file) {
         Ok(()) => {
             let _ = file.unlock();
             LockState::Dead
@@ -418,7 +444,7 @@ pub fn acquire_session_lock(dir: &Path) -> Result<File, String> {
         .truncate(false)
         .open(dir.join(JOURNAL_LOCK_NAME))
         .map_err(|e| e.to_string())?;
-    match file.try_lock() {
+    match try_lock_briefly(&file) {
         Ok(()) => {
             let _ = file.set_len(0);
             let _ = writeln!(file, "pid={}", std::process::id());

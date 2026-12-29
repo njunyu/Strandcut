@@ -175,3 +175,18 @@ export struct ShortcutRowView {
     capturing: bool,
     overridden: bool,
 }
+
+// One recent-project card on the home page (home plan §4).
+// meta-label is preformatted in Rust (relative time ·
+// resolution); duration-label is the cover corner badge.
+// missing = project file not found: card greys out and
+// offers removal instead of opening. path feeds the tooltip.
+export struct ProjectCardView {
+    name: string,
+    path: string,
+    meta-label: string,
+    duration-label: string,
+    image: image,
+    has-image: bool,
+    missing: bool,
+}

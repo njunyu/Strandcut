@@ -12,7 +12,7 @@ docs/filmcraft-study.md、docs/filmcraft-adaptation.md）。
 改名，持久化键位以它为键）、双语标签/描述、菜单分类
 （双语）、默认快捷键 + 可选别名、启用条件
 （`Requirement`）与双语禁用原因、对应的 MCP 工具名、
-是否可由 GUI 键盘分发/改绑。当前 83 条命令（批次5 新增三点编辑/源监视器/工具/轨道锁 21 条），其中
+是否可由 GUI 键盘分发/改绑。当前 84 条命令（批次5 新增三点编辑/源监视器/工具/轨道锁 21 条，首页批次2 新增 file.home），其中
 GUI 可绑定的在设置页列出。
 
 消费方（同源，不再各写一份）：
@@ -34,8 +34,9 @@ GUI 可绑定的在设置页列出。
 各界面自动获得标签/快捷键/描述。
 
 默认快捷键在原有基础上新增：Ctrl+N/O/I/E（新建/打开/
-导入/导出）、Ctrl+,（设置）、Ctrl+=/Ctrl+-/Ctrl+0
-（时间线缩放/Fit）、Ctrl+1..6（工作区切换）；原有
+导入/导出）、Ctrl+,（设置）、Ctrl+=/Ctrl+-（时间线
+缩放）、Shift+Z（Fit；Ctrl+0 已让给 file.home 返回
+首页）、Ctrl+1..6（工作区切换）；原有
 Space/S/Delete/Shift+Delete/Ctrl+Z/Y/S、J/K/L、Q/W、
 ,/.、M/Shift+M/Ctrl+Shift+M、Home/End、Esc 不变；
 批次5 新增 I/O（源入/出点）、Shift+I/O（节目入/出点）、

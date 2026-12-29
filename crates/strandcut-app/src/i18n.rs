@@ -416,6 +416,19 @@ string_table! {
     // Toolbar / transport
     New => "New", "新建";
     Open => "Open…", "打开…";
+    // Home page (recent projects)
+    HomeWelcome => "Welcome back", "欢迎回来";
+    HomeNewProject => "New project", "新建项目";
+    HomeOpenProject => "Open project…", "打开项目…";
+    HomeDocs => "Documentation", "文档";
+    HomeGitHub => "GitHub", "GitHub 仓库";
+    HomeReportIssue => "Report an issue", "报告问题";
+    HomeEmpty => "No recent projects yet. Create a new project or open an existing one to get started.",
+        "暂无最近项目，新建或打开一个项目开始剪辑。";
+    HomeMissing => "File missing", "文件不存在";
+    HomeRemove => "Remove from list", "从列表移除";
+    HomeOpenFailed => "Could not open {0}: {1}", "无法打开 {0}：{1}";
+    HomeLinkFailed => "Could not open link: {0}", "无法打开链接：{0}";
     ImportMedia => "Import media…", "导入素材…";
     Save => "Save", "保存";
     AddTitle => "Add title", "添加标题";
@@ -747,6 +760,7 @@ string_table! {
     // Native dialogs
     UnsavedTitle => "Unsaved changes", "未保存的更改";
     UnsavedDesc => "Save changes before closing?", "关闭前保存更改吗？";
+    UnsavedDescContinue => "Save changes before continuing?", "继续前保存更改吗？";
     DialogOpenProject => "Open Strandcut project", "打开 Strandcut 项目";
     DialogImport => "Import media", "导入素材";
     DialogExport => "Export MP4", "导出 MP4";

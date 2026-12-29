@@ -42,6 +42,17 @@ use crate::scheduler::CancelToken;
 /// wide; 160px stays sharp on HiDPI and at the next zoom tier
 /// without re-extraction.
 pub const THUMB_WIDTH_PX: u32 = 160;
+/// Extracted home-page project-cover width in pixels. Cards
+/// are ~270px wide, so 480px stays sharp on HiDPI. Covers
+/// live in the same disk cache as timeline thumbnails under
+/// a `cover-` file-name prefix (see [`ThumbKey::cover`]) and
+/// share its prune cap. Unlike timeline thumbnails, a cover
+/// may be extracted directly from a >1080p original: it is a
+/// single `-ss` seek frame per project card, not a background
+/// batch, and the home page has no session to know proxy
+/// readiness (home plan §3, documented exception to the
+/// proxy rule above).
+pub const COVER_WIDTH_PX: u32 = 480;
 /// Target on-screen slot width the interval tiers aim for.
 pub const THUMB_SLOT_TARGET_PX: f32 = 72.0;
 /// Disk-cache cap for thumbnails (mtime-LRU pruned).
@@ -100,11 +111,16 @@ pub fn thumb_source_decision(
 
 /// Cache identity of one thumbnail: fingerprinted source file +
 /// source time (ms, on the interval grid) + extracted width.
+/// `cover` distinguishes home-page project covers (480px,
+/// `cover-` prefix) from timeline thumbnails (160px, `thumb-`
+/// prefix) so the two never collide in the shared disk cache
+/// even at the same source time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThumbKey {
     pub fingerprint: SourceFingerprint,
     pub source_ms: i64,
     pub width_px: u32,
+    pub cover: bool,
 }
 
 impl ThumbKey {
@@ -113,6 +129,18 @@ impl ThumbKey {
             fingerprint,
             source_ms: (source_time_secs.max(0.0) * 1000.0).round() as i64,
             width_px: THUMB_WIDTH_PX,
+            cover: false,
+        }
+    }
+
+    /// Home-page project cover key: [`COVER_WIDTH_PX`] wide,
+    /// `cover-` cache prefix.
+    pub fn cover(fingerprint: SourceFingerprint, source_time_secs: f64) -> Self {
+        ThumbKey {
+            fingerprint,
+            source_ms: (source_time_secs.max(0.0) * 1000.0).round() as i64,
+            width_px: COVER_WIDTH_PX,
+            cover: true,
         }
     }
 
@@ -122,8 +150,11 @@ impl ThumbKey {
 
     pub fn file_name(&self) -> String {
         format!(
-            "thumb-{:016x}-{}-{}.jpg",
-            self.fingerprint.0, self.source_ms, self.width_px
+            "{}-{:016x}-{}-{}.jpg",
+            if self.cover { "cover" } else { "thumb" },
+            self.fingerprint.0,
+            self.source_ms,
+            self.width_px
         )
     }
 
@@ -320,10 +351,16 @@ pub fn cached_thumbnail(dir: &Path, key: ThumbKey) -> Option<PathBuf> {
 }
 
 /// Prune the thumbnail disk cache to `cap_bytes` (mtime LRU).
+/// Covers (`cover-*.jpg`) share the directory and the cap, so
+/// they are pruned by the same rule — otherwise they would
+/// never be reclaimed.
 pub fn prune_thumb_cache(dir: &Path, cap_bytes: u64) -> u64 {
     prune_named_cache(dir, cap_bytes, &[], |path| {
         path.file_name()
-            .map(|n| n.to_string_lossy().starts_with("thumb-"))
+            .map(|n| {
+                let name = n.to_string_lossy();
+                name.starts_with("thumb-") || name.starts_with("cover-")
+            })
             .unwrap_or(false)
             && path.extension().map(|e| e == "jpg").unwrap_or(false)
     })
@@ -451,6 +488,58 @@ mod tests {
         );
         assert!(joined.contains("scale=min(160"), "{joined}");
         assert!(joined.ends_with("/tmp/t.jpg"), "{joined}");
+    }
+
+    #[test]
+    fn cover_key_is_480px_with_cover_prefix() {
+        let cover = ThumbKey::cover(SourceFingerprint(0xabc), 3.5);
+        assert!(cover.cover);
+        assert_eq!(cover.width_px, COVER_WIDTH_PX);
+        assert_eq!(COVER_WIDTH_PX, 480);
+        assert_eq!(cover.file_name(), "cover-0000000000000abc-3500-480.jpg");
+        // Same source + time as a timeline thumb: distinct
+        // identity and file name, no cache collision.
+        let thumb = ThumbKey::new(SourceFingerprint(0xabc), 3.5);
+        assert_ne!(cover, thumb);
+        assert_ne!(cover.file_name(), thumb.file_name());
+        // Cover extraction args carry the cover width.
+        let args = build_thumb_args(
+            Path::new("/m/a.mp4"),
+            3.5,
+            cover.width_px,
+            Path::new("/tmp/c.jpg"),
+        );
+        assert!(args.join(" ").contains("scale=min(480"), "{args:?}");
+    }
+
+    #[test]
+    fn prune_reclaims_covers_and_thumbs_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "strandcut-cover-prune-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "thumb-0000000000000abc-1000-160.jpg",
+            "cover-0000000000000abc-3500-480.jpg",
+            "cover-notes.txt",
+            "thumb-diagram.png",
+            "keep.jpg",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert!(prune_thumb_cache(&dir, 0) > 0);
+        assert!(!dir.join("thumb-0000000000000abc-1000-160.jpg").exists());
+        assert!(!dir.join("cover-0000000000000abc-3500-480.jpg").exists());
+        // Non-JPEG and unprefixed files are not ours to delete.
+        assert!(dir.join("cover-notes.txt").exists());
+        assert!(dir.join("thumb-diagram.png").exists());
+        assert!(dir.join("keep.jpg").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn ffmpeg_available() -> bool {

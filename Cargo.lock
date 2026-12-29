@@ -4708,6 +4708,8 @@ dependencies = [
  "cpal",
  "raw-window-handle",
  "rfd",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "strandcut-ai",

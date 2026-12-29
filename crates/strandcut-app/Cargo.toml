@@ -21,6 +21,10 @@ path = "src/main.rs"
 libav = ["strandcut-media/libav", "strandcut-export/libav", "dep:cpal"]
 
 [dependencies]
+# Recent-projects JSON (src/recent.rs); same workspace-pinned
+# versions core/media already use.
+serde.workspace = true
+serde_json.workspace = true
 strandcut-core.workspace = true
 strandcut-media.workspace = true
 strandcut-export.workspace = true

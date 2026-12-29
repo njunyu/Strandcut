@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod layout;
 pub mod playback;
 pub mod preview;
+pub mod recent;
 pub mod scopes_worker;
 pub mod session;
 pub mod settings;

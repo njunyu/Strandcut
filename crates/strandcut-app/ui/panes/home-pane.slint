@@ -1,0 +1,348 @@
+// Home page (home plan §4): left rail with New / Open and
+// real external links at the bottom (documentation, GitHub,
+// issue tracker — opened in the system browser from Rust;
+// no placeholder links, no promo card), right side with
+// "welcome back" and the recent-project card grid. Cards
+// show cover (placeholder film icon until the background
+// extraction lands), duration badge, name, relative time +
+// resolution; missing files grey out and offer removal.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { IconButton } from "../components/widgets.slint";
+import { RecoveryBanner } from "recovery-banner.slint";
+import { ProjectCardView } from "../types.slint";
+
+// One external-link row in the left rail.
+component LinkRow inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: Theme.button-height;
+    border-radius: Theme.radius-m;
+    background: touch.has-hover ? Theme.bg-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    Text {
+        x: Theme.space-m;
+        width: parent.width - 2 * Theme.space-m;
+        height: 100%;
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One recent-project card. Fixed geometry: the cover slot
+// is identical before/after the image arrives, so cards
+// never reflow while covers stream in.
+component ProjectCard inherits Rectangle {
+    in property <ProjectCardView> card;
+    in property <string> t-missing;
+    in property <string> t-remove;
+    callback clicked();
+    callback remove();
+    width: 264px;
+    height: 202px;
+    border-radius: Theme.radius-l;
+    background: touch.has-hover && !root.card.missing
+        ? Theme.bg-hover : Theme.bg-panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    opacity: root.card.missing ? 0.55 : 1.0;
+    accessible-role: button;
+    accessible-label: root.card.name;
+    VerticalLayout {
+        padding: Theme.space-s;
+        spacing: Theme.space-s;
+        // Cover slot (16:9 of the card's inner width).
+        Rectangle {
+            height: 140px;
+            border-radius: Theme.radius-m;
+            background: Theme.thumb-placeholder;
+            clip: true;
+            if root.card.has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: root.card.image;
+                image-fit: cover;
+            }
+            if !root.card.has-image: Image {
+                width: 40px;
+                height: 40px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../icons/film.svg");
+                colorize: Theme.text-faint;
+            }
+            // Duration badge, bottom-right of the cover.
+            Rectangle {
+                x: parent.width - self.width - Theme.space-s;
+                y: parent.height - self.height - Theme.space-s;
+                width: duration-text.preferred-width + 12px;
+                height: 20px;
+                border-radius: Theme.radius-s;
+                background: Theme.badge-bg;
+                duration-text := Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.card.duration-label;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if root.card.missing: Rectangle {
+                x: Theme.space-s;
+                y: Theme.space-s;
+                width: missing-text.preferred-width + 12px;
+                height: 20px;
+                border-radius: Theme.radius-s;
+                background: Theme.badge-bg;
+                missing-text := Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.t-missing;
+                    color: Theme.error;
+                    font-size: Theme.font-caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.card.name;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            overflow: elide;
+        }
+        Text {
+            text: root.card.meta-label;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    // Remove-from-list button: always on missing cards,
+    // on hover otherwise. Sits above the card touch area,
+    // so it never triggers the open click.
+    if root.card.missing || touch.has-hover: Rectangle {
+        x: parent.width - self.width - Theme.space-s;
+        y: Theme.space-s;
+        width: 26px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        background: remove-touch.has-hover
+            ? Theme.bg-hover-strong : Theme.badge-bg;
+        accessible-role: button;
+        accessible-label: root.t-remove;
+        Image {
+            width: Theme.icon-m;
+            height: Theme.icon-m;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("../icons/x.svg");
+            colorize: Theme.text-primary;
+        }
+        remove-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.remove(); }
+        }
+        Tooltip {
+            Rectangle {
+                width: tip-text.preferred-width + 16px;
+                height: 26px;
+                background: Theme.tooltip-bg;
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: Theme.border;
+                tip-text := Text {
+                    x: 8px;
+                    text: root.t-remove;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if root.card.path != "": Tooltip {
+        Rectangle {
+            width: path-text.preferred-width + 16px;
+            height: 26px;
+            background: Theme.tooltip-bg;
+            border-radius: Theme.radius-s;
+            border-width: 1px;
+            border-color: Theme.border;
+            path-text := Text {
+                x: 8px;
+                text: root.card.path;
+                color: Theme.text-primary;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component HomePane inherits Rectangle {
+    background: Theme.bg-window;
+    in-out property <[ProjectCardView]> cards;
+    // Home status/error line (argv open failure, missing
+    // card click, link failure); empty hides it.
+    in-out property <string> home-status: "";
+    in-out property <bool> has-recovery: false;
+    in-out property <string> recovery-label: "";
+    in-out property <string> version-label: "";
+    in-out property <string> t-welcome;
+    in-out property <string> t-new-project;
+    in-out property <string> t-open-project;
+    in-out property <string> t-docs;
+    in-out property <string> t-github;
+    in-out property <string> t-report-issue;
+    in-out property <string> t-empty;
+    in-out property <string> t-missing;
+    in-out property <string> t-remove;
+    in-out property <string> t-recover-autosave;
+    in-out property <string> t-dismiss;
+    callback new-project();
+    callback open-project();
+    // 0 documentation, 1 GitHub, 2 report an issue.
+    callback open-link(int);
+    callback open-card(int);
+    callback remove-card(int);
+    callback recover-autosave();
+    callback dismiss-recovery();
+    property <int> columns: max(1,
+        floor((root.width - 264px - 48px + 16px) / 280px));
+
+    HorizontalLayout {
+        // Left rail.
+        Rectangle {
+            width: 264px;
+            background: Theme.bg-pane;
+            VerticalLayout {
+                padding: 20px;
+                spacing: Theme.space-m;
+                Text {
+                    text: "Strandcut";
+                    color: Theme.text-primary;
+                    font-size: 22px;
+                }
+                Rectangle { height: Theme.space-m; }
+                IconButton {
+                    icon: @image-url("../icons/file-plus.svg");
+                    label: root.t-new-project;
+                    primary: true;
+                    btn-width: 224px;
+                    clicked => { root.new-project(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/folder-open.svg");
+                    label: root.t-open-project;
+                    btn-width: 224px;
+                    clicked => { root.open-project(); }
+                }
+                Rectangle { vertical-stretch: 1; }
+                LinkRow {
+                    label: root.t-docs;
+                    clicked => { root.open-link(0); }
+                }
+                LinkRow {
+                    label: root.t-github;
+                    clicked => { root.open-link(1); }
+                }
+                LinkRow {
+                    label: root.t-report-issue;
+                    clicked => { root.open-link(2); }
+                }
+                if root.version-label != "": Text {
+                    text: "Strandcut " + root.version-label;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-caption;
+                }
+            }
+        }
+        // Right side: welcome + card grid.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 24px;
+            spacing: Theme.space-l;
+            if root.has-recovery: RecoveryBanner {
+                recovery-label <=> root.recovery-label;
+                t-recover-autosave <=> root.t-recover-autosave;
+                t-dismiss <=> root.t-dismiss;
+                recover-autosave => { root.recover-autosave(); }
+                dismiss-recovery => { root.dismiss-recovery(); }
+            }
+            Text {
+                text: root.t-welcome;
+                color: Theme.text-primary;
+                font-size: 24px;
+            }
+            if root.home-status != "": Text {
+                text: root.home-status;
+                color: Theme.error;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            if root.cards.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: Theme.space-l;
+                Text {
+                    text: root.t-empty;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-body;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: Theme.space-m;
+                    IconButton {
+                        icon: @image-url("../icons/file-plus.svg");
+                        label: root.t-new-project;
+                        primary: true;
+                        clicked => { root.new-project(); }
+                    }
+                    IconButton {
+                        icon: @image-url("../icons/folder-open.svg");
+                        label: root.t-open-project;
+                        clicked => { root.open-project(); }
+                    }
+                }
+            }
+            if root.cards.length > 0: ScrollView {
+                vertical-stretch: 1;
+                vertical-scrollbar-policy: always-off;
+                horizontal-scrollbar-policy: always-off;
+                // No FlowLayout in Slint 1.19: grid with the
+                // column count derived from the pane width
+                // (card 264 + 16 spacing; left rail 264 +
+                // right padding 48).
+                GridLayout {
+                    spacing: Theme.space-l;
+                    for card[index] in root.cards: ProjectCard {
+                        row: index / root.columns;
+                        col: mod(index, root.columns);
+                        card: card;
+                        t-missing: root.t-missing;
+                        t-remove: root.t-remove;
+                        clicked => { root.open-card(index); }
+                        remove => { root.remove-card(index); }
+                    }
+                }
+            }
+        }
+    }
+}

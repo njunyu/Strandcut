@@ -20,7 +20,7 @@
 | Alt（拖动时） | 临时禁用吸附 |
 | Ctrl+N/O/I/E | 新建/打开/导入/导出 |
 | Ctrl+1..6 | 切换工作区 |
-| Ctrl+= / Ctrl+- / Ctrl+0 | 时间线缩放 / Fit |
+| Ctrl+= / Ctrl+- / Shift+Z | 时间线缩放 / Fit；Ctrl+0 返回首页 |
 | I / O | 源入/出点（Shift+I/O 节目入/出点） |
 | F9 / F10 | 插入 / 覆盖编辑 |
 | ; / ' | Lift / Extract |

@@ -225,6 +225,20 @@ pub const COMMANDS: &[CommandMeta] = &[
         description_zh: "保存当前工程。",
     },
     CommandMeta {
+        id: "file.home",
+        label_en: "Back to home",
+        label_zh: "返回首页",
+        category_en: "File",
+        category_zh: "文件",
+        default_shortcut: Some("Ctrl+0"),
+        also_shortcut: None,
+        requirement: Requirement::Always,
+        mcp_tool: None,
+        bindable: true,
+        description_en: "Return to the home page with recent projects (asks about unsaved changes first).",
+        description_zh: "返回显示最近项目的首页（有未保存更改时先确认）。",
+    },
+    CommandMeta {
         id: "file.import_media",
         label_en: "Import media",
         label_zh: "导入素材",
@@ -1014,7 +1028,9 @@ pub const COMMANDS: &[CommandMeta] = &[
         label_zh: "适应时间线宽度",
         category_en: "View",
         category_zh: "视图",
-        default_shortcut: Some("Ctrl+0"),
+        // Was Ctrl+0 until the home page took it for
+        // file.home; Shift+Z is Premiere's fit shortcut.
+        default_shortcut: Some("Shift+Z"),
         also_shortcut: None,
         requirement: Requirement::Always,
         mcp_tool: None,

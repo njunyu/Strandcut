@@ -47,6 +47,7 @@ use strandcut_app::playback::Shuttle;
 #[cfg(feature = "libav")]
 use strandcut_app::player::Player;
 use strandcut_app::preview::{FrameCache, FrameKey, ScrubDebouncer};
+use strandcut_app::recent::{self, RecentEntry};
 use strandcut_app::scopes_worker::ScopesWorker;
 use strandcut_app::session::{
     db_to_gain, display_track_order, ensure_mp4_extension, ensure_project_extension,
@@ -68,7 +69,7 @@ use strandcut_media::decode::RgbaFrame;
 use strandcut_media::peaks::{PeakData, PEAK_BUCKET_SECS, PEAK_MEMORY_CACHE_BYTES};
 use strandcut_media::proxy::{ProxyManager, ProxyState, SourceFingerprint};
 use strandcut_media::scheduler::{ByteLruCache, Priority};
-use strandcut_media::thumbs::{ThumbKey, ThumbSource, THUMB_MEMORY_CACHE_BYTES};
+use strandcut_media::thumbs::{ThumbKey, ThumbSource, COVER_WIDTH_PX, THUMB_MEMORY_CACHE_BYTES};
 
 /// Title color presets offered in the editor row (index = ComboBox).
 const TITLE_COLORS: [&str; 5] = ["#FFFFFF", "#FFCC00", "#000000", "#FF4444", "#33CCFF"];
@@ -142,6 +143,16 @@ struct ClipDrag {
 
 struct AppState {
     session: Session,
+    /// Top-level page: 0 = home (recent projects), 1 = editor.
+    /// On the home page `session` is an empty placeholder
+    /// (home plan §5.4): editor callbacks are unreachable
+    /// there (UI tree absent + keyboard page gate), and the
+    /// placeholder probes the untitled crash journal so the
+    /// home page can offer recovery.
+    page: i32,
+    /// Recent-project entries backing the home cards,
+    /// reloaded from disk whenever the home page is entered.
+    home_entries: Vec<RecentEntry>,
     /// UI language preference + resolved language (i18n.rs).
     lang_pref: LangPref,
     lang: Lang,
@@ -365,12 +376,23 @@ fn main() -> Result<(), slint::PlatformError> {
         3 => strandcut_core::diag::LogLevel::Debug,
         _ => strandcut_core::diag::LogLevel::Info,
     });
-    // Optional argv[1]: project file to open (Windows file
-    // association will pass the double-clicked .strandcut.json here).
-    let mut initial_session = match std::env::args().nth(1) {
-        Some(path) => Session::open(std::path::Path::new(&path))
-            .unwrap_or_else(|_| Session::new_project(i18n::tr(lang, Key::Untitled))),
-        None => Session::new_project(i18n::tr(lang, Key::Untitled)),
+    // Startup page (home plan §5.1): no argv -> home page
+    // with an empty placeholder session; argv[1] project
+    // (Windows file association passes the double-clicked
+    // .strandcut.json) -> straight into the editor; an argv
+    // open failure lands on the home page with the error in
+    // its status line instead of silently opening an empty
+    // project (the old behaviour).
+    let (mut initial_session, initial_page, startup_error) = match std::env::args().nth(1) {
+        Some(path) => match Session::open(std::path::Path::new(&path)) {
+            Ok(session) => (session, 1, None),
+            Err(message) => (
+                Session::new_project(i18n::tr(lang, Key::Untitled)),
+                0,
+                Some((path, message)),
+            ),
+        },
+        None => (Session::new_project(i18n::tr(lang, Key::Untitled)), 0, None),
     };
     initial_session.set_autosave_config(
         prefs.autosave_interval_secs.max(1) as u64,
@@ -394,6 +416,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let foreground_gate = timeline_media.gate();
     let state: Shared = Rc::new(RefCell::new(AppState {
         session: initial_session,
+        page: initial_page,
+        home_entries: load_home_entries(),
         lang_pref,
         lang,
         px_per_sec: geometry::DEFAULT_PX_PER_SEC,
@@ -523,14 +547,29 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    request_proxies(&mut state.borrow_mut());
+    window.set_page(initial_page);
+    if initial_page == 1 {
+        // File-association open counts as an open for the
+        // recent list, like Open / card clicks.
+        record_recent_for_session(&mut state.borrow_mut());
+        request_proxies(&mut state.borrow_mut());
+        update_preview(&window, &mut state.borrow_mut());
+    }
     refresh(&window, &mut state.borrow_mut());
-    update_preview(&window, &mut state.borrow_mut());
     {
         let lang = state.borrow().lang;
-        if state.borrow().session.pending_recovery().is_some() {
+        if let Some((path, message)) = &startup_error {
+            window.set_home_status(
+                i18n::trf(
+                    lang,
+                    Key::HomeOpenFailed,
+                    &[path, &i18n::localize_error(lang, message)],
+                )
+                .into(),
+            );
+        } else if state.borrow().session.pending_recovery().is_some() {
             set_status(&window, i18n::tr(lang, Key::RecoveryHint));
-        } else {
+        } else if initial_page == 1 {
             set_status(&window, i18n::tr(lang, Key::Welcome));
         }
     }
@@ -716,6 +755,15 @@ fn tint_window_caption(_window: &MainWindow) -> bool {
 
 fn tick(window: &MainWindow, state: &Shared) {
     let mut st = state.borrow_mut();
+    if st.page == 0 {
+        // Home page: cover extractions stream in; no
+        // playback/preview/autosave against the placeholder.
+        poll_timeline_media(window, &mut st);
+        if !st.caption_tinted {
+            st.caption_tinted = tint_window_caption(window);
+        }
+        return;
+    }
     let now = Instant::now();
     let elapsed = now.duration_since(st.last_tick).as_secs_f64();
     st.last_tick = now;
@@ -1252,6 +1300,15 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_language_index(st.lang_pref.combo_index());
     window.set_t_new(t(Key::New));
     window.set_t_open(t(Key::Open));
+    window.set_t_home_welcome(t(Key::HomeWelcome));
+    window.set_t_home_new_project(t(Key::HomeNewProject));
+    window.set_t_home_open_project(t(Key::HomeOpenProject));
+    window.set_t_home_docs(t(Key::HomeDocs));
+    window.set_t_home_github(t(Key::HomeGitHub));
+    window.set_t_home_report_issue(t(Key::HomeReportIssue));
+    window.set_t_home_empty(t(Key::HomeEmpty));
+    window.set_t_home_missing(t(Key::HomeMissing));
+    window.set_t_home_remove(t(Key::HomeRemove));
     window.set_t_import_media(t(Key::ImportMedia));
     window.set_t_save(t(Key::Save));
     window.set_t_add_title(t(Key::AddTitle));
@@ -1576,6 +1633,7 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
     window.set_t_new(tip("file.new"));
     window.set_t_open(tip("file.open"));
     window.set_t_save(tip("file.save"));
+    window.set_t_home(tip("file.home"));
     window.set_t_import_media_tip(tip("file.import_media"));
     window.set_t_import_media(
         registry_command("file.import_media")
@@ -2115,7 +2173,12 @@ fn poll_timeline_media(window: &MainWindow, st: &mut AppState) {
             }
             TimelineMediaEvent::ThumbFailed { key, message } => {
                 st.thumb_failed.insert(key);
-                if st.timeline_media_notified.insert(key.fingerprint) {
+                // Cover failures keep the placeholder card
+                // without an error (missing media is expected
+                // for stale entries); timeline thumbs report.
+                if key.width_px != COVER_WIDTH_PX
+                    && st.timeline_media_notified.insert(key.fingerprint)
+                {
                     set_status(
                         window,
                         i18n::trf(
@@ -2161,6 +2224,14 @@ fn poll_timeline_media(window: &MainWindow, st: &mut AppState) {
 /// Clips outside the visible window are culled (not sent to the
 /// view); a clip being dragged renders at its preview placement.
 fn refresh(window: &MainWindow, st: &mut AppState) {
+    // Home page: the editor tree does not exist; refreshing
+    // means rebuilding the recent-project cards. This also
+    // keeps refresh's cancel_except from cancelling queued
+    // cover extractions.
+    if st.page == 0 {
+        refresh_home(window, st, false);
+        return;
+    }
     clamp_scroll(st);
     let offset = st.scroll_offset_secs;
     let viewport = geometry::viewport_secs(st.viewport_width_px, st.px_per_sec);
@@ -2704,15 +2775,7 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     );
     refresh_command_tooltips(window, st);
     // Crash-recovery banner.
-    match session.pending_recovery() {
-        Some(path) => {
-            window.set_has_recovery(true);
-            window.set_recovery_label(
-                i18n::trf(st.lang, Key::RecoveryFound, &[&path.display().to_string()]).into(),
-            );
-        }
-        None => window.set_has_recovery(false),
-    }
+    push_recovery_banner(window, st);
     // Title/subtitle editor row follows the selection.
     match session.selected_clip() {
         Some((_, clip)) if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle => {
@@ -3917,6 +3980,307 @@ fn jump_to_marker(window: &MainWindow, st: &mut AppState, next: bool) {
     );
 }
 
+/// Real external targets for the home left rail (home plan
+/// §4): documentation (repo README), the GitHub repo, and
+/// its issue tracker. No placeholder links.
+const HOME_LINKS: [&str; 3] = [
+    "https://github.com/njunyu/Strandcut#readme",
+    "https://github.com/njunyu/Strandcut",
+    "https://github.com/njunyu/Strandcut/issues",
+];
+
+/// System-browser opener command per OS (pure, unit-tested;
+/// no extra dependency for three fixed URLs). Windows uses
+/// rundll32 so no console window flashes from the GUI
+/// subsystem binary.
+fn open_url_command(url: &str, os: &str) -> (String, Vec<String>) {
+    match os {
+        "windows" => (
+            "rundll32".to_string(),
+            vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()],
+        ),
+        "macos" => ("open".to_string(), vec![url.to_string()]),
+        _ => ("xdg-open".to_string(), vec![url.to_string()]),
+    }
+}
+
+fn open_url(url: &str) -> Result<(), String> {
+    let (program, args) = open_url_command(url, std::env::consts::OS);
+    std::process::Command::new(&program)
+        .args(&args)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("{program}: {e}"))
+}
+
+/// Commands allowed from the keyboard on the home page;
+/// everything else is editor-only and must not fire against
+/// the placeholder session (home plan §5.4).
+fn home_command_allowed(id: &str) -> bool {
+    matches!(id, "file.new" | "file.open")
+}
+
+/// Unsaved-changes gate shared by New / Open / card click /
+/// Back-to-home (and the same Save/Discard/Cancel pattern as
+/// window close): true when the caller may replace or leave
+/// the session. Choosing Save runs the normal save flow
+/// (Save-As dialog included); a cancelled/failed save keeps
+/// the session and returns false.
+fn confirm_discard_dirty(window: &MainWindow, st: &mut AppState) -> bool {
+    if !st.session.is_dirty() {
+        return true;
+    }
+    let choice = rfd::MessageDialog::new()
+        .set_title(i18n::tr(st.lang, Key::UnsavedTitle))
+        .set_description(i18n::tr(st.lang, Key::UnsavedDescContinue))
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    match choice {
+        rfd::MessageDialogResult::Yes => {
+            save(window, st);
+            !st.session.is_dirty()
+        }
+        rfd::MessageDialogResult::No => true,
+        _ => false,
+    }
+}
+
+/// QA/screenshot hook (like STRANDCUT_SELECT_FIRST_CLIP):
+/// STRANDCUT_HOME_FIXTURE=<path> loads the home cards from
+/// that recent-projects.json instead of the user's config,
+/// so visual regression renders a fixed card grid
+/// (scripts/visual-regression.sh). While set, recording and
+/// removing recent entries are disabled — a fixture run must
+/// never touch the real list. Unset/empty = normal behaviour.
+fn home_fixture_path() -> Option<PathBuf> {
+    std::env::var_os("STRANDCUT_HOME_FIXTURE")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+/// Home card entries: the fixture file when the QA hook is
+/// set, else the user's recent list.
+fn load_home_entries() -> Vec<RecentEntry> {
+    match home_fixture_path() {
+        Some(path) => recent::load_recent_from(&path).entries().to_vec(),
+        None => recent::load_recent().entries().to_vec(),
+    }
+}
+
+/// Record the current session's project in the recent list
+/// (open / save / save-as success). Best-effort: a failed
+/// recent write is logged, never blocks editing or clobbers
+/// the status line. Unsaved projects have no path and are
+/// not recorded.
+fn record_recent_for_session(st: &mut AppState) {
+    if home_fixture_path().is_some() {
+        return;
+    }
+    let Some(path) = st.session.project_path.clone() else {
+        return;
+    };
+    let Some(recent_path) = recent::recent_projects_path() else {
+        return;
+    };
+    let entry = recent::entry_from_project(&path, st.session.project(), recent::now_unix());
+    match recent::record_recent_at(&recent_path, entry, cfg!(windows)) {
+        Ok(list) => st.home_entries = list.entries().to_vec(),
+        Err(message) => {
+            strandcut_core::diag::log(strandcut_core::diag::LogLevel::Warn, "recent", &message)
+        }
+    }
+}
+
+/// Push the crash-recovery offer into the window (editor
+/// banner and home banner share the properties).
+fn push_recovery_banner(window: &MainWindow, st: &AppState) {
+    match st.session.pending_recovery() {
+        Some(path) => {
+            window.set_has_recovery(true);
+            window.set_recovery_label(
+                i18n::trf(st.lang, Key::RecoveryFound, &[&path.display().to_string()]).into(),
+            );
+        }
+        None => window.set_has_recovery(false),
+    }
+}
+
+/// Rebuild the home cards from `st.home_entries` (reloading
+/// them from disk first when `reload`), requesting cover
+/// extractions for entries whose cover is not cached yet.
+/// Covers ride the timeline-media queue as Thumb jobs with a
+/// `ThumbKey::cover` (480px, cover- cache prefix; direct
+/// one-frame extraction from the original even for >1080p
+/// sources — the documented home-plan §3 exception, since
+/// the home page has no proxy state). Missing media or a
+/// failed extraction leaves the placeholder, never an error.
+fn refresh_home(window: &MainWindow, st: &mut AppState, reload: bool) {
+    if reload {
+        st.home_entries = load_home_entries();
+        // Retry covers that failed last time (e.g. ffmpeg was
+        // briefly unavailable); within one home visit a failed
+        // cover stays a placeholder instead of re-queueing on
+        // every refresh.
+        st.thumb_failed.retain(|key| key.width_px != COVER_WIDTH_PX);
+    }
+    let now = recent::now_unix();
+    let entries = st.home_entries.clone();
+    let mut cards = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        let relative = recent::format_relative_time(now, entry.last_opened_unix, st.lang);
+        let meta_label = if entry.canvas_width > 0 && entry.canvas_height > 0 {
+            format!(
+                "{relative} · {}×{}",
+                entry.canvas_width, entry.canvas_height
+            )
+        } else {
+            relative
+        };
+        let mut image: Option<slint::Image> = None;
+        if let Some(cover) = &entry.cover {
+            let media_path = PathBuf::from(&cover.media_path);
+            if let Some(fingerprint) = fingerprint_cached(&mut st.fingerprint_cache, &media_path) {
+                let key = ThumbKey::cover(fingerprint, cover.source_time_secs);
+                image = st.thumb_images.get(&key).cloned();
+                if image.is_none() {
+                    let path = st.thumb_paths.get(&key).cloned().or_else(|| {
+                        strandcut_media::thumbs::cached_thumbnail(
+                            st.timeline_media.thumb_dir(),
+                            key,
+                        )
+                    });
+                    if let Some(path) = path {
+                        if let Ok(loaded) = slint::Image::load_from_path(&path) {
+                            st.thumb_paths.insert(key, path);
+                            st.thumb_images
+                                .insert(key, loaded.clone(), key.est_decoded_bytes());
+                            image = Some(loaded);
+                        }
+                    }
+                }
+                if image.is_none() && !st.thumb_failed.contains(&key) {
+                    st.timeline_media.request_thumb(key, media_path);
+                }
+            }
+        }
+        cards.push(ProjectCardView {
+            name: project_display_name(st.lang, &entry.name).into(),
+            path: entry.path.clone().into(),
+            meta_label: meta_label.into(),
+            duration_label: geometry::format_clock(entry.duration_secs).into(),
+            has_image: image.is_some(),
+            image: image.unwrap_or_default(),
+            missing: recent::entry_file_missing(entry),
+        });
+    }
+    window.set_project_cards(ModelRc::new(VecModel::from(cards)));
+    push_recovery_banner(window, st);
+    // Home title is just the brand (no project open).
+    window.set_window_title("Strandcut".into());
+}
+
+/// Switch to the home page: editor overlays close, entries
+/// reload, covers (re)request.
+fn enter_home(window: &MainWindow, st: &mut AppState) {
+    stop_playback(window, st);
+    st.page = 0;
+    window.set_page(0);
+    window.set_settings_visible(false);
+    window.set_canvas_panel_visible(false);
+    window.set_export_panel_visible(false);
+    window.set_ai_panel_visible(false);
+    window.set_ai_tool_panel_visible(false);
+    window.set_marker_panel_visible(false);
+    window.set_history_panel_visible(false);
+    // The title LineEdit is destroyed with the editor tree;
+    // its editing flag must not stay stuck and block keys.
+    window.set_title_editing(false);
+    refresh_home(window, st, true);
+}
+
+/// Switch to the editor page and re-push all models (the
+/// editor UI tree is recreated by the page condition).
+fn enter_editor(window: &MainWindow, st: &mut AppState) {
+    st.page = 1;
+    window.set_page(1);
+    window.set_home_status("".into());
+    after_edit(window, st);
+}
+
+/// Open `path` as the current session and enter the editor
+/// (shared by Open dialog, home card click; argv startup
+/// opens before the state exists). On failure the current
+/// session and page are untouched and the error is returned
+/// for the caller to surface (status bar / home status).
+fn open_path(window: &MainWindow, st: &mut AppState, path: &Path) -> Result<(), String> {
+    let mut session = Session::open(path)?;
+    // Old session shuts down cleanly first; if it owned this
+    // project's journal slot, the new session re-probes
+    // after the release.
+    st.session.shutdown_clean();
+    session.refresh_recovery();
+    let (interval, versions) = autosave_config_of(st);
+    session.set_autosave_config(interval, versions);
+    st.session = session;
+    reset_view(st);
+    st.playing = false;
+    st.shown_frame = None;
+    window.set_playing(false);
+    let has_recovery = st.session.pending_recovery().is_some();
+    record_recent_for_session(st);
+    request_proxies(st);
+    enter_editor(window, st);
+    if has_recovery {
+        set_status(window, i18n::tr(st.lang, Key::OpenedRecovery));
+    } else {
+        set_status(
+            window,
+            i18n::trf(st.lang, Key::Opened, &[&path.display().to_string()]),
+        );
+    }
+    Ok(())
+}
+
+/// Create a fresh empty project and enter the editor
+/// (caller runs the dirty confirmation first).
+fn new_project(window: &MainWindow, st: &mut AppState) {
+    // Replacing the session discards its unsaved work: clean
+    // its journal slot first (an undecided recovery offer is
+    // preserved as pending).
+    st.session.shutdown_clean();
+    st.session = Session::new_project(i18n::tr(st.lang, Key::Untitled));
+    let (interval, versions) = autosave_config_of(st);
+    st.session.set_autosave_config(interval, versions);
+    reset_view(st);
+    st.playing = false;
+    st.shown_frame = None;
+    window.set_playing(false);
+    enter_editor(window, st);
+    set_status(window, i18n::tr(st.lang, Key::NewProject));
+}
+
+/// Back to the home page (title-bar button / file.home):
+/// dirty confirmation first, then the session is released
+/// to the empty placeholder (which probes the untitled
+/// journal, so a pending recovery offer surfaces on home).
+fn go_home(window: &MainWindow, st: &mut AppState) {
+    if st.page == 0 {
+        return;
+    }
+    if !confirm_discard_dirty(window, st) {
+        return;
+    }
+    st.session.shutdown_clean();
+    st.session = Session::new_project(i18n::tr(st.lang, Key::Untitled));
+    let (interval, versions) = autosave_config_of(st);
+    st.session.set_autosave_config(interval, versions);
+    reset_view(st);
+    st.playing = false;
+    st.shown_frame = None;
+    window.set_playing(false);
+    enter_home(window, st);
+}
+
 fn wire_callbacks(window: &MainWindow, state: &Shared) {
     {
         let weak = window.as_weak();
@@ -3962,19 +4326,9 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     }
 
     on!(on_new_project, |window: &MainWindow, st: &mut AppState| {
-        // Replacing the session discards its unsaved work:
-        // clean its journal slot first (an undecided recovery
-        // offer is preserved as pending).
-        st.session.shutdown_clean();
-        st.session = Session::new_project(i18n::tr(st.lang, Key::Untitled));
-        let (interval, versions) = autosave_config_of(st);
-        st.session.set_autosave_config(interval, versions);
-        reset_view(st);
-        st.playing = false;
-        st.shown_frame = None;
-        window.set_playing(false);
-        after_edit(window, st);
-        set_status(window, i18n::tr(st.lang, Key::NewProject));
+        if confirm_discard_dirty(window, st) {
+            new_project(window, st);
+        }
     });
 
     on!(on_open_project, |window: &MainWindow, st: &mut AppState| {
@@ -3983,36 +4337,99 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             .add_filter(i18n::tr(st.lang, Key::FilterProject), &["json"])
             .pick_file();
         if let Some(path) = picked {
-            match Session::open(&path) {
-                Ok(mut session) => {
-                    // Old session shuts down cleanly first; if
-                    // it owned this project's journal slot, the
-                    // new session re-probes after the release.
-                    st.session.shutdown_clean();
-                    session.refresh_recovery();
-                    let (interval, versions) = autosave_config_of(st);
-                    session.set_autosave_config(interval, versions);
-                    st.session = session;
-                    reset_view(st);
-                    st.playing = false;
-                    st.shown_frame = None;
-                    window.set_playing(false);
-                    let has_recovery = st.session.pending_recovery().is_some();
-                    request_proxies(st);
-                    after_edit(window, st);
-                    if has_recovery {
-                        set_status(window, i18n::tr(st.lang, Key::OpenedRecovery));
-                    } else {
-                        set_status(
-                            window,
-                            i18n::trf(st.lang, Key::Opened, &[&path.display().to_string()]),
-                        );
-                    }
+            if !confirm_discard_dirty(window, st) {
+                return;
+            }
+            if let Err(message) = open_path(window, st, &path) {
+                let text = i18n::trf(
+                    st.lang,
+                    Key::HomeOpenFailed,
+                    &[
+                        &path.display().to_string(),
+                        &i18n::localize_error(st.lang, &message),
+                    ],
+                );
+                if st.page == 0 {
+                    window.set_home_status(text.into());
+                } else {
+                    set_status(window, text);
                 }
-                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
             }
         }
     });
+
+    on!(on_go_home, |window: &MainWindow, st: &mut AppState| {
+        go_home(window, st);
+    });
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_open_home_link(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let st = state.borrow();
+            let Some(url) = HOME_LINKS.get(index.max(0) as usize) else {
+                return;
+            };
+            if let Err(message) = open_url(url) {
+                window.set_home_status(i18n::trf(st.lang, Key::HomeLinkFailed, &[&message]).into());
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_open_card(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(entry) = st.home_entries.get(index.max(0) as usize).cloned() else {
+                return;
+            };
+            if !confirm_discard_dirty(&window, &mut st) {
+                return;
+            }
+            let path = PathBuf::from(&entry.path);
+            if let Err(message) = open_path(&window, &mut st, &path) {
+                // Missing/corrupt file: stay on home, say why;
+                // the card's remove button is the way out (the
+                // entry is never auto-deleted).
+                window.set_home_status(
+                    i18n::trf(
+                        st.lang,
+                        Key::HomeOpenFailed,
+                        &[&entry.path, &i18n::localize_error(st.lang, &message)],
+                    )
+                    .into(),
+                );
+                refresh_home(&window, &mut st, false);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_remove_card(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some(entry) = st.home_entries.get(index.max(0) as usize).cloned() else {
+                return;
+            };
+            // Fixture mode (STRANDCUT_HOME_FIXTURE) never
+            // writes the real recent list; the card just
+            // re-renders from the fixture on refresh.
+            if home_fixture_path().is_none() {
+                if let Some(recent_path) = recent::recent_projects_path() {
+                    match recent::remove_recent_at(&recent_path, &entry.path, cfg!(windows)) {
+                        Ok(_) => window.set_home_status("".into()),
+                        Err(message) => window.set_home_status(message.into()),
+                    }
+                }
+            }
+            refresh_home(&window, &mut st, true);
+        });
+    }
 
     on!(on_save_project, |window: &MainWindow, st: &mut AppState| {
         save(window, st);
@@ -5896,7 +6313,9 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                     st.shown_frame = None;
                     reset_view(st);
                     request_proxies(st);
-                    after_edit(window, st);
+                    // From the home banner this also switches
+                    // to the editor page.
+                    enter_editor(window, st);
                     set_status(window, i18n::tr(st.lang, Key::Recovered));
                 }
                 Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
@@ -6549,6 +6968,11 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 let Some(meta) = st.keymap.lookup(&shortcut) else {
                     return false;
                 };
+                // Home page: editor commands must not fire
+                // against the placeholder session.
+                if st.page == 0 && !home_command_allowed(meta.id) {
+                    return false;
+                }
                 if let Some(reason) = meta.disabled_reason(&command_context(&st)) {
                     set_status(&window, reason.text(ui_lang(st.lang)));
                     return true;
@@ -6572,6 +6996,7 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "file.new" => window.invoke_new_project(),
         "file.open" => window.invoke_open_project(),
         "file.save" => window.invoke_save_project(),
+        "file.home" => window.invoke_go_home(),
         "file.import_media" => window.invoke_import_media(),
         "file.export_video" => window.invoke_open_export_settings(),
         "file.canvas" => window.invoke_open_canvas_settings(),
@@ -7238,6 +7663,7 @@ fn save(window: &MainWindow, st: &mut AppState) {
     if st.session.project_path.is_some() {
         match st.session.save() {
             Ok(path) => {
+                record_recent_for_session(st);
                 refresh(window, st);
                 set_status(
                     window,
@@ -7257,6 +7683,7 @@ fn save(window: &MainWindow, st: &mut AppState) {
         let path = ensure_project_extension(&path);
         match st.session.save_as(&path) {
             Ok(()) => {
+                record_recent_for_session(st);
                 refresh(window, st);
                 set_status(
                     window,
@@ -7264,6 +7691,49 @@ fn save(window: &MainWindow, st: &mut AppState) {
                 );
             }
             Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn home_links_are_the_real_repo_targets() {
+        assert_eq!(HOME_LINKS.len(), 3);
+        for url in HOME_LINKS {
+            assert!(
+                url.starts_with("https://github.com/njunyu/Strandcut"),
+                "{url}"
+            );
+        }
+        assert!(HOME_LINKS[2].ends_with("/issues"));
+    }
+
+    #[test]
+    fn open_url_command_per_os() {
+        let (program, args) = open_url_command("https://example.com", "windows");
+        assert_eq!(program, "rundll32");
+        assert_eq!(args, ["url.dll,FileProtocolHandler", "https://example.com"]);
+        assert_eq!(open_url_command("u", "macos").0, "open");
+        assert_eq!(open_url_command("u", "linux").0, "xdg-open");
+        assert_eq!(open_url_command("u", "freebsd").0, "xdg-open");
+    }
+
+    #[test]
+    fn home_keyboard_gate_allows_only_new_and_open() {
+        assert!(home_command_allowed("file.new"));
+        assert!(home_command_allowed("file.open"));
+        for id in [
+            "file.home",
+            "file.save",
+            "file.export_video",
+            "app.settings",
+            "edit.undo",
+            "playback.play_pause",
+        ] {
+            assert!(!home_command_allowed(id), "{id}");
         }
     }
 }

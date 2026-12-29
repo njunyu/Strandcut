@@ -169,7 +169,10 @@ e2e 覆盖，hermetic 单测不可达）与 Windows/macOS cfg
 
 - 性能预算：[performance.md](performance.md) + `scripts/perf-bench.sh`
 - 视觉回归：`scripts/visual-regression.sh`（Xvfb 固定场景中英
-  截图 vs `docs/visual-baseline/`，容差 zh 0.5% / en 4% 像素（en 为跨机拉丁字体渲染差异实测 3.51%，空白/布局回归约 57% 仍可捕获））
+  截图 vs `docs/visual-baseline/`：编辑器 `{zh,en}.png` + 首页
+  `home-{zh,en}.png`（`STRANDCUT_HOME_FIXTURE` 注入假 recent），
+  容差统一 0.5% 像素；字体经 `STRANDCUT_FONT_FAMILY` 钉死消除
+  跨机拉丁字体漂移，黑帧有限重试吸收首帧延迟，详见脚本头注释）
 - 无障碍：[accessibility.md](accessibility.md)（对比度实测表、
   键盘清单、缺口分级）
 - 日志与诊断：结构化 JSON-lines 本地日志（轮转上限 1MB×3）、
