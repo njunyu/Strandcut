@@ -1710,10 +1710,40 @@ fn switch_workspace(window: &MainWindow, st: &mut AppState, index: usize) {
 /// untitled names follow the UI language; user names pass
 /// through.
 fn project_display_name(lang: Lang, stored: &str) -> String {
-    if stored == "Untitled" || stored == "未命名" {
+    if is_untitled_name(stored) {
         i18n::tr(lang, Key::Untitled).to_string()
     } else {
         stored.to_string()
+    }
+}
+
+fn is_untitled_name(stored: &str) -> bool {
+    stored == "Untitled" || stored == "未命名"
+}
+
+/// Native window title. An untitled, never-saved project shows
+/// just "Strandcut" (no "未命名 * —" redundancy, dirty or not);
+/// a named project shows "name — Strandcut" and a saved project
+/// its file name, each with the dirty `*` marker when dirty.
+fn window_title(
+    lang: Lang,
+    project_path: Option<&Path>,
+    project_name: &str,
+    dirty: bool,
+) -> String {
+    let dirty_mark = if dirty { " *" } else { "" };
+    match project_path {
+        Some(path) => format!(
+            "{}{dirty_mark} — Strandcut",
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        ),
+        None if is_untitled_name(project_name) => "Strandcut".to_string(),
+        None => format!(
+            "{}{dirty_mark} — Strandcut",
+            project_display_name(lang, project_name)
+        ),
     }
 }
 
@@ -2664,16 +2694,11 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
     // carry neither (top-bar fusion; the caption is tinted to
     // the window background on Windows).
     window.set_window_title(
-        format!(
-            "{}{} — Strandcut",
-            match &session.project_path {
-                Some(path) => path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string()),
-                None => project_display_name(st.lang, &session.project().name),
-            },
-            if session.is_dirty() { " *" } else { "" }
+        window_title(
+            st.lang,
+            session.project_path.as_deref(),
+            &session.project().name,
+            session.is_dirty(),
         )
         .into(),
     );
@@ -7240,5 +7265,44 @@ fn save(window: &MainWindow, st: &mut AppState) {
             }
             Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod window_title_tests {
+    use super::*;
+
+    #[test]
+    fn untitled_shows_only_brand() {
+        // No "未命名 * —" redundancy, clean or dirty, either UI
+        // language or stored untitled spelling.
+        for lang in [Lang::Zh, Lang::En] {
+            for name in ["未命名", "Untitled"] {
+                for dirty in [false, true] {
+                    assert_eq!(window_title(lang, None, name, dirty), "Strandcut");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn named_and_saved_keep_name_and_dirty_mark() {
+        assert_eq!(
+            window_title(Lang::Zh, None, "我的剪辑", false),
+            "我的剪辑 — Strandcut"
+        );
+        assert_eq!(
+            window_title(Lang::Zh, None, "我的剪辑", true),
+            "我的剪辑 * — Strandcut"
+        );
+        let path = Path::new("/tmp/demo.strandcut.json");
+        assert_eq!(
+            window_title(Lang::En, Some(path), "Untitled", false),
+            "demo.strandcut.json — Strandcut"
+        );
+        assert_eq!(
+            window_title(Lang::En, Some(path), "Untitled", true),
+            "demo.strandcut.json * — Strandcut"
+        );
     }
 }

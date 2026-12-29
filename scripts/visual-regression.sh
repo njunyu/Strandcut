@@ -20,6 +20,21 @@
 # locally by hiding the local Latin fonts: exactly 43853 px.
 # Pinning removes the drift instead of widening the tolerance.
 # (FONTCONFIG_FILE does not work: Slint/fontdb ignores it.)
+#
+# Black-frame retry (CI #71, 2026-12-29): zh intermittently
+# captured a fully black frame (shot_mean=(0,0,0),
+# nonblack=0.000, 64.13% differing) while en in the same run
+# matched 0.0000% — the app's first frame had not rendered yet
+# when the single fixed-delay screenshot was taken. shoot()
+# therefore checks each capture and re-grabs while it is black,
+# and relaunches the app if it exited early or stayed black.
+# Explicit limits: MAX_LAUNCHES=3 launches per language, each
+# with MAX_GRABS_PER_LAUNCH=4 grabs (initial grab after 4s,
+# then up to 3 re-grabs 2s apart) — ~36s worst case per
+# language. If the frame is still black at the limit, the
+# black shot is kept and the comparison fails as before — the
+# retry absorbs render/startup latency only; it does not widen
+# the 0.5% tolerance or mask a genuinely blank/broken GUI.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -33,8 +48,30 @@ mkdir -p docs/visual-baseline /tmp/strandcut-visual
 printf '{"format_version":1,"name":"visual-regression","media":[],"timelines":[{"id":1,"name":"Timeline 1","width":1920,"height":1080,"fps":30.0,"tracks":[{"id":2,"name":"Track 1","visible":true,"muted":false,"clips":[]}]}],"active_timeline_id":1,"next_id":3}' \
   > /tmp/strandcut-visual/scene.strandcut.json
 
-shoot() {
-  local lang="$1" lc="$2" out="$3"
+# A capture counts as black when <0.1% of sampled pixels have any
+# channel >16 (a rendered GUI measures nonblack ~0.64; the CI #71
+# black frame measured 0.000).
+is_black() {
+  python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+
+px = list(Image.open(sys.argv[1]).convert("RGB").getdata())
+sample = px[::101]
+nonblack = sum(1 for c in sample if max(c) > 16) / len(sample)
+sys.exit(0 if nonblack < 0.001 else 1)
+PY
+}
+
+# Explicit retry limits (see header): 3 launches per language,
+# 4 grabs per launch. Still black at the limit = shot kept,
+# comparison fails; nothing is masked.
+MAX_LAUNCHES=3
+MAX_GRABS_PER_LAUNCH=4
+# One launch: returns 0 on a non-black capture, 1 if the app
+# exited early or every grab stayed black.
+shoot_once() {
+  local lang="$1" lc="$2" out="$3" launch="$4"
   Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
   local xvfb_pid=$!
   sleep 1
@@ -43,13 +80,51 @@ shoot() {
     "$APP" /tmp/strandcut-visual/scene.strandcut.json >"/tmp/strandcut-visual/app-$lang.log" 2>&1 &
   local app_pid=$!
   sleep 4
-  if ! kill -0 "$app_pid" 2>/dev/null; then
-    echo "$lang: app exited early:" >&2; cat "/tmp/strandcut-visual/app-$lang.log" >&2
-  fi
-  ffmpeg -y -v error -f x11grab -video_size 1280x800 -i :99 -frames:v 1 "$out"
+  local ok=1 grab=1
+  while :; do
+    if ! kill -0 "$app_pid" 2>/dev/null; then
+      echo "$lang: app exited early (launch $launch/$MAX_LAUNCHES):" >&2
+      cat "/tmp/strandcut-visual/app-$lang.log" >&2
+      # Still capture whatever is on screen (black) so a stale
+      # shot from a previous language/launch is never compared.
+      ffmpeg -y -v error -f x11grab -video_size 1280x800 -i :99 -frames:v 1 "$out" || true
+      break
+    fi
+    ffmpeg -y -v error -f x11grab -video_size 1280x800 -i :99 -frames:v 1 "$out"
+    if ! is_black "$out"; then
+      if [ "$launch" -gt 1 ] || [ "$grab" -gt 1 ]; then
+        echo "$lang: non-black frame on launch $launch/$MAX_LAUNCHES grab $grab/$MAX_GRABS_PER_LAUNCH"
+      fi
+      ok=0
+      break
+    fi
+    if [ "$grab" -ge "$MAX_GRABS_PER_LAUNCH" ]; then
+      echo "$lang: still black after $MAX_GRABS_PER_LAUNCH grabs (launch $launch/$MAX_LAUNCHES)"
+      break
+    fi
+    echo "$lang: black frame (launch $launch/$MAX_LAUNCHES grab $grab/$MAX_GRABS_PER_LAUNCH), waiting 2s and re-grabbing"
+    grab=$((grab + 1))
+    sleep 2
+  done
   kill "$app_pid" "$xvfb_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
   wait "$xvfb_pid" 2>/dev/null || true
+  return "$ok"
+}
+shoot() {
+  local lang="$1" lc="$2" out="$3" launch=1
+  while :; do
+    if shoot_once "$lang" "$lc" "$out" "$launch"; then
+      return 0
+    fi
+    if [ "$launch" -ge "$MAX_LAUNCHES" ]; then
+      echo "$lang: still black after $MAX_LAUNCHES launches (retry limit); keeping shot, comparison will fail" >&2
+      return 0
+    fi
+    launch=$((launch + 1))
+    echo "$lang: relaunching app (launch $launch/$MAX_LAUNCHES)"
+    sleep 1
+  done
 }
 
 fail=0
