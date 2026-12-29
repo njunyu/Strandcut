@@ -253,26 +253,22 @@ export component TimelineTray inherits HorizontalLayout {
     Separator { }
     ToolButton {
         icon: @image-url("../icons/magnet.svg");
-        tooltip-align-right: true;
         tooltip: root.t-snap;
         checked: root.snap-enabled;
         clicked => { root.toggle-snap(); }
     }
     ToolButton {
         icon: @image-url("../icons/zoom-out.svg");
-        tooltip-align-right: true;
         tooltip: root.t-zoom-out;
         clicked => { root.zoom-out(); }
     }
     ToolButton {
         icon: @image-url("../icons/zoom-in.svg");
-        tooltip-align-right: true;
         tooltip: root.t-zoom-in;
         clicked => { root.zoom-in(); }
     }
     ToolButton {
         icon: @image-url("../icons/maximize-2.svg");
-        tooltip-align-right: true;
         tooltip: root.t-fit;
         clicked => { root.fit-zoom(root.timeline-width); }
     }

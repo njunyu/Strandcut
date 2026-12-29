@@ -103,7 +103,6 @@ export component TitleBar inherits Rectangle {
     Rectangle { horizontal-stretch: 1; }
     ToolButton {
         icon: @image-url("../icons/languages.svg");
-        tooltip-align-right: true;
         tooltip: root.t-language;
         clicked => { lang-menu.show(); }
         lang-menu := PopupWindow {
@@ -157,7 +156,6 @@ export component TitleBar inherits Rectangle {
     }
     ToolButton {
         icon: @image-url("../icons/frame.svg");
-        tooltip-align-right: true;
         tooltip: root.t-canvas + " " + root.canvas-label + "…";
         clicked => { root.open-canvas-settings(); }
     }
@@ -168,13 +166,11 @@ export component TitleBar inherits Rectangle {
     }
     ToolButton {
         icon: @image-url("../icons/settings.svg");
-        tooltip-align-right: true;
         tooltip: root.t-settings;
         clicked => { root.open-settings(); }
     }
     ToolButton {
         icon: @image-url("../icons/download.svg");
-        tooltip-align-right: true;
         tooltip: root.t-export-mp4;
         primary: true;
         clicked => { root.open-export-settings(); }

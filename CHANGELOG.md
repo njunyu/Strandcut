@@ -10,6 +10,16 @@
 
 ## [Unreleased]
 
+### 修复（Fixed）
+
+- tooltip 悬停频闪根治：自绘 PopupWindow 显示时会抢
+  指针输入，hover 掉线→关闭→hover 回来→再显示，无限
+  循环（450ms 延迟只是放慢频闪）。改用 Slint 1.19
+  内置 Tooltip 元素，运行时标记为 input-transparent
+  覆盖层，永不抢 hover/点击，循环不可能发生；样式
+  仍走 Theme token。`tooltip-align-right` 属性随之
+  移除（内置定位锚定指针并自动钳制）。
+
 ## [0.1.1] - 2026-12-29
 
 ### 变更（Changed）

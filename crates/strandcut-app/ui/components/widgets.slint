@@ -7,12 +7,15 @@ import { Theme } from "../theme.slint";
 // Icon button (Lucide SVG, tinted via Image colorize).
 // With a label it is icon+text (library/inspector rows);
 // with an empty label it is a pure-icon tool button
-// (title bar / editing toolbar / transport). Hover shows a
-// self-drawn tooltip (PopupWindow): Slint 1.19 std-widgets
-// has no Tooltip widget, so the tooltip is ours. The tooltip
-// text carries the bilingual name plus shortcut, supplied by
-// the caller from the i18n table; the accessible label
-// defaults to it.
+// (title bar / editing toolbar / transport). Hover shows the
+// built-in Tooltip element (Slint 1.19): the runtime marks it
+// input-transparent, so it never steals hover or clicks. A
+// hand-rolled PopupWindow tooltip flickered on Windows —
+// showing it grabbed pointer input, hover dropped, it closed,
+// hover returned, it reshown, forever. The tooltip text
+// carries the bilingual name plus shortcut, supplied by the
+// caller from the i18n table; the accessible label defaults
+// to it.
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
@@ -24,9 +27,6 @@ export component IconButton inherits Rectangle {
     // icon button gets — unselected buttons are flat
     // (transparent), hover shows a faint wash.
     in property <bool> checked: false;
-    // Right-edge buttons: align the tooltip to the button's
-    // right edge so it does not overflow the window.
-    in property <bool> tooltip-align-right: false;
     // 0 = fit content; otherwise fixed width (library pane).
     in property <length> btn-width: 0px;
     callback clicked();
@@ -71,42 +71,16 @@ export component IconButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { tip.close(); root.clicked(); }
+        clicked => { root.clicked(); }
     }
-    property <bool> hovered: touch.has-hover;
-    // Delayed show: instant show/close flickered on Windows
-    // (popup steals hover, closes, hover returns, reshows).
-    // 450ms dwell + close on hover-out breaks the loop.
-    changed hovered => {
-        if (root.hovered && root.tooltip != "") {
-            tip-timer.running = true;
-        } else {
-            tip-timer.running = false;
-            tip.close();
-        }
-    }
-    tip-timer := Timer {
-        interval: 450ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (root.hovered && root.tooltip != "") {
-                tip.show();
-            }
-        }
-    }
-    tip := PopupWindow {
-        // Default close-on-click swallows the first click on
-        // the button itself (hover tooltip ate play/pause
-        // clicks on Windows). We close manually on hover-out
-        // and on click.
-        close-policy: no-auto-close;
-        x: root.tooltip-align-right
-            ? root.width - (tip-text.preferred-width + 16px) : 0px;
-        y: root.height + 6px;
-        width: tip-text.preferred-width + 16px;
-        height: 26px;
+    // Built-in tooltip: input-transparent overlay anchored at
+    // the pointer, internal dwell delay, hides on hover-out.
+    // No hover feedback loop is possible — it never takes
+    // pointer input, so has-hover stays true while shown.
+    if root.tooltip != "": Tooltip {
         Rectangle {
+            width: tip-text.preferred-width + 16px;
+            height: 26px;
             background: Theme.tooltip-bg;
             border-radius: Theme.radius-s;
             border-width: 1px;
