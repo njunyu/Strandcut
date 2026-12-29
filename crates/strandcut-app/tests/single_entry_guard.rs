@@ -26,19 +26,48 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn slint_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("read ui dir")
-        .map(|entry| entry.expect("ui dir entry").path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            slint_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "slint") {
-            out.push(path);
+/// `.slint` files reachable from `app.slint` through relative
+/// imports. Only reachable files can put a button on screen;
+/// an unreferenced leftover file (snapshot pushes cannot
+/// delete files, so the remote may carry one) is not an entry.
+fn reachable_slint_files(ui_dir: &Path) -> Vec<PathBuf> {
+    fn normalize(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    }
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut stack = vec![ui_dir.join("app.slint")];
+    while let Some(file) = stack.pop() {
+        let file = normalize(&file);
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("read reachable slint file");
+        for line in source.lines() {
+            let line = line.trim();
+            if !line.starts_with("import") {
+                continue;
+            }
+            if let Some(start) = line.find('"') {
+                if let Some(end) = line[start + 1..].find('"') {
+                    let import = &line[start + 1..start + 1 + end];
+                    if import.ends_with(".slint") && import != "std-widgets.slint" {
+                        stack.push(file.parent().expect("slint parent dir").join(import));
+                    }
+                }
+            }
         }
     }
+    seen.into_iter().collect()
 }
 
 /// Callback names invoked as `root.<name>(` in one file.
@@ -149,9 +178,12 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
 #[test]
 fn each_callback_is_bound_in_one_pane() {
     let ui_dir = manifest_dir().join("ui");
-    let mut files = Vec::new();
-    slint_files(&ui_dir, &mut files);
-    assert!(!files.is_empty(), "no .slint files found under ui/");
+    let files = reachable_slint_files(&ui_dir);
+    assert!(
+        files.len() > 10,
+        "expected the full pane set reachable from app.slint, found {}",
+        files.len()
+    );
 
     let mut bound_in: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for file in &files {

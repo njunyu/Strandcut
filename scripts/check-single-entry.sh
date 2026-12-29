@@ -12,7 +12,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 - <<'PYEOF'
-import glob
+import os
 import re
 import sys
 
@@ -44,8 +44,25 @@ WHITELIST = {
     "select-section": {"panes/inspector-pane.slint", "panes/library-pane.slint"},
 }
 
+# Only files reachable from app.slint through relative
+# imports can put a button on screen; an unreferenced
+# leftover file (snapshot pushes cannot delete) is no entry.
+reachable = set()
+stack = [UI + "/app.slint"]
+while stack:
+    path = os.path.normpath(stack.pop())
+    if path in reachable:
+        continue
+    reachable.add(path)
+    for line in open(path):
+        line = line.strip()
+        if line.startswith("import"):
+            m = re.search(r'"([^"]+\.slint)"', line)
+            if m and m.group(1) != "std-widgets.slint":
+                stack.append(os.path.join(os.path.dirname(path), m.group(1)))
+
 bound = {}
-for path in sorted(glob.glob(UI + "/**/*.slint", recursive=True)):
+for path in sorted(reachable):
     rel = path[len(UI) + 1:]
     if rel == "app.slint":
         continue
