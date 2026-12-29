@@ -4694,7 +4694,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "strandcut-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ort",
  "strandcut-core",
@@ -4703,7 +4703,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "raw-window-handle",
@@ -4719,7 +4719,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "strandcut-ai",
@@ -4731,7 +4731,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4739,7 +4739,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-export"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ffmpeg-the-third",
  "strandcut-core",
@@ -4748,7 +4748,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4760,7 +4760,7 @@ dependencies = [
 
 [[package]]
 name = "strandcut-media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ffmpeg-the-third",
  "serde",

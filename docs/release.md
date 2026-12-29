@@ -1,7 +1,7 @@
 # 发布工程（Release Engineering）
 
 本文定义 Strandcut 的版本、产物与发布流程。现状（如实）：
-`0.1.0` 未正式发布；远程仓库 njunyu/Strandcut 已建，
+`0.1.1` 已于 2026-12-29 发布（首个正式版，0.1.0 为开发里程碑）；远程仓库 njunyu/Strandcut，
 CI（Windows+Ubuntu）全绿；Linux tarball 已本机跑通，
 Windows zip 打包脚本与 release workflow 已备（见
 [packaging-windows.md](packaging-windows.md)），签名方案
