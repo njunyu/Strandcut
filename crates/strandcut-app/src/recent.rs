@@ -770,8 +770,13 @@ mod tests {
             ),
         ]);
         let cover = pick_cover(&project, Path::new("/projects/demo")).unwrap();
-        // Relative media path resolved against the project dir.
-        assert_eq!(cover.media_path, "/projects/demo/clip-a.mp4");
+        // Relative media path resolved against the project
+        // dir. Compare as paths: the joined string uses the
+        // OS separator (backslashes on Windows).
+        assert_eq!(
+            Path::new(&cover.media_path),
+            Path::new("/projects/demo/clip-a.mp4")
+        );
         // source_in + min(1.0, 8/2) = 2.5 + 1.0.
         assert_eq!(cover.source_time_secs, 3.5);
     }
@@ -783,7 +788,7 @@ mod tests {
         short.source_in_secs = 4.0;
         let project = project_with_tracks(vec![track(1, "V", true, vec![short])]);
         let cover = pick_cover(&project, Path::new("/p")).unwrap();
-        assert_eq!(cover.media_path, "/abs/clip-b.mp4");
+        assert_eq!(Path::new(&cover.media_path), Path::new("/abs/clip-b.mp4"));
         assert!((cover.source_time_secs - 4.4).abs() < 1e-9);
         // Dangling media id and media-less video clips are
         // skipped, falling through to the image clip.
@@ -798,7 +803,7 @@ mod tests {
             ],
         )]);
         let cover = pick_cover(&project, Path::new("/p")).unwrap();
-        assert_eq!(cover.media_path, "/p/still.png");
+        assert_eq!(Path::new(&cover.media_path), Path::new("/p/still.png"));
         assert_eq!(cover.source_time_secs, 1.0);
     }
 
@@ -855,7 +860,10 @@ mod tests {
         assert_eq!(entry.last_opened_unix, 1_798_000_000);
         assert_eq!((entry.canvas_width, entry.canvas_height), (1920, 1080));
         assert!((entry.duration_secs - 46.2).abs() < 1e-9);
-        assert_eq!(entry.cover.unwrap().media_path, "/projects/demo/clip-a.mp4");
+        assert_eq!(
+            Path::new(&entry.cover.unwrap().media_path),
+            Path::new("/projects/demo/clip-a.mp4")
+        );
         // Blank project name falls back to the file stem; a
         // timeline-less project caches zeroes, no cover.
         project.name = "  ".to_string();
