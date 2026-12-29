@@ -30,7 +30,7 @@ pub const SHERPA_MISSING: &str = "sherpa-onnx engine not found: place the sherpa
     executable, put them on PATH, or set STRANDCUT_SHERPA_DIR to the directory containing \
     them (keep the archive's lib/ folder next to bin/ so libonnxruntime is found)";
 
-pub const ONNXRUNTIME_MISSING: &str = "ONNX Runtime library not found: place \
+pub const ONNXRUNTIME_MISSING: &str = "ONNX Runtime library (>= 1.17) not found: place \
     libonnxruntime.so / onnxruntime.dll / libonnxruntime.dylib beside the Strandcut \
     executable, set STRANDCUT_ONNXRUNTIME to the library file, or set \
     STRANDCUT_SHERPA_DIR to a sherpa-onnx install whose lib/ contains it";
@@ -296,7 +296,8 @@ pub(crate) fn run_child_lines(
     }
 }
 
-static ORT_INIT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+static ORT_INIT: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+    std::sync::OnceLock::new();
 
 /// Initialize `ort`'s dynamic runtime once per process
 /// (first library found wins; a failed initialization is
@@ -309,16 +310,25 @@ static ORT_INIT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::
 /// (see [`find_onnxruntime`]); `None` errors before
 /// touching the OnceLock, so a later placement still
 /// works.
-pub(crate) fn ensure_onnxruntime_from(runtime: Option<PathBuf>) -> Result<(), String> {
+pub(crate) fn ensure_onnxruntime_from(
+    runtime: Option<PathBuf>,
+) -> Result<ort::environment::Environment, String> {
     let runtime = runtime.ok_or_else(|| ONNXRUNTIME_MISSING.to_string())?;
     let init = ORT_INIT.get_or_init(|| {
         // ort panics (instead of returning Err) when the library
         // file exists but is not loadable; convert that into the
         // explicit error this function promises.
-        let path = runtime.to_string_lossy().into_owned();
-        let result = std::panic::catch_unwind(move || ort::init_from(path).commit().map(|_| ()));
+        let path = runtime.clone();
+        // ort rc.15: init_from loads the dylib (minimum runtime
+        // API 17, i.e. ONNX Runtime >= 1.17) and build() creates
+        // the explicit Environment sessions are built from.
+        let result = std::panic::catch_unwind(move || {
+            ort::init_from(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|builder| builder.build().map_err(|e| e.to_string()))
+        });
         match result {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(env)) => Ok(env),
             Ok(Err(e)) => Err(format!(
                 "cannot load ONNX Runtime from {}: {e}; fix the library \
                  placement and restart Strandcut",

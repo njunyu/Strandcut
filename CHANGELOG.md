@@ -14,6 +14,22 @@
 
 ### 变更（Changed）
 
+- CI/Release 全量固定确切版本（不用 latest/stable
+  浮动）：runner windows-2025/ubuntu-24.04、checkout
+  v7.0.1/upload-artifact v7.0.2（SHA 钉）、Rust
+  1.101.0、cargo-llvm-cov 0.9.4/cargo-deny 0.22.3、
+  LLVM 18.1.8（修 runner clang 20.1.8 崩 ffmpeg-sys
+  bindgen，叠加跳 immintrin.h、重试兜底保留）；
+  清单与更新策略见 docs/pinned-versions.md。workflow
+  待用户粘贴生效。
+- 依赖升级（Dependabot 手动适配）：cpal 0.16 → 0.18.2
+  （`sample_rate` 改 u32、`build_output_stream` 按值传
+  config）、ort 2.0.0-rc.10 → rc.15（显式 Environment：
+  `init_from().build()` + `Session::builder(&env)`；动态
+  加载最低运行时 API 17，即 ONNX Runtime ≥ 1.17，
+  比 rc.10 的 1.22 更宽，旧 sherpa-onnx 包内
+  libonnxruntime 仍可用）。
+
 - 项目改名为 **Strandcut**（曾用名 Scrubline，2026-12-28 定名）：
   crate/二进制/项目扩展名（`.strandcut.json`）/环境变量
   （`STRANDCUT_*`）/用户目录全套更名。兼容：旧

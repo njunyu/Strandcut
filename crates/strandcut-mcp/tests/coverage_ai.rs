@@ -393,12 +393,12 @@ fn ai_missing_engine_guidance() {
     client.expect_tool_err(
         "ai_remove_background",
         json!({ "clip_id": image["clip_id"] }),
-        "ONNX Runtime library not found",
+        "ONNX Runtime library (>= 1.17) not found",
     );
     client.expect_tool_err(
         "ai_upscale_clip",
         json!({ "clip_id": image["clip_id"] }),
-        "ONNX Runtime library not found",
+        "ONNX Runtime library (>= 1.17) not found",
     );
 }
 

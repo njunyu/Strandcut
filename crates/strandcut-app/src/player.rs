@@ -70,14 +70,14 @@ impl AudioOutput {
         }
         let config: cpal::StreamConfig = supported.into();
         let channels = config.channels;
-        let sample_rate = config.sample_rate.0;
+        let sample_rate = config.sample_rate;
         let ring: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
         let played_frames = Arc::new(AtomicU64::new(0));
         let callback_ring = ring.clone();
         let callback_played = played_frames.clone();
         let stream = device
             .build_output_stream(
-                &config,
+                config,
                 move |output: &mut [f32], _info| {
                     let mut ring = callback_ring.lock().unwrap();
                     let mut frames = 0u64;

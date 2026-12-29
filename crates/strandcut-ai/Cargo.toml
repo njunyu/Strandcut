@@ -19,4 +19,4 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 # built from (shape, Vec<f32>); ndarray is not a direct
 # dependency (ort rc.10's `std` feature still pulls it in
 # transitively — upstream feature-definition quirk).
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }

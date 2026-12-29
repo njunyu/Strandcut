@@ -525,7 +525,7 @@ media 并透传到 app/cli，默认关）：
 选型说明：ffmpeg-the-third 是 ffmpeg-next 的活跃维护分支（原项目
 已转维护模式），版本线 `6.0.0+ffmpeg-9.0` 覆盖 FFmpeg 9.x，绑定
 本身 WTFPL 许可；自写最小 FFI 维护成本与不安全面都更大，不采用。
-音频输出用 cpal 0.16（Apache-2.0，WASAPI/ALSA/CoreAudio 跨平台）。
+音频输出用 cpal 0.18（Apache-2.0，WASAPI/ALSA/CoreAudio 跨平台）。
 
 构建 libav 版需要 FFmpeg 开发库 + libclang（bindgen）：
 Ubuntu 装 `libavcodec-dev libavformat-dev libavutil-dev

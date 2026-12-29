@@ -181,17 +181,27 @@ impl UpscaleEngine {
                     .to_string())
             }
         }
-        ensure_onnxruntime_from(runtime)?;
+        let env = ensure_onnxruntime_from(runtime)?;
         let model_path = ai_model_file_path(models_dir, model, "realesr-general-x4v3.onnx");
-        let session = ort::session::Session::builder()
-            .and_then(|builder| builder.with_intra_threads(engine_threads()))
-            .and_then(|builder| builder.commit_from_file(&model_path))
+        let mut builder = ort::session::Session::builder(&env)
+            .map_err(|e| e.to_string())
+            .and_then(|builder| {
+                builder
+                    .with_intra_threads(engine_threads())
+                    .map_err(|e| e.to_string())
+            })
             .map_err(|e| {
                 format!(
                     "cannot load Real-ESRGAN model {}: {e}",
                     model_path.display()
                 )
             })?;
+        let session = builder.commit_from_file(&model_path).map_err(|e| {
+            format!(
+                "cannot load Real-ESRGAN model {}: {e}",
+                model_path.display()
+            )
+        })?;
         Ok(UpscaleEngine { session })
     }
 

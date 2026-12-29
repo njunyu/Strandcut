@@ -192,7 +192,7 @@ e2e 覆盖，hermetic 单测不可达）与 Windows/macOS cfg
 
 ## CI 已知间歇失败（2026-12-28 记录，根因已确认）
 
-`test-libav (windows-latest)` 的 Clippy 步骤间歇失败
+`test-libav (windows-2025)` 的 Clippy 步骤间歇失败
 （约 2–3 分钟快速 exit 1；同一代码在其它 runner 上
 同步骤成功约 4 分 41 秒；成功与失败交替，与提交内容
 无关）。根因（2026-12-28 确认）：ffmpeg-sys-the-third
@@ -205,7 +205,17 @@ libclang 阶段、任何 lint 运行之前——不是代码问题，
 重试——失败且日志含 `0xc0000409`/
 `STATUS_STACK_BUFFER_OVERRUN` 签名时最多重试 3 次，
 真实 clippy 失败立即红，不删 job、不掩盖问题。
+
+根因细化与持续化解决（批次 7，2026-12-29）：runner
+镜像自带 clang 20.1.8 太新，bindgen 解析 intrinsics
+头时崩。ci.yml/release.yml 的 Windows 腿改钉官方
+LLVM 18.1.8（release tarball + SHA-256 校验，
+`LIBCLANG_PATH` 指向它），叠加
+`BINDGEN_EXTRA_CLANG_ARGS=-D_IMMINTRIN_H` 跳
+immintrin.h（本地 Linux 强制重生成 ffmpeg-sys 绑定
+验证不破；Windows 实跑待粘贴后 CI 验证），定向重试
+保留兜底。全仓版本固定清单见 docs/pinned-versions.md。
 workflow 文件不在 snapshot push 权限内：本地
-`.github/workflows/ci.yml` 与 `your_files` 副本已同步
-改好，待用户粘贴后 CI 才带重试；粘贴前该间歇失败
-仍可能出现，重跑即可。
+`.github/workflows/` 与 `your_files` 副本已同步改好，
+待用户粘贴后生效；粘贴前该间歇失败仍可能出现，
+重跑即可。
