@@ -968,10 +968,17 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("model load failed"), "{err}");
         // Engine produces zero-frame stems for a chunk.
+        // Use a valid 0-frame WAV so read_wav_pcm16 succeeds
+        // and the explicit empty-chunk check is reached.
+        let empty_wav = dir.join("empty.wav");
+        std::fs::write(&empty_wav, stereo_wav(0, 0)).unwrap();
         let empty = write_script(
             &dir,
             "sherpa-empty",
-            "for x in \"$@\"; do case \"$x\" in --output-*wav=*) : > \"${x#*=}\";; esac; done",
+            &format!(
+                "for x in \"$@\"; do case \"$x\" in --output-*wav=*) cp {} \"${{x#*=}}\";; esac; done",
+                empty_wav.display()
+            ),
         );
         let err = separate_wav_with_binary(
             &models,
@@ -988,8 +995,6 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("empty chunk"), "{err}");
         // Empty WAV input is rejected explicitly.
-        let empty_wav = dir.join("empty.wav");
-        std::fs::write(&empty_wav, stereo_wav(0, 0)).unwrap();
         let err = separate_wav_with_binary(
             &models,
             SeparationTier::Spleeter,
