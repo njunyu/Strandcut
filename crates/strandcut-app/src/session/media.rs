@@ -132,6 +132,10 @@ impl Session {
             if let (Some(w), Some(h)) = (media.width, media.height) {
                 if w > 0 && h > 0 {
                     let (old_w, old_h, fps) = self.canvas();
+                    // Floor to even first: odd source dims (e.g.
+                    // 321x241 captures) would be rejected by canvas
+                    // validation and the match would silently no-op.
+                    let (w, h) = (even_floor_dim(w), even_floor_dim(h));
                     if old_w != w || old_h != h {
                         let _ = self.set_canvas(w, h, fps);
                     }

@@ -896,6 +896,7 @@ string_table! {
     DragCancelled => "Drag cancelled.", "拖动已取消。";
     Saved => "Saved {0}", "已保存 {0}";
     PreviewLoadFailed => "could not load preview frame: {0}", "无法加载预览帧：{0}";
+    DefaultBuildNoAudio => "Default build: playback has no audio. Audio needs the libav build (--features libav).", "默认构建：播放无音频；音频需 libav 构建（--features libav）。";
     LanguageSet => "Language: {0}", "语言：{0}";
     // Native dialogs
     UnsavedTitle => "Unsaved changes", "未保存的更改";

@@ -216,7 +216,12 @@ pub(crate) fn tick_player(window: &MainWindow, st: &mut AppState, now: Instant) 
         Err(message) => {
             st.playing = false;
             window.set_playing(false);
-            set_status(window, i18n::localize_error(st.lang, &message));
+            // Diagnosability (batch 1): a fatal decode error must be
+            // visible ON the monitor, not only in the status line.
+            let text = i18n::localize_error(st.lang, &message);
+            window.set_has_preview(false);
+            window.set_preview_label(text.clone().into());
+            set_status(window, text);
         }
     }
 }

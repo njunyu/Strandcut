@@ -22,6 +22,12 @@
   pcm_s16le mov 全程解码）。实测 46.6s/2331 帧 1080p50 素材完整
   解码，音频块正常产出。
 
+- 可诊断性（批 1）：libav 播放致命解码错误现在同时显示在监视器
+  画面上（不只状态栏）；默认构建开始播放时明确提示"播放无音频，
+  音频需 libav 构建"（双语，Key::DefaultBuildNoAudio）；FFmpeg/
+  libav 自检此前已在设置 > 系统信息中呈现（版本行未找到时显示
+  not found）。
+
 ### 新增（Added）
 
 - 组件工程 2.0（docs/component-engineering-plan.md，执行记录

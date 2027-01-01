@@ -269,6 +269,11 @@ pub(crate) fn start_normal_playback(window: &MainWindow, st: &mut AppState) -> b
         }
         st.player = Some(player);
     }
+    // Diagnosability (batch 1): the default build never has audio
+    // (player module is libav-gated); say so at playback start
+    // instead of failing silently.
+    #[cfg(not(feature = "libav"))]
+    set_status(window, i18n::tr(st.lang, Key::DefaultBuildNoAudio));
     st.playing = true;
     st.shuttle.set_rate(1.0);
     st.last_tick = Instant::now();
