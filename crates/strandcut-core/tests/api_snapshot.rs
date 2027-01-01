@@ -65,10 +65,7 @@ fn strip_code(line: &str) -> String {
                         i += 3;
                         continue;
                     }
-                    if i + 3 < chars.len()
-                        && chars[i + 1] == '\\'
-                        && chars[i + 3] == '\''
-                    {
+                    if i + 3 < chars.len() && chars[i + 1] == '\\' && chars[i + 3] == '\'' {
                         i += 4;
                         continue;
                     }
@@ -190,12 +187,7 @@ fn scan_crate(root: &Path, crate_name: &str) -> Vec<Item> {
                         // rest starts with "(crate)" and kind lookup
                         // fails — exactly what we want (not public).
                         let signature = if kind == "fn" {
-                            Some(
-                                lines[idx]
-                                    .trim_start()
-                                    .trim_end()
-                                    .to_string(),
-                            )
+                            Some(lines[idx].trim_start().trim_end().to_string())
                         } else {
                             None
                         };
@@ -219,12 +211,7 @@ fn scan_crate(root: &Path, crate_name: &str) -> Vec<Item> {
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                let owner = owner
-                    .split(" for ")
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
+                let owner = owner.split(" for ").next().unwrap_or("").trim().to_string();
                 owners.push((depth, owner));
             }
             for ch in code.chars() {

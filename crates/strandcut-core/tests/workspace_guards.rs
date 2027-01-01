@@ -7,6 +7,7 @@
 //! This runs in strandcut-core so it executes for every workspace
 //! test run without adding a new crate.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_LINES: usize = 1500;
@@ -106,5 +107,39 @@ fn exemptions_still_exist_and_still_exceed_the_cap() {
     assert!(
         stale.is_empty(),
         "stale EXEMPT entries (file now under the cap, remove it): {stale:?}"
+    );
+}
+
+/// Dependency ratchet (engineering batch D): the number of resolved
+/// packages in Cargo.lock may not grow. Adding a dependency requires
+/// an explicit baseline bump (and a NOTICE/Cargo.toml justification).
+const DEP_BASELINE: usize = 617;
+
+#[test]
+fn dependency_count_stays_at_the_baseline() {
+    let root = workspace_root();
+    let lock = fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock");
+    let count = lock.lines().filter(|l| l.trim() == "[[package]]").count();
+    let bump = std::env::var_os("STRANDCUT_UPDATE_DEP_BASELINE").is_some();
+    if bump {
+        fs::write(
+            root.join("crates/strandcut-core/tests/workspace_guards.rs"),
+            fs::read_to_string(root.join("crates/strandcut-core/tests/workspace_guards.rs"))
+                .expect("read guard")
+                .replace(
+                    &format!("const DEP_BASELINE: usize = {DEP_BASELINE};"),
+                    &format!("const DEP_BASELINE: usize = {count};"),
+                ),
+        )
+        .expect("write guard");
+        println!("DEP_BASELINE bumped to {count}");
+        return;
+    }
+    assert!(
+        count <= DEP_BASELINE,
+        "dependency count grew: {count} > baseline {DEP_BASELINE}. \
+         New dependencies need a review + intentional baseline bump \
+         (STRANDCUT_UPDATE_DEP_BASELINE=1) and a NOTICE/Cargo.toml \
+         justification"
     );
 }

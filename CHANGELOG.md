@@ -77,6 +77,9 @@
   测试移至同级文件），新增 `strandcut-core` 行数棘轮守卫
   （产品码 1500 行 / 测试 2000 行，command.rs、registry.rs、i18n.rs
   豁免并附理由）；single_entry_guard 扫描扩展到 bin 全部源文件。
+- 批 D（工程化）：7 个 crate 各补 README（分层职责与守卫索引）；
+  依赖棘轮（Cargo.lock 包数基线 617，新增依赖需显式
+  `STRANDCUT_UPDATE_DEP_BASELINE=1` 上调基线）。
 - 批 C（工程化）：perf 预算门禁生效——`scripts/perf-bench.sh`
   解析 compose_bench 数值并对 docs/performance.md 预算强制退出码；
   CI perf job 改为 push/PR 阻断（原仅定时/手动）。
