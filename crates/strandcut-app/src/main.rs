@@ -262,13 +262,6 @@ struct AppState {
     still_pending: Option<StillPending>,
     #[cfg(feature = "libav")]
     shown_libav_frame: Option<u64>,
-    /// Dedicated decode worker for Source-monitor stills
-    /// (libav): prefetch priority, never queues behind the
-    /// Program still workers.
-    #[cfg(feature = "libav")]
-    source_thread: Option<DecodeThread>,
-    #[cfg(feature = "libav")]
-    source_generation: u64,
     /// Background proxy generation/cache (both builds: ffmpeg
     /// subprocess). Preview/playback resolve through it; export
     /// never does.
@@ -540,10 +533,6 @@ fn main() -> Result<(), slint::PlatformError> {
         still_pending: None,
         #[cfg(feature = "libav")]
         shown_libav_frame: None,
-        #[cfg(feature = "libav")]
-        source_thread: None,
-        #[cfg(feature = "libav")]
-        source_generation: 0,
         proxies: ProxyManager::new(),
         timeline_media,
         thumb_images: ByteLruCache::new(THUMB_MEMORY_CACHE_BYTES),
