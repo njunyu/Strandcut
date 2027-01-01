@@ -41,14 +41,11 @@ strandcut-ai::matte::const MATTE_MODEL_ID
 strandcut-ai::matte::enum MatteQuality
 strandcut-ai::matte::fn pub fn apply_alpha(rgba: &mut [u8], alpha: &[u8]) {
 strandcut-ai::matte::fn pub fn ffprobe_binary() -> PathBuf {
-strandcut-ai::matte::fn pub fn load(models_dir: &Path) -> Result<Self, String> {
-strandcut-ai::matte::fn pub fn matte_alpha(
 strandcut-ai::matte::fn pub fn matte_image_file(
 strandcut-ai::matte::fn pub fn matte_video_segment(
 strandcut-ai::matte::fn pub fn parse(text: &str) -> Option<MatteQuality> {
 strandcut-ai::matte::fn pub fn resize_plane_bilinear(
 strandcut-ai::matte::fn pub fn short_side(&self) -> u32 {
-strandcut-ai::matte::struct MatteEngine
 strandcut-ai::matte::struct MatteVideoInfo
 strandcut-ai::mod captions
 strandcut-ai::mod catalog
@@ -78,6 +75,15 @@ strandcut-ai::models::fn pub fn verify_model_file(path: &Path) -> Result<String,
 strandcut-ai::net::const LATEST_RELEASE_API
 strandcut-ai::net::fn pub fn fetch_latest_release() -> Result<LatestRelease, String> {
 strandcut-ai::net::struct LatestRelease
+strandcut-ai::ort_glue::fn pub fn load(models_dir: &Path) -> Result<Self, String> {
+strandcut-ai::ort_glue::fn pub fn matte_alpha(
+strandcut-ai::ort_glue::fn pub fn matte_image_file(
+strandcut-ai::ort_glue::fn pub fn matte_video_segment(
+strandcut-ai::ort_glue::fn pub fn upscale_image_file(
+strandcut-ai::ort_glue::fn pub fn upscale_rgba(
+strandcut-ai::ort_glue::fn pub fn upscale_video_segment(
+strandcut-ai::ort_glue::struct MatteEngine
+strandcut-ai::ort_glue::struct UpscaleEngine
 strandcut-ai::separate::const SEPARATION_BINARY
 strandcut-ai::separate::const SEPARATION_SAMPLE_RATE
 strandcut-ai::separate::enum SeparationTier
@@ -123,12 +129,9 @@ strandcut-ai::upscale::const UPSCALE_MODEL_ID
 strandcut-ai::upscale::const UPSCALE_NATIVE_SCALE
 strandcut-ai::upscale::enum UpscaleScale
 strandcut-ai::upscale::fn pub fn factor(&self) -> u32 {
-strandcut-ai::upscale::fn pub fn load(models_dir: &Path) -> Result<Self, String> {
 strandcut-ai::upscale::fn pub fn parse(text: &str) -> Option<UpscaleScale> {
 strandcut-ai::upscale::fn pub fn psnr_db(a: &[u8], b: &[u8], channels: usize) -> f64 {
 strandcut-ai::upscale::fn pub fn tile_cores(width: u32, height: u32) -> Vec<(u32, u32, u32, u32)> {
 strandcut-ai::upscale::fn pub fn upscale_image_file(
-strandcut-ai::upscale::fn pub fn upscale_rgba(
 strandcut-ai::upscale::fn pub fn upscale_video_segment(
-strandcut-ai::upscale::struct UpscaleEngine
 strandcut-ai::upscale::struct UpscaleVideoInfo

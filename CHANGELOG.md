@@ -41,6 +41,15 @@
   libav 自检此前已在设置 > 系统信息中呈现（版本行未找到时显示
   not found）。
 
+### 变更（Changed）
+
+- `strandcut-ai` 的 `ort` 动态库加载/推理胶水集中到
+  `src/ort_glue.rs`（公开 re-export 与 `UpscaleEngine` /
+  `MatteEngine` 使用方式不变，API 快照已同步刷新）；该模块
+  属平台胶水，CI 无模型与 ONNX Runtime 库，按既有口径排除
+  行覆盖率统计。补 upscale/matte/stabilize/separate 错误与
+  校验分支测试，coverage ratchet 恢复 95%。
+
 ### 新增（Added）
 
 - 组件工程 2.0（docs/component-engineering-plan.md，执行记录
