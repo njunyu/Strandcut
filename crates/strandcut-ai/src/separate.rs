@@ -905,4 +905,105 @@ mod tests {
         assert!(err.contains("cannot create"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn separate_engine_error_and_cleanup_paths() {
+        use crate::test_support::write_script;
+        let dir = temp_dir("separate-engine-errors");
+        let models = dir.join("models");
+        place_ready_ai_model(&models, ai_model("spleeter-2stems-fp16").unwrap());
+        place_ready_ai_model(&models, ai_model("uvr-mdx-net-voc-ft").unwrap());
+        let input = dir.join("in.wav");
+        std::fs::write(&input, stereo_wav(250, 1234)).unwrap();
+        let vocals = dir.join("v.wav");
+        let acc = dir.join("a.wav");
+        let cancel = AtomicBool::new(false);
+        // Engine succeeds but writes no output files.
+        let silent = write_script(&dir, "sherpa-noop", "exit 0");
+        let err = separate_wav_with_binary(
+            &models,
+            SeparationTier::Spleeter,
+            &input,
+            &vocals,
+            &acc,
+            Some(&silent),
+            1000,
+            100,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("no output file"), "{err}");
+        // Engine fails on the single-pass path.
+        let failing = write_script(&dir, "sherpa-fail", "echo 'model load failed' >&2; exit 1");
+        let err = separate_wav_with_binary(
+            &models,
+            SeparationTier::Spleeter,
+            &input,
+            &vocals,
+            &acc,
+            Some(&failing),
+            1000,
+            100,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("model load failed"), "{err}");
+        assert!(!vocals.exists() && !acc.exists());
+        // Engine fails on the first chunk of a chunked run.
+        let err = separate_wav_with_binary(
+            &models,
+            SeparationTier::Uvr,
+            &input,
+            &vocals,
+            &acc,
+            Some(&failing),
+            100,
+            10,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("model load failed"), "{err}");
+        // Engine produces zero-frame stems for a chunk.
+        let empty = write_script(
+            &dir,
+            "sherpa-empty",
+            "for x in \"$@\"; do case \"$x\" in --output-*wav=*) : > \"${x#*=}\";; esac; done",
+        );
+        let err = separate_wav_with_binary(
+            &models,
+            SeparationTier::Uvr,
+            &input,
+            &vocals,
+            &acc,
+            Some(&empty),
+            100,
+            10,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("empty chunk"), "{err}");
+        // Empty WAV input is rejected explicitly.
+        let empty_wav = dir.join("empty.wav");
+        std::fs::write(&empty_wav, stereo_wav(0, 0)).unwrap();
+        let err = separate_wav_with_binary(
+            &models,
+            SeparationTier::Spleeter,
+            &empty_wav,
+            &vocals,
+            &acc,
+            Some(&silent),
+            1000,
+            100,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("no audio samples"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

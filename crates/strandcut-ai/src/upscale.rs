@@ -1457,4 +1457,117 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn upscale_validation_and_engine_errors() {
+        use crate::test_support::{ffmpeg_available, make_mp4, make_png, temp_dir};
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("upscale-validation-engine");
+        let cancel = AtomicBool::new(false);
+        let image = make_png(&dir, "in.png", 40, 30);
+        let video = make_mp4(&dir, "in.mp4", 80, 60, 10, 0.5, false);
+        let out_mp4 = dir.join("out.mp4");
+        // Parameter validation runs before probing or spawning ffmpeg.
+        for (start, duration, fps, needle) in [
+            (-1.0, 0.5, 10.0, "start must be >= 0"),
+            (f64::NAN, 0.5, 10.0, "start must be >= 0"),
+            (0.0, 0.0, 10.0, "duration must be > 0"),
+            (0.0, f64::INFINITY, 10.0, "duration must be > 0"),
+            (0.0, 0.5, 0.0, "fps must be in"),
+            (0.0, 0.5, 121.0, "fps must be in"),
+            (0.0, 0.5, f64::NAN, "fps must be in"),
+        ] {
+            let err = upscale_video_segment_with(
+                &video,
+                &out_mp4,
+                start,
+                duration,
+                fps,
+                UpscaleScale::X2,
+                &cancel,
+                |_| {},
+                &mut || Ok(nearest_upscaler()),
+            )
+            .unwrap_err();
+            assert!(err.contains(needle), "{err}");
+        }
+        // Engine loader errors propagate from both entries.
+        let err = upscale_image_file_with(
+            &image,
+            &dir.join("out.png"),
+            UpscaleScale::X2,
+            &cancel,
+            |_| {},
+            &mut || Err("no engine".to_string()),
+        )
+        .unwrap_err();
+        assert_eq!(err, "no engine");
+        let err = upscale_video_segment_with(
+            &video,
+            &out_mp4,
+            0.0,
+            0.5,
+            10.0,
+            UpscaleScale::X2,
+            &cancel,
+            |_| {},
+            &mut || Err("no engine".to_string()),
+        )
+        .unwrap_err();
+        assert_eq!(err, "no engine");
+        // Engine failure on the first frame cleans up output.
+        let engine_err = dir.join("engine-err.mp4");
+        let err = upscale_video_segment_with(
+            &video,
+            &engine_err,
+            0.0,
+            0.5,
+            10.0,
+            UpscaleScale::X2,
+            &cancel,
+            |_| {},
+            &mut || {
+                Ok(Box::new(
+                    |_: &[u8], _: u32, _: u32, _: UpscaleScale, _: &AtomicBool| {
+                        Err("engine exploded".to_string())
+                    },
+                ) as UpscaleFn)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, "engine exploded");
+        assert!(!engine_err.exists());
+        // Pre-cancelled segment stops before decoding.
+        let cancelled = AtomicBool::new(true);
+        let err = upscale_video_segment_with(
+            &video,
+            &dir.join("cancelled.mp4"),
+            0.0,
+            0.5,
+            10.0,
+            UpscaleScale::X2,
+            &cancelled,
+            |_| {},
+            &mut || Ok(nearest_upscaler()),
+        )
+        .unwrap_err();
+        assert!(err.contains("cancelled"), "{err}");
+        // Segment past the media end decodes zero frames.
+        let err = upscale_video_segment_with(
+            &video,
+            &dir.join("past-end.mp4"),
+            5.0,
+            0.5,
+            10.0,
+            UpscaleScale::X2,
+            &cancel,
+            |_| {},
+            &mut || Ok(nearest_upscaler()),
+        )
+        .unwrap_err();
+        assert!(err.contains("no frames decoded"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

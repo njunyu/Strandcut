@@ -737,3 +737,134 @@ fn matte_video_encoder_dies_early() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn matte_validation_and_load_errors() {
+    use crate::test_support::{ffmpeg_available, make_mp4, make_png, temp_dir};
+    if !ffmpeg_available() {
+        return;
+    }
+    let dir = temp_dir("matte-validation-load");
+    let cancel = AtomicBool::new(false);
+    let image = make_png(&dir, "in.png", 40, 30);
+    let video = make_mp4(&dir, "in.mp4", 96, 96, 10, 0.5, false);
+    let out_webm = dir.join("out.webm");
+    // Video parameter validation runs before probing or spawning ffmpeg.
+    for (start, duration, fps, needle) in [
+        (-1.0, 0.5, 10.0, "start must be >= 0"),
+        (f64::NAN, 0.5, 10.0, "start must be >= 0"),
+        (0.0, 0.0, 10.0, "duration must be > 0"),
+        (0.0, f64::INFINITY, 10.0, "duration must be > 0"),
+        (0.0, 0.5, 0.0, "fps must be in"),
+        (0.0, 0.5, 121.0, "fps must be in"),
+        (0.0, 0.5, f64::NAN, "fps must be in"),
+    ] {
+        let err = matte_video_segment_with(
+            &video,
+            &out_webm,
+            start,
+            duration,
+            fps,
+            MatteQuality::Fast,
+            &cancel,
+            |_| {},
+            &mut || Ok(const_alpha(255)),
+        )
+        .unwrap_err();
+        assert!(err.contains(needle), "{err}");
+    }
+    // Model loader error propagates from both entries.
+    let err = matte_image_file_with(
+        &image,
+        &dir.join("out.png"),
+        MatteQuality::Fast,
+        &cancel,
+        |_| {},
+        &mut || Err("no alpha engine".to_string()),
+    )
+    .unwrap_err();
+    assert_eq!(err, "no alpha engine");
+    let err = matte_video_segment_with(
+        &video,
+        &out_webm,
+        0.0,
+        0.5,
+        10.0,
+        MatteQuality::Fast,
+        &cancel,
+        |_| {},
+        &mut || Err("no alpha engine".to_string()),
+    )
+    .unwrap_err();
+    assert_eq!(err, "no alpha engine");
+    // Alpha inference error on the first frame cleans up output.
+    let fail_out = dir.join("fail.webm");
+    let err = matte_video_segment_with(
+        &video,
+        &fail_out,
+        0.0,
+        0.5,
+        10.0,
+        MatteQuality::Fast,
+        &cancel,
+        |_| {},
+        &mut || {
+            Ok(Box::new(|_: &[u8], _: u32, _: u32, _: MatteQuality| {
+                Err("alpha exploded".to_string())
+            }) as AlphaFn)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err, "alpha exploded");
+    assert!(!fail_out.exists());
+    let err = matte_image_file_with(
+        &image,
+        &dir.join("fail.png"),
+        MatteQuality::Fast,
+        &cancel,
+        |_| {},
+        &mut || {
+            Ok(Box::new(|_: &[u8], _: u32, _: u32, _: MatteQuality| {
+                Err("alpha exploded".to_string())
+            }) as AlphaFn)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err, "alpha exploded");
+    // Pre-cancelled segment stops before probing/spawning.
+    let cancelled = AtomicBool::new(true);
+    let err = matte_video_segment_with(
+        &video,
+        &dir.join("cancel.webm"),
+        0.0,
+        0.5,
+        10.0,
+        MatteQuality::Fast,
+        &cancelled,
+        |_| {},
+        &mut || Ok(const_alpha(255)),
+    )
+    .unwrap_err();
+    assert!(err.contains("cancelled"), "{err}");
+    // Segment past the media end decodes zero frames.
+    let err = matte_video_segment_with(
+        &video,
+        &dir.join("past-end.webm"),
+        5.0,
+        0.5,
+        10.0,
+        MatteQuality::Fast,
+        &cancel,
+        |_| {},
+        &mut || Ok(const_alpha(255)),
+    )
+    .unwrap_err();
+    assert!(err.contains("no frames decoded"), "{err}");
+    // ffprobe_binary_from mirrors the STRANDCUT_FFPROBE override.
+    assert_eq!(
+        ffprobe_binary_from(Some(std::ffi::OsString::from("my-ffprobe"))),
+        PathBuf::from("my-ffprobe")
+    );
+    assert_eq!(ffprobe_binary_from(None), ffprobe_binary());
+    let _ = std::fs::remove_dir_all(&dir);
+}

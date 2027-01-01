@@ -1118,4 +1118,139 @@ mod coverage2_tests {
         std::thread::sleep(std::time::Duration::from_millis(900));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn validate_params_rejects_all_invalid_inputs() {
+        let ok = StabilizeParams::default();
+        // Valid boundary: strength clamps to 0..=100.
+        assert_eq!(validate_params(0.0, 1.0, 30.0, ok).unwrap(), 50.0);
+        assert_eq!(
+            validate_params(
+                0.0,
+                1.0,
+                120.0,
+                StabilizeParams {
+                    strength: 200.0,
+                    ..ok
+                }
+            )
+            .unwrap(),
+            100.0
+        );
+        assert_eq!(
+            validate_params(
+                0.0,
+                1.0,
+                1.0,
+                StabilizeParams {
+                    strength: -5.0,
+                    ..ok
+                }
+            )
+            .unwrap(),
+            0.0
+        );
+        for (start, duration, fps, strength, needle) in [
+            (-1.0, 1.0, 30.0, 50.0, "start must be >= 0"),
+            (f64::NAN, 1.0, 30.0, 50.0, "start must be >= 0"),
+            (0.0, 0.0, 30.0, 50.0, "duration must be > 0"),
+            (0.0, f64::INFINITY, 30.0, 50.0, "duration must be > 0"),
+            (0.0, 1.0, 0.0, 50.0, "fps must be in"),
+            (0.0, 1.0, 121.0, 50.0, "fps must be in"),
+            (0.0, 1.0, f64::NAN, 50.0, "fps must be in"),
+            (0.0, 1.0, 30.0, f64::NAN, "strength must be in"),
+        ] {
+            let err = validate_params(start, duration, fps, StabilizeParams { strength, ..ok })
+                .unwrap_err();
+            assert!(err.contains(needle), "{err}");
+        }
+        // Public entry returns the same explicit errors before
+        // checking vidstab availability.
+        let cancel = AtomicBool::new(false);
+        let err = stabilize_video_segment(
+            Path::new("in.mp4"),
+            Path::new("out.mp4"),
+            -1.0,
+            1.0,
+            30.0,
+            ok,
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("start must be >= 0"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_pass_failure_and_cancel_paths() {
+        use crate::test_support::{temp_dir, write_script};
+        let dir = temp_dir("stabilize-run-pass-fail");
+        let cancel = AtomicBool::new(false);
+        let mut last = -1i64;
+        // Missing binary.
+        let err = run_pass(
+            Command::new(dir.join("no-ffmpeg")),
+            "fake pass",
+            1.0,
+            0,
+            &cancel,
+            &mut last,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("cannot start fake pass"), "{err}");
+        // Non-zero exit with stderr tail and stdout progress.
+        let failing = write_script(
+            &dir,
+            "ff-fail",
+            "echo 'frame=7'; echo 'out_time_us=500000'; echo 'vidstab unavailable' >&2; exit 2",
+        );
+        let mut seen = Vec::new();
+        let err = run_pass(
+            Command::new(&failing),
+            "fake detect",
+            1.0,
+            0,
+            &cancel,
+            &mut last,
+            &mut |p| seen.push(p),
+        )
+        .unwrap_err();
+        assert!(err.contains("failed"), "{err}");
+        assert!(err.contains("vidstab unavailable"), "{err}");
+        assert!(!seen.is_empty(), "progress reported before failure");
+        // Cancel while stdout is open and the child sleeps.
+        let slow = write_script(&dir, "ff-slow", "exec sleep 30");
+        let cancel_now = AtomicBool::new(true);
+        let err = run_pass(
+            Command::new(&slow),
+            "fake detect",
+            1.0,
+            0,
+            &cancel_now,
+            &mut last,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, "video stabilization cancelled");
+        // Progress parsing with frame count on success.
+        let ok = write_script(
+            &dir,
+            "ff-ok",
+            "echo 'frame=23'; echo 'out_time=00:00:00.500000'; echo 'progress=end'",
+        );
+        let frames = run_pass(
+            Command::new(&ok),
+            "fake transform",
+            1.0,
+            50,
+            &cancel,
+            &mut last,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(frames, Some(23));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
