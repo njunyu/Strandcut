@@ -18,6 +18,7 @@
 
 pub mod compose;
 pub mod decode;
+pub mod formats;
 pub mod loudness;
 pub mod peaks;
 pub mod proxy;

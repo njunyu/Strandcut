@@ -1,0 +1,277 @@
+// Component states gallery (component engineering batch C).
+// Built only with `--features ui-gallery` (bin strandcut-ui-gallery),
+// never shipped in the product. tests/ui_contract.rs fails when a
+// base component from ui/components/manifest.json is not
+// instantiated here. Resting / disabled / selected / expanded
+// states are rendered statically in zh + en for manual review.
+// Pixel baselines (rest / hover / pressed / focus) use the separate
+// deterministic ASCII board ui/gallery-snapshot.slint and
+// tests/gallery_snapshots.rs (docs/component-engineering.md §8.3).
+import { Theme } from "theme.slint";
+import {
+    IconButton, ToolButton, TabButton, Panel, Separator,
+    SliderRow, Dropdown, Splitter, HSplitter, KeyframeToggle,
+} from "components/widgets.slint";
+import { ColorPalettePicker } from "components/color-picker.slint";
+
+component GalleryCard inherits Rectangle {
+    in property <string> heading;
+    background: Theme.bg-pane;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    VerticalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-m;
+        Text {
+            text: root.heading;
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 600;
+        }
+        @children
+    }
+}
+
+export component GalleryWindow inherits Window {
+    in property <bool> is-zh: true;
+    title: root.is-zh ? "Strandcut 组件画廊" : "Strandcut component gallery";
+    width: 1280px;
+    height: 800px;
+    background: Theme.bg-window;
+
+    VerticalLayout {
+        padding: Theme.space-l;
+        spacing: Theme.space-m;
+
+        Text {
+            text: root.is-zh
+                ? "基础组件状态矩阵（rest / selected / disabled / expanded）"
+                : "Base component state matrix (rest / selected / disabled / expanded)";
+            color: Theme.text-primary;
+            font-size: Theme.font-heading;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            horizontal-stretch: 1;
+
+            // Left column: icon buttons, tabs, keyframe toggle, sliders, colour picker.
+            VerticalLayout {
+                spacing: Theme.space-m;
+                horizontal-stretch: 1;
+
+                GalleryCard {
+                    heading: "IconButton";
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        alignment: start;
+                        IconButton {
+                            icon: @image-url("icons/magnet.svg");
+                            label: "Label";
+                            tooltip: "Label";
+                        }
+                        IconButton {
+                            icon: @image-url("icons/magnet.svg");
+                            label: "Primary";
+                            tooltip: "Primary";
+                            primary: true;
+                        }
+                        IconButton {
+                            icon: @image-url("icons/magnet.svg");
+                            label: "Toggled";
+                            tooltip: "Toggled";
+                            toggle: true;
+                            checked: true;
+                        }
+                        IconButton {
+                            icon: @image-url("icons/magnet.svg");
+                            label: "Disabled";
+                            tooltip: "Disabled";
+                            enabled: false;
+                        }
+                    }
+                }
+
+                GalleryCard {
+                    heading: "ToolButton / KeyframeToggle";
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        alignment: start;
+                        ToolButton {
+                            icon: @image-url("icons/magnet.svg");
+                            tooltip: "Snap";
+                        }
+                        ToolButton {
+                            icon: @image-url("icons/magnet.svg");
+                            tooltip: "Snap (checked)";
+                            toggle: true;
+                            checked: true;
+                        }
+                        ToolButton {
+                            icon: @image-url("icons/magnet.svg");
+                            tooltip: "Disabled";
+                            enabled: false;
+                        }
+                        KeyframeToggle {
+                            label: root.is-zh ? "关键帧" : "Keyframe";
+                        }
+                        KeyframeToggle {
+                            label: root.is-zh ? "关键帧（激活）" : "Keyframe (active)";
+                            active: true;
+                        }
+                    }
+                }
+
+                GalleryCard {
+                    heading: "TabButton";
+                    HorizontalLayout {
+                        spacing: Theme.space-s;
+                        alignment: start;
+                        TabButton {
+                            label: root.is-zh ? "选中" : "Selected";
+                            selected: true;
+                            rest-background: Theme.bg-button;
+                        }
+                        TabButton {
+                            label: root.is-zh ? "静息" : "Rest";
+                            rest-background: Theme.bg-button;
+                        }
+                        TabButton {
+                            label: root.is-zh ? "禁用" : "Disabled";
+                            enabled: false;
+                            rest-background: Theme.bg-button;
+                        }
+                    }
+                }
+
+                GalleryCard {
+                    heading: "SliderRow";
+                    SliderRow {
+                        label: root.is-zh ? "不透明度" : "Opacity";
+                        value-label: "100%";
+                        value: 1;
+                    }
+                }
+
+                GalleryCard {
+                    heading: "ColorPalettePicker";
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        ColorPalettePicker {
+                            label: root.is-zh ? "填充" : "Fill";
+                            is-zh: root.is-zh;
+                            hex-text: "FFD97A";
+                            current-color: Theme.accent-warn;
+                            horizontal-stretch: 1;
+                        }
+                        ColorPalettePicker {
+                            label: root.is-zh ? "边框" : "Border";
+                            is-zh: root.is-zh;
+                            allow-none: true;
+                            is-none: true;
+                            hex-text: "None";
+                            current-color: Theme.accent-warn;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+
+            // Right column: panel, separator, dropdown, splitters, second slider row.
+            VerticalLayout {
+                spacing: Theme.space-m;
+                horizontal-stretch: 1;
+
+                GalleryCard {
+                    heading: "Panel / Separator";
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        height: 64px;
+                        Panel {
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.is-zh ? "面板表面" : "Panel surface";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Separator { height: 64px; }
+                        Panel {
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.is-zh ? "第二面板" : "Second panel";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-small;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                GalleryCard {
+                    heading: "Dropdown";
+                    Dropdown {
+                        model: ["Alpha", "Beta", "Gamma"];
+                        current-index: 0;
+                    }
+                }
+
+                GalleryCard {
+                    heading: "SliderRow (range)";
+                    SliderRow {
+                        label: root.is-zh ? "音量" : "Level";
+                        value-label: "-6 dB";
+                        minimum: -60;
+                        maximum: 6;
+                        value: -6;
+                    }
+                }
+
+                GalleryCard {
+                    heading: "Splitter / HSplitter";
+                    HorizontalLayout {
+                        spacing: Theme.space-l;
+                        height: 72px;
+                        VerticalLayout {
+                            width: 140px;
+                            Rectangle {
+                                background: Theme.bg-panel;
+                                border-radius: Theme.radius-m;
+                                width: 120px;
+                                height: 100%;
+                            }
+                            Splitter {
+                                x: 120px;
+                                target-width: 120px;
+                                min-target: 80px;
+                                max-target: 200px;
+                                label: root.is-zh ? "调整面板宽度" : "Resize pane";
+                                height: 72px;
+                            }
+                        }
+                        VerticalLayout {
+                            Rectangle {
+                                background: Theme.bg-panel;
+                                border-radius: Theme.radius-m;
+                                width: 180px;
+                                height: 48px;
+                            }
+                            HSplitter {
+                                target-height: 180px;
+                                min-target: 120px;
+                                max-target: 240px;
+                                label: root.is-zh ? "调整时间轴高度" : "Resize timeline";
+                                width: 180px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

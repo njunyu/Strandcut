@@ -17,31 +17,59 @@ import re
 import sys
 
 UI = "crates/strandcut-app/ui"
+# Whitelist mirroring crates/strandcut-app/tests/single_entry_guard.rs
+# (keep the two in sync; the Rust test is authoritative).
 WHITELIST = {
-    # pane-local name, program vs source monitor
-    "activate": {"panes/preview-pane.slint", "panes/source-monitor.slint"},
-    # generic sub-component callback (buttons/rows)
-    # color/inspector/title-bar tabs moved to shared TabButton
-    # (component engineering batch), so their pane-local
-    # `clicked` bindings are gone.
+    # settings-page forwards ShortcutRow extracted to settings-cards.slint
+    "begin-capture": {"panes/settings-cards.slint", "panes/settings-page.slint"},
+    # generic sub-component callback (buttons/rows), not one action
     "clicked": {
         "components/widgets.slint",
         "panes/home-pane.slint",
         "panes/library-pane.slint",
         "panes/mixer-pane.slint",
+        "panes/settings-cards.slint",
+    },
+    # settings-page forwards SettingsModelsPane extracted to settings-models.slint
+    "cancel-model-download": {"panes/settings-models.slint", "panes/settings-page.slint"},
+    "delete-model": {
+        "panes/settings-cards.slint",
+        "panes/settings-models.slint",
         "panes/settings-page.slint",
     },
-    # shared RecoveryBanner forwarded by the home page
+    "download-model": {"panes/settings-models.slint", "panes/settings-page.slint"},
+    "select-caption-model": {"panes/settings-models.slint", "panes/settings-page.slint"},
+    # settings-page forwards SettingsSystemPane extracted to settings-system.slint
+    "set-mcp-enabled": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "apply-mcp-port": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "mcp-token-copied": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "regenerate-mcp-token": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "check-updates": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "open-download-page": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "system-info-copied": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "open-about-link": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    "open-about-folder": {"panes/settings-page.slint", "panes/settings-system.slint"},
+    # shared RecoveryBanner shown on whichever page is open
     "dismiss-recovery": {"panes/home-pane.slint", "panes/recovery-banner.slint"},
     "recover-autosave": {"panes/home-pane.slint", "panes/recovery-banner.slint"},
     # different pages: home left rail vs editor title bar
     "new-project": {"panes/home-pane.slint", "panes/title-bar.slint"},
     "open-project": {"panes/home-pane.slint", "panes/title-bar.slint"},
-    "open-settings": {"panes/home-pane.slint", "panes/title-bar.slint"},
-    # pane-local name, program vs source monitor
-    "play-pause": {"panes/preview-pane.slint", "panes/source-monitor.slint"},
-    # inspector tabs switch; library add actions preset as navigation
-    "select-section": {"panes/inspector-pane.slint", "panes/library-pane.slint"},
+    # inspector tabs were removed; speed/keyframes/effects are revealed
+    # on demand from library, timeline tray, and clip context menu
+    "select-section": {
+        "panes/library-pane.slint",
+        "panes/timeline-pane.slint",
+        "panes/timeline-tray.slint",
+    },
+    # tray buttons and clip right-click context menu share the same actions
+    "add-keyframe-at-playhead": {"panes/timeline-pane.slint", "panes/timeline-tray.slint"},
+    "delete-clip": {"panes/timeline-pane.slint", "panes/timeline-tray.slint"},
+    "split-clip": {"panes/timeline-pane.slint", "panes/timeline-tray.slint"},
+    # AI tools moved to timeline tray; library rows reuse the callback
+    "open-ai-tool": {"panes/library-pane.slint", "panes/timeline-tray.slint"},
+    # distinct row-level remove actions (recent card vs media asset)
+    "remove": {"panes/home-pane.slint", "panes/library-pane.slint"},
 }
 
 # Only files reachable from app.slint through relative
@@ -63,7 +91,7 @@ while stack:
 
 bound = {}
 for path in sorted(reachable):
-    rel = path[len(UI) + 1:]
+    rel = path[len(UI) + 1:].replace("\\", "/")  # Windows path separator
     if rel == "app.slint":
         continue
     for name in set(re.findall(r"root\.([a-z0-9-]+)\s*\(", open(path).read())):

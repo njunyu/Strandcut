@@ -15,7 +15,14 @@ import sys
 
 UI = "crates/strandcut-app/ui"
 reachable = set()
-stack = [UI + "/app.slint"]
+# Same roots as component_guard.rs: app.slint plus the dev-only
+# component gallery, snapshot board and behaviour-test harness when
+# present.
+roots = [UI + "/app.slint"]
+for extra in ("gallery.slint", "gallery-snapshot.slint", "test-harness.slint"):
+    if os.path.exists(UI + "/" + extra):
+        roots.append(UI + "/" + extra)
+stack = list(roots)
 while stack:
     path = os.path.normpath(stack.pop())
     if path in reachable:
@@ -34,7 +41,9 @@ named_re = re.compile(
 )
 fail = 0
 for path in sorted(reachable):
-    if path == UI + "/theme.slint":
+    # Compare normalised paths: on Windows os.path.join yields
+    # backslashes, so the literal "/" comparison would miss theme.slint.
+    if os.path.normpath(path) == os.path.normpath(UI + "/theme.slint"):
         continue
     for number, line in enumerate(open(path), 1):
         if hex_re.search(line):

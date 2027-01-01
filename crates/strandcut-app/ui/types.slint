@@ -49,6 +49,9 @@ export struct WaveView {
 export struct MarkerView {
     x: length,
     y: length,
+    clip-id: int,
+    fraction: float,
+    selected: bool,
 }
 
 // One generated effect-chain row (definition-table driven,
@@ -112,6 +115,14 @@ export struct MixerStripView {
     level-left: float,
     level-right: float,
     has-level: bool,
+}
+
+// One quick-pick color swatch pushed from palette.rs so no hex
+// literals ever appear in .slint files outside theme.slint.
+export struct SwatchView {
+    hex: string,
+    color: color,
+    label: string,
 }
 
 export struct TrackView {

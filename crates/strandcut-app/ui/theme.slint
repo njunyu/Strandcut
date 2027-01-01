@@ -1,63 +1,60 @@
+// GENERATED FILE — do not edit by hand. Source: ui/tokens.json
+// Regenerate: STRANDCUT_UPDATE_UI_CONTRACT=1 cargo test -p strandcut-app --test ui_contract
 // Design tokens: the single source for color, spacing, font
 // size, radius and icon size in the UI. No .slint file outside
 // this one may hardcode a color (enforced by
-// scripts/check-ui-tokens.sh). Geometry that must match Rust
-// (track row 44px, ruler 22px, gutter 140px) lives in
-// geometry.rs and is mirrored where used, not tokenized here.
+// scripts/check-ui-tokens.sh + tests/ui_contract.rs).
+// Geometry that must match Rust (track row 44px, ruler 22px,
+// gutter 140px) lives in geometry.rs and is mirrored where
+// used, not tokenized here.
 export global Theme {
-    // Surfaces
-    out property <color> bg-window: #191919;
-    out property <color> bg-pane: #1e1e1e;
-    out property <color> bg-panel: #242424;
-    out property <color> bg-row: #262626;
-    out property <color> bg-button: #2a2a2a;
-    out property <color> bg-hover: #333333;
-    out property <color> bg-hover-strong: #383838;
-    out property <color> bg-pressed: #202020;
-    out property <color> preview-bg: #0d0d0d;
-    out property <color> scrollbar-bg: #141414;
-    out property <color> banner-bg: #4a3a12;
-    out property <color> scrim: #000000aa;
-    out property <color> badge-bg: #00000099;
-    out property <color> tooltip-bg: #101010;
-    // Accent / primary
-    // Accent (Settings > Appearance sets this from Rust;
-    // default brand blue).
-    in-out property <color> primary: #3a6ea5;
-    // Translucent primary wash (selected model card fill;
-    // the radio circle stays visible through it). Set from
-    // Rust together with `primary` on accent change.
-    in-out property <color> primary-wash: #3a6ea533;
-    out property <color> primary-hover: #4a80b8;
-    out property <color> primary-pressed: #2f5c8a;
+    // Surfaces (obsidian monochrome dark palette — zero blue)
+    out property <color> bg-window: #0a0a0a;
+    out property <color> bg-pane: #121212;
+    out property <color> bg-panel: #181818;
+    out property <color> bg-row: #1c1c1c;
+    out property <color> bg-button: #222222;
+    out property <color> bg-hover: #282828;
+    out property <color> bg-hover-strong: #303030;
+    out property <color> bg-pressed: #161616;
+    out property <color> preview-bg: #050505;
+    out property <color> scrollbar-bg: #0a0a0a;
+    out property <color> banner-bg: #2e2612;
+    out property <color> scrim: #000000b3;
+    out property <color> badge-bg: #000000aa;
+    out property <color> tooltip-bg: #141414;
+    // Accent (calm elevated dark gray matching Settings buttons — no white slabs)
+    in-out property <color> primary: #2c2c2c;
+    in-out property <color> on-primary: #f4f4f5;
+    in-out property <color> primary-wash: #ffffff14;
+    out property <color> primary-hover: #383838;
+    out property <color> primary-pressed: #202020;
     out property <color> accent-warn: #ffd97a;
-    out property <color> accent-light: #9ec7ee;
+    out property <color> accent-light: #e4e4e7;
     out property <color> error: #ff8888;
     out property <color> playhead: #e33b3b;
-    // Borders
-    out property <color> border: #444444;
-    out property <color> border-strong: #555555;
-    out property <color> clip-border: #1a1a1a;
-    // Text ramp
-    out property <color> text-primary: white;
-    out property <color> text-secondary: #cccccc;
-    out property <color> text-status: #bbbbbb;
-    out property <color> text-track: #aaaaaa;
-    out property <color> text-dim: #999999;
-    out property <color> text-muted: #969696;
-    out property <color> text-faint: #8a8a8a;
-    // Timeline clips
-    out property <color> clip-media: #2f4f6f;
-    out property <color> clip-title: #55356e;
-    out property <color> clip-title-selected: #7a4a9e;
-    out property <color> clip-subtitle: #1f5749;
-    out property <color> clip-subtitle-selected: #2e7d6b;
-    out property <color> transition-band: #ffd97a55;
-    // Thumbnail strip placeholder (slot geometry identical to
-    // the loaded image: no flicker/reflow on arrival) and the
-    // waveform band/bars.
-    out property <color> thumb-placeholder: #24384d;
-    out property <color> waveform: #9ec7ee;
+    // Borders (whisper-thin neutral hairlines)
+    out property <color> border: #262626;
+    out property <color> border-strong: #363636;
+    out property <color> clip-border: #121212;
+    // Text ramp (all tokens >= 4.5:1 on every paired surface, WCAG AA)
+    out property <color> text-primary: #f4f4f5;
+    out property <color> text-secondary: #b8b8b8;
+    out property <color> text-status: #a8a8a8;
+    out property <color> text-track: #a3a3a3;
+    out property <color> text-dim: #9c9c9c;
+    out property <color> text-muted: #949494;
+    out property <color> text-faint: #8c8c8c;
+    // Timeline clips (neutral charcoal media clips)
+    out property <color> clip-media: #2b2b2b;
+    out property <color> clip-title: #383838;
+    out property <color> clip-title-selected: #4a4a4a;
+    out property <color> clip-subtitle: #24332d;
+    out property <color> clip-subtitle-selected: #2e453c;
+    out property <color> transition-band: #ffffff2e;
+    // Thumbnail placeholder & waveform (neutral monochrome)
+    out property <color> thumb-placeholder: #1f1f1f;
+    out property <color> waveform: #b0b0b0;
     out property <color> waveform-bg: #00000066;
     // Audio level meters (timeline right column).
     out property <color> meter-bg: #141414;

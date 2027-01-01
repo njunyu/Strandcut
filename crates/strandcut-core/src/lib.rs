@@ -35,11 +35,11 @@ pub use effects::{
 pub use model::PROJECT_FORMAT_VERSION;
 pub use model::{
     even_floor_dim, validate_canvas, validate_track_mix, Clip, ClipId, ClipKind, ExportCodec,
-    ExportEncoder, ExportPreferences, ExportResolution, Marker, MarkerId, MediaId, MediaItem,
-    MediaKind, Project, SubtitleExportMode, TextAlign, TextStyle, Timeline, TimelineId,
-    TitleAnchor, Track, TrackId, CANVAS_MAX_DIM, CANVAS_MAX_FPS, CANVAS_MIN_DIM, CANVAS_MIN_FPS,
-    EXPORT_AUDIO_KBPS_MAX, EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX, EXPORT_CRF_MIN,
-    MARKER_DEFAULT_COLOR, MARKER_NAME_MAX_CHARS, TRACK_GAIN_MAX,
+    ExportContainer, ExportEncoder, ExportPixelFormat, ExportPreferences, ExportResolution, Marker,
+    MarkerId, MediaId, MediaItem, MediaKind, Project, SubtitleExportMode, TextAlign, TextStyle,
+    Timeline, TimelineId, TitleAnchor, Track, TrackId, CANVAS_MAX_DIM, CANVAS_MAX_FPS,
+    CANVAS_MIN_DIM, CANVAS_MIN_FPS, EXPORT_AUDIO_KBPS_MAX, EXPORT_AUDIO_KBPS_MIN, EXPORT_CRF_MAX,
+    EXPORT_CRF_MIN, MARKER_DEFAULT_COLOR, MARKER_NAME_MAX_CHARS, TRACK_GAIN_MAX,
 };
 pub use p1::{
     cubic_bezier_ease, effective_transition, ClipKeyframes, ClipP1, Easing, Effect, EffectKind,

@@ -1,6 +1,6 @@
 # 首页项目列表页方案（已实现，2026-12-29）
 
-目标：启动进入项目列表首页（参考截图结构，不抄 Concat 品牌/素材）：左栏
+目标：启动进入项目列表首页：左栏
 「新建项目 / 打开项目」+ 底部链接，右栏「欢迎回来」+ 项目卡片网格
 （封面缩略图、时长角标、名称、相对时间、分辨率）。点卡片进编辑器，
 编辑器可返回首页。
@@ -8,7 +8,7 @@
 > **实现状态**：三批落地——批次 1 数据层（`recent.rs` + 封面选取 +
 > `cover-` 缩略图缓存）、批次 2 UI 与接线（`home-pane.slint`、页面切换、
 > dirty 确认、恢复横幅、file.home Ctrl+0）、批次 3 收尾（首页 zh/en
-> 视觉回归基线 `docs/visual-baseline/home-{zh,en}.png`，经
+> 视觉回归基线 `docs/visual-baseline/home-{zh,en}.png.b64`，经
 > `STRANDCUT_HOME_FIXTURE` 注入假 recent；覆盖率门禁实测）。
 > 与方案的偏差：封面未新增 `Job::Cover`，复用 Thumb job +
 > `ThumbKey::cover`（480px）；卡片网格用宽度推导列数的 GridLayout
@@ -122,8 +122,8 @@
   文档 / 键盘快捷键 / GitHub / 报告问题——只放真实
   目标（仓库 README、快捷键设置页、GitHub 仓库、
   GitHub Issues），用系统浏览器打开；无 Discord 等
-  不存在渠道，不放假链接。截图的「Concat Hub」推广卡
-  不做（无对应服务），位置留空或放版本/更新说明入口。
+  不存在渠道，不放假链接。推广卡位不做（无对应服务），
+  位置留空或放版本/更新说明入口。
 - 右栏：标题「欢迎回来」+ 卡片网格（FlowLayout 或
   定列 GridLayout + ScrollView 隐藏滚动条，沿用现
   滚动条规范）；空列表时空状态文案 + 新建/打开按钮。

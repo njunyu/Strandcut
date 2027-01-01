@@ -1,0 +1,77 @@
+# Component API snapshot — GENERATED from ui/components/manifest.json.
+# A diff is an API change: regenerate deliberately with
+#   STRANDCUT_UPDATE_UI_CONTRACT=1 cargo test -p strandcut-app --test ui_contract
+# and record breaking changes in CHANGELOG.md (docs/ui-components.md).
+IconButton [components/widgets.slint] inherits Rectangle (base, stable)
+  in image icon
+  in string label
+  in string tooltip = root.label
+  in bool enabled = true
+  in bool primary = false
+  in bool checked = false
+  in bool toggle = false
+  in length btn-width = 0px
+  callback clicked()
+ToolButton [components/widgets.slint] inherits IconButton (base, stable)
+TabButton [components/widgets.slint] inherits Rectangle (base, stable)
+  in string label
+  in bool selected = false
+  in bool enabled = true
+  in length font-size = Theme.font-body
+  in int font-weight = 400
+  in color rest-background = transparent
+  in color text-color = Theme.text-secondary
+  in length padding-inline = 10px
+  in length radius = Theme.radius-m
+  callback clicked()
+Panel [components/widgets.slint] inherits Rectangle (base, stable)
+Separator [components/widgets.slint] inherits Rectangle (base, stable)
+  in bool vertical = true
+SliderRow [components/widgets.slint] inherits VerticalLayout (base, stable)
+  in string label
+  in string value-label
+  in float minimum = 0
+  in float maximum = 1
+  in-out float value
+  callback changed(float)
+Dropdown [components/widgets.slint] inherits ComboBox (base, stable)
+  callback picked(int)
+Splitter [components/widgets.slint] inherits Rectangle (base, stable)
+  in-out length target-width
+  in length min-target = 180px
+  in length max-target = 560px
+  in bool invert = false
+  in string label
+  callback resized()
+HSplitter [components/widgets.slint] inherits Rectangle (base, stable)
+  in-out length target-height
+  in length min-target = 140px
+  in length max-target = 480px
+  in bool invert = true
+  in string label
+  callback resized()
+KeyframeToggle [components/widgets.slint] inherits Rectangle (base, stable)
+  in string label = "Keyframe"
+  in bool active = false
+  callback clicked()
+ColorPalettePicker [components/color-picker.slint] inherits Rectangle (base, stable)
+  in string label
+  in bool is-zh = true
+  in bool allow-none = false
+  in bool is-none = false
+  in color current-color
+  in-out string hex-text
+  in float hue = 0
+  in float sat = 0
+  in float val = 1
+  in float alpha = 1
+  in image sv-image
+  in image hue-image
+  in [SwatchView] swatches
+  in-out bool expanded = false
+  callback toggle-none()
+  callback pick-swatch(string)
+  callback set-sv(float, float)
+  callback set-hue(float)
+  callback set-alpha(float)
+  callback commit-hex(string)

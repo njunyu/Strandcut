@@ -21,114 +21,82 @@
 // their row counts are bounded by construction.
 import { Theme } from "../theme.slint";
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { IconButton, Panel, TabButton } from "../components/widgets.slint";
+import { IconButton, Panel, Separator, TabButton } from "../components/widgets.slint";
 import { AssetView, BrowserRowView } from "../types.slint";
 
-// One category tab: icon over label, flat until selected
-// (brand-primary background), hover wash, pressed state,
-// Tab-reachable with a focus ring (click never steals focus).
-component CategoryTab inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> selected;
-    callback clicked();
-    width: 34px;
-    height: 46px;
-    border-radius: Theme.radius-m;
-    border-width: focus.has-focus ? 1px : 0px;
-    border-color: Theme.accent-light;
-    background: root.selected
-        ? (touch.pressed ? Theme.primary-pressed
-            : touch.has-hover ? Theme.primary-hover : Theme.primary)
-        : touch.pressed ? Theme.bg-pressed
-        : touch.has-hover ? Theme.bg-hover : transparent;
-    accessible-role: tab;
-    accessible-label: root.label;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.clicked(); }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        HorizontalLayout {
-            alignment: center;
-            Image {
-                source: root.icon;
-                width: Theme.icon-l;
-                height: Theme.icon-l;
-                colorize: root.selected ? Theme.text-primary : Theme.text-secondary;
-            }
-        }
-        Text {
-            text: root.label;
-            color: root.selected ? Theme.text-primary : Theme.text-secondary;
-            font-size: Theme.font-caption;
-            horizontal-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    focus := FocusScope {
-        x: 0;
-        width: 0;
-        key-pressed(event) => {
-            if (event.text == Key.Space || event.text == Key.Return) {
-                root.clicked();
-                return accept;
-            }
-            return reject;
-        }
-    }
-}
-
 // One asset row in the virtualized list. Fixed height
-// (38px card + 4px gap) so ListView height estimation is
-// exact. Click loads the asset into the Source monitor.
+// (50px card + 4px gap) so ListView height estimation is
+// exact. Click adds the asset to the timeline.
 component AssetRow inherits Rectangle {
     in property <AssetView> asset;
     callback clicked();
-    height: 42px;
+    callback remove();
+    height: 54px;
     Rectangle {
-        height: 38px;
-        border-radius: 5px;
+        height: 50px;
+        border-radius: Theme.radius-m;
         background: touch.pressed ? Theme.bg-pressed
             : touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+        border-width: touch.has-hover ? 1px : 0px;
+        border-color: Theme.border;
         accessible-role: button;
         accessible-label: root.asset.name;
         accessible-action-default => { root.clicked(); }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
         HorizontalLayout {
-            padding: 6px;
-            spacing: 7px;
+            padding: Theme.space-s;
+            spacing: Theme.space-m;
             VerticalLayout {
                 alignment: center;
-                Image {
-                    source: root.asset.kind == 1 ? @image-url("../icons/audio-lines.svg")
-                        : root.asset.kind == 2 ? @image-url("../icons/image.svg")
-                        : @image-url("../icons/video.svg");
-                    width: Theme.icon-l;
-                    height: Theme.icon-l;
-                    colorize: Theme.accent-light;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: Theme.radius-s;
+                    background: Theme.bg-panel;
+                    Image {
+                        width: Theme.icon-l;
+                        height: Theme.icon-l;
+                        source: root.asset.kind == 1 ? @image-url("../icons/audio-lines.svg")
+                            : root.asset.kind == 2 ? @image-url("../icons/image.svg")
+                            : @image-url("../icons/video.svg");
+                        colorize: Theme.accent-light;
+                    }
                 }
             }
             VerticalLayout {
-                spacing: 1px;
-                Text { text: root.asset.name; color: Theme.text-primary; font-size: Theme.font-small; overflow: elide; }
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: root.asset.name; color: Theme.text-primary; font-size: Theme.font-small; font-weight: 600; overflow: elide; }
                 Text { text: root.asset.detail; color: Theme.text-dim; font-size: Theme.font-caption; overflow: elide; }
             }
             VerticalLayout {
                 alignment: center;
-                Image {
-                    source: @image-url("../icons/plus.svg");
-                    width: Theme.icon-s;
-                    height: Theme.icon-s;
-                    colorize: Theme.text-muted;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Theme.radius-s;
+                    background: remove-touch.pressed ? Theme.bg-pressed
+                        : remove-touch.has-hover ? Theme.bg-hover-strong : transparent;
+                    accessible-role: button;
+                    accessible-label: "Remove";
+                    Image {
+                        width: Theme.icon-s;
+                        height: Theme.icon-s;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("../icons/x.svg");
+                        colorize: remove-touch.has-hover ? Theme.error : Theme.text-faint;
+                    }
+                    remove-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.remove(); }
+                    }
                 }
             }
-        }
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
         }
     }
 }
@@ -185,6 +153,7 @@ export component LibraryPane inherits Panel {
     in-out property <string> t-effect-browser-empty;
     callback import-media();
     callback add-media-clip(int);
+    callback remove-media-asset(int);
     callback add-title();
     callback add-subtitle();
     callback import-subtitles();
@@ -197,28 +166,47 @@ export component LibraryPane inherits Panel {
     // Definition-table index of the clicked effect.
     callback browser-apply(int);
     background: Theme.bg-pane;
-    border-radius: Theme.radius-m;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
     VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 2px;
-            CategoryTab { icon: @image-url("../icons/film.svg"); label: root.t-cat-media; selected: root.category == 0; clicked => { root.category = 0; root.category-changed(0); } }
-            CategoryTab { icon: @image-url("../icons/music.svg"); label: root.t-cat-audio; selected: root.category == 1; clicked => { root.category = 1; root.category-changed(1); } }
-            CategoryTab { icon: @image-url("../icons/type.svg"); label: root.t-cat-text; selected: root.category == 2; clicked => { root.category = 2; root.category-changed(2); } }
-            CategoryTab { icon: @image-url("../icons/captions.svg"); label: root.t-cat-subtitles; selected: root.category == 3; clicked => { root.category = 3; root.category-changed(3); } }
-            CategoryTab { icon: @image-url("../icons/sparkles.svg"); label: root.t-cat-effects; selected: root.category == 4; clicked => { root.category = 4; root.category-changed(4); } }
-        }
-        // Media / audio: pinned import, virtualized rows,
-        // pinned footer. The list only stretches when it has
-        // rows, so the empty state keeps the footer directly
-        // under the empty text (visual baseline unchanged).
-        if root.category <= 1: IconButton {
-            icon: @image-url("../icons/import.svg");
-            label: root.t-import-media;
-            tooltip: root.t-import-media-tip;
-            btn-width: root.width - 16px;
-            clicked => { root.import-media(); }
+        padding: Theme.space-m;
+        spacing: Theme.space-s;
+        // Navigation tabs live in the unified scrollable strip in app.slint.
+        // Single canonical import button (Media tab only; no duplicate in Audio).
+        if root.category == 0: Rectangle {
+            height: Theme.button-height + 4px;
+            border-radius: Theme.radius-m;
+            border-width: 1px;
+            border-color: import-touch.has-hover ? Theme.primary : Theme.border;
+            background: import-touch.pressed ? Theme.bg-pressed
+                : import-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+            accessible-role: button;
+            accessible-label: root.t-import-media-tip;
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.space-s;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../icons/import.svg");
+                        width: Theme.icon-m;
+                        height: Theme.icon-m;
+                        colorize: Theme.text-primary;
+                    }
+                }
+                Text {
+                    text: root.t-import-media;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+            }
+            import-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.import-media(); }
+            }
         }
         if root.category == 0 && root.assets.length == 0: Text {
             text: root.t-library-empty;
@@ -238,6 +226,7 @@ export component LibraryPane inherits Panel {
             for asset in (root.category == 1 ? root.audio-assets : root.assets): AssetRow {
                 asset: asset;
                 clicked => { root.add-media-clip(asset.index); }
+                remove => { root.remove-media-asset(asset.index); }
             }
         }
         if root.category <= 1 && root.assets.length > 0: Text {
@@ -246,33 +235,8 @@ export component LibraryPane inherits Panel {
             font-size: Theme.font-caption;
             wrap: word-wrap;
         }
-        // Proxy status only (single-entry #8): the toggle +
-        // cache cleanup live in Settings > General; this line
-        // is read-only.
-        if root.category == 0: Text {
-            text: root.proxy-label;
-            color: Theme.text-faint;
-            font-size: Theme.font-caption;
-        }
-        if root.category == 1: IconButton {
-            icon: @image-url("../icons/mic.svg");
-            label: root.t-ai-tts;
-            btn-width: root.width - 16px;
-            clicked => { root.open-ai-tool(0); }
-        }
-        if root.category == 1: IconButton {
-            icon: @image-url("../icons/audio-lines.svg");
-            label: root.t-ai-denoise;
-            btn-width: root.width - 16px;
-            clicked => { root.open-ai-tool(1); }
-        }
-        if root.category == 1: IconButton {
-            icon: @image-url("../icons/split.svg");
-            label: root.t-ai-separate;
-            btn-width: root.width - 16px;
-            clicked => { root.open-ai-tool(5); }
-        }
-        // Text / subtitles / effects: bounded row counts,
+        // AI audio tools (TTS / denoise / stem separation) live in TimelineTray.
+        // Combined Text & Subtitles / Effects: bounded row counts,
         // plain scrolling column.
         if root.category >= 2: scroll := ScrollView {
             vertical-scrollbar-policy: always-off;
@@ -283,43 +247,91 @@ export component LibraryPane inherits Panel {
                 width: parent.width;
                 height: max(scroll.content-height, self.preferred-height);
                 spacing: 6px;
-            if root.category == 2: Text {
-                text: root.t-text-hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-            if root.category == 2: IconButton {
-                icon: @image-url("../icons/type.svg");
-                label: root.t-add-title;
-                tooltip: root.t-add-title-tip;
-                btn-width: root.width - 16px;
-                clicked => { root.add-title(); root.select-section(5); }
-            }
-            if root.category == 3: IconButton {
-                icon: @image-url("../icons/captions.svg");
-                label: root.t-add-subtitle;
-                tooltip: root.t-add-subtitle-tip;
-                btn-width: root.width - 16px;
-                clicked => { root.add-subtitle(); root.select-section(5); }
-            }
-            if root.category == 3: IconButton {
-                icon: @image-url("../icons/import.svg");
-                label: root.t-import-subtitles;
-                btn-width: root.width - 16px;
-                clicked => { root.import-subtitles(); }
-            }
-            if root.category == 3: IconButton {
-                icon: @image-url("../icons/captions.svg");
-                label: root.t-export-subtitles;
-                btn-width: root.width - 16px;
-                clicked => { root.export-subtitles(); }
-            }
-            if root.category == 3: IconButton {
-                icon: @image-url("../icons/sparkles.svg");
-                label: root.t-ai-captions;
-                btn-width: root.width - 16px;
-                clicked => { root.open-ai-captions(); }
+            if root.category == 2 || root.category == 3: VerticalLayout {
+                spacing: 4px;
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-m;
+                    background: title-touch.pressed ? Theme.bg-pressed
+                        : title-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                    accessible-role: button;
+                    accessible-label: root.t-add-title-tip;
+                    HorizontalLayout {
+                        padding-left: Theme.space-m;
+                        padding-right: Theme.space-m;
+                        spacing: Theme.space-m;
+                        VerticalLayout {
+                            alignment: center;
+                            Image { source: @image-url("../icons/type.svg"); width: Theme.icon-m; height: Theme.icon-m; colorize: Theme.accent-light; }
+                        }
+                        Text { text: root.t-add-title; color: Theme.text-secondary; font-size: Theme.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    }
+                    title-touch := TouchArea { mouse-cursor: pointer; clicked => { root.add-title(); root.select-section(5); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-m;
+                    background: sub-touch.pressed ? Theme.bg-pressed
+                        : sub-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                    accessible-role: button;
+                    accessible-label: root.t-add-subtitle-tip;
+                    HorizontalLayout {
+                        padding-left: Theme.space-m;
+                        padding-right: Theme.space-m;
+                        spacing: Theme.space-m;
+                        VerticalLayout {
+                            alignment: center;
+                            Image { source: @image-url("../icons/captions.svg"); width: Theme.icon-m; height: Theme.icon-m; colorize: Theme.accent-light; }
+                        }
+                        Text { text: root.t-add-subtitle; color: Theme.text-secondary; font-size: Theme.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    }
+                    sub-touch := TouchArea { mouse-cursor: pointer; clicked => { root.add-subtitle(); root.select-section(5); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-m;
+                    background: ai-cap-touch.pressed ? Theme.bg-pressed
+                        : ai-cap-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                    accessible-role: button;
+                    accessible-label: root.t-ai-captions;
+                    HorizontalLayout {
+                        padding-left: Theme.space-m;
+                        padding-right: Theme.space-m;
+                        spacing: Theme.space-m;
+                        VerticalLayout {
+                            alignment: center;
+                            Image { source: @image-url("../icons/sparkles.svg"); width: Theme.icon-m; height: Theme.icon-m; colorize: Theme.accent-light; }
+                        }
+                        Text { text: root.t-ai-captions; color: Theme.text-secondary; font-size: Theme.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    }
+                    ai-cap-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-ai-captions(); } }
+                }
+                Separator { vertical: false; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        border-radius: Theme.radius-m;
+                        background: imp-sub-touch.pressed ? Theme.bg-pressed
+                            : imp-sub-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+                        accessible-role: button;
+                        accessible-label: root.t-import-subtitles;
+                        Text { text: root.t-import-subtitles; color: Theme.text-secondary; font-size: Theme.font-caption; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        imp-sub-touch := TouchArea { mouse-cursor: pointer; clicked => { root.import-subtitles(); } }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        border-radius: Theme.radius-m;
+                        background: exp-sub-touch.pressed ? Theme.bg-pressed
+                            : exp-sub-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+                        accessible-role: button;
+                        accessible-label: root.t-export-subtitles;
+                        Text { text: root.t-export-subtitles; color: Theme.text-secondary; font-size: Theme.font-caption; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        exp-sub-touch := TouchArea { mouse-cursor: pointer; clicked => { root.export-subtitles(); } }
+                    }
+                }
             }
             if root.category == 4: Text {
                 text: root.t-effects-hint;
@@ -417,23 +429,47 @@ export component LibraryPane inherits Panel {
                     }
                 }
             }
-            if root.category == 4: IconButton {
-                icon: @image-url("../icons/scan-face.svg");
-                label: root.t-ai-matte;
-                btn-width: root.width - 16px;
-                clicked => { root.open-ai-tool(2); }
-            }
-            if root.category == 4: IconButton {
-                icon: @image-url("../icons/scaling.svg");
-                label: root.t-ai-upscale;
-                btn-width: root.width - 16px;
-                clicked => { root.open-ai-tool(3); }
-            }
-            if root.category == 4: IconButton {
-                icon: @image-url("../icons/activity.svg");
-                label: root.t-ai-stabilize;
-                btn-width: root.width - 16px;
-                clicked => { root.open-ai-tool(4); }
+            if root.category == 4: Separator { vertical: false; }
+            if root.category == 4: VerticalLayout {
+                spacing: 4px;
+                for tool in [
+                    { icon: @image-url("../icons/scan-face.svg"), label: root.t-ai-matte, id: 2 },
+                    { icon: @image-url("../icons/scaling.svg"), label: root.t-ai-upscale, id: 3 },
+                    { icon: @image-url("../icons/activity.svg"), label: root.t-ai-stabilize, id: 4 },
+                ]: Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-m;
+                    background: ai-touch.pressed ? Theme.bg-pressed
+                        : ai-touch.has-hover ? Theme.bg-hover : Theme.bg-row;
+                    accessible-role: button;
+                    accessible-label: tool.label;
+                    HorizontalLayout {
+                        padding-left: Theme.space-m;
+                        padding-right: Theme.space-m;
+                        spacing: Theme.space-m;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: tool.icon;
+                                width: Theme.icon-m;
+                                height: Theme.icon-m;
+                                colorize: Theme.accent-light;
+                            }
+                        }
+                        Text {
+                            text: tool.label;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                    ai-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-ai-tool(tool.id); }
+                    }
+                }
             }
                 Rectangle { vertical-stretch: 1; }
             }

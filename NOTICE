@@ -89,6 +89,9 @@ Third-party components
   option for its use and distribution of Slint; the combined work is
   distributed under AGPL-3.0-or-later as stated above. The
   royalty-free and commercial options are not relied upon.
+  The dev-only component behaviour tests use i-slint-backend-testing
+  from the same project under the same tri-license (GPL-3.0-only
+  option elected); it is a test dependency and is not shipped.
 - rfd (native file dialogs) is MIT licensed.
 - raw-window-handle (Windows HWND access for DWM caption
   tinting) is MIT OR Apache-2.0 licensed.
@@ -198,6 +201,11 @@ Third-party components
   transitive dependencies) are MIT / Apache-2.0 or similarly
   permissive licensed; see Cargo.lock. Re-check the full dependency
   license set before each release.
+- Bitstream Vera Sans (crates/strandcut-app/ui/fonts/Vera.ttf.b64,
+  license text in crates/strandcut-app/ui/fonts/LICENSE-Vera.txt)
+  is distributed under the Bitstream Vera Fonts copyright and is
+  used only by the dev-only gallery snapshot test for deterministic
+  offscreen text rendering; it is not embedded in the shipped app.
 
 The software video encoders reached through FFmpeg carry their own
 licenses: libx264 and libx265 are GPL-2.0-or-later; libsvtav1

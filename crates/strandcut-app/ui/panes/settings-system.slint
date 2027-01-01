@@ -1,0 +1,345 @@
+// Settings system categories extracted from settings-page.slint:
+// 6 Automation (MCP loopback server), 7 Version (manual update check),
+// 8 About (system info, links, log/config folders).
+import { Theme } from "../theme.slint";
+import { Button, LineEdit, ProgressIndicator, Switch } from "std-widgets.slint";
+import { IconButton } from "../components/widgets.slint";
+import { SystemInfoRowView } from "../types.slint";
+
+export component SettingsSystemPane inherits VerticalLayout {
+    in-out property <int> category: 6;
+    // Automation (MCP)
+    in-out property <bool> mcp-enabled;
+    in-out property <string> mcp-status;
+    in-out property <bool> mcp-status-error;
+    in-out property <string> mcp-endpoint;
+    in-out property <string> mcp-port-text;
+    in-out property <string> mcp-token;
+    in-out property <bool> mcp-token-visible;
+    in-out property <string> t-automation-note;
+    in-out property <string> t-mcp-enable;
+    in-out property <string> t-mcp-connected;
+    in-out property <string> t-mcp-address;
+    in-out property <string> t-mcp-port;
+    in-out property <string> t-mcp-apply-port;
+    in-out property <string> t-mcp-token;
+    in-out property <string> t-mcp-token-none;
+    in-out property <string> t-mcp-show-token;
+    in-out property <string> t-mcp-hide-token;
+    in-out property <string> t-mcp-copy-token;
+    in-out property <string> t-mcp-regenerate;
+    in-out property <string> t-mcp-security-note;
+    // Version
+    in-out property <string> t-version;
+    in-out property <string> version-label;
+    in-out property <bool> update-checking;
+    in-out property <bool> update-available;
+    in-out property <string> update-status;
+    in-out property <bool> update-status-error;
+    in-out property <string> update-last-checked;
+    in-out property <string> t-checking-updates;
+    in-out property <string> t-check-updates;
+    in-out property <string> t-open-download-page;
+    in-out property <string> t-version-note;
+    // About
+    in-out property <string> t-license;
+    in-out property <string> t-system-info;
+    in-out property <string> t-copy-system-info;
+    in-out property <string> system-info-text;
+    in-out property <[SystemInfoRowView]> system-info-rows;
+    in-out property <string> t-sys-probe-note;
+    in-out property <string> t-home-github;
+    in-out property <string> t-home-docs;
+    in-out property <string> t-home-report-issue;
+    in-out property <bool> about-has-log-dir;
+    in-out property <bool> about-has-config-dir;
+    in-out property <string> t-open-log-folder;
+    in-out property <string> t-open-config-folder;
+    in-out property <string> about-status;
+
+    callback set-mcp-enabled(bool);
+    callback apply-mcp-port(string);
+    callback mcp-token-copied();
+    callback regenerate-mcp-token();
+    callback check-updates();
+    callback open-download-page();
+    callback system-info-copied();
+    callback open-about-link(int);
+    callback open-about-folder(int);
+
+    spacing: 12px;
+
+    if root.category == 6: VerticalLayout {
+        spacing: 12px;
+        Text {
+            text: root.t-automation-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+        Switch {
+            text: root.t-mcp-enable;
+            checked <=> root.mcp-enabled;
+            toggled => { root.set-mcp-enabled(self.checked); }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: root.mcp-status;
+                color: root.mcp-status-error ? Theme.error : Theme.text-secondary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.t-mcp-connected;
+                color: Theme.text-dim;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.t-mcp-address; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+            Text {
+                text: root.mcp-endpoint;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.t-mcp-port; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+            LineEdit {
+                width: 110px;
+                text <=> root.mcp-port-text;
+                input-type: number;
+                accepted => { root.apply-mcp-port(root.mcp-port-text); }
+            }
+            Button {
+                text: root.t-mcp-apply-port;
+                horizontal-stretch: 0;
+                clicked => { root.apply-mcp-port(root.mcp-port-text); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.t-mcp-token; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 30px;
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.bg-panel;
+                token-input := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.mcp-token;
+                    read-only: true;
+                    single-line: true;
+                    input-type: root.mcp-token-visible ? InputType.text : InputType.password;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    selection-background-color: Theme.primary;
+                    selection-foreground-color: Theme.text-primary;
+                }
+                if root.mcp-token == "": Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.t-mcp-token-none;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            IconButton {
+                icon: root.mcp-token-visible
+                    ? @image-url("../icons/eye-off.svg")
+                    : @image-url("../icons/eye.svg");
+                label: "";
+                tooltip: root.mcp-token-visible ? root.t-mcp-hide-token : root.t-mcp-show-token;
+                enabled: root.mcp-token != "";
+                clicked => { root.mcp-token-visible = !root.mcp-token-visible; }
+            }
+            IconButton {
+                icon: @image-url("../icons/copy.svg");
+                label: "";
+                tooltip: root.t-mcp-copy-token;
+                enabled: root.mcp-token != "";
+                clicked => {
+                    token-input.select-all();
+                    token-input.copy();
+                    token-input.clear-selection();
+                    root.mcp-token-copied();
+                }
+            }
+            Button {
+                text: root.t-mcp-regenerate;
+                clicked => { root.regenerate-mcp-token(); }
+            }
+        }
+        Text {
+            text: root.t-mcp-security-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.category == 7: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.t-version; color: Theme.text-secondary; width: 260px; vertical-alignment: center; }
+            Text {
+                text: root.version-label;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: root.update-checking ? root.t-checking-updates : root.t-check-updates;
+                enabled: !root.update-checking;
+                clicked => { root.check-updates(); }
+            }
+            if root.update-available: Button {
+                text: root.t-open-download-page;
+                primary: true;
+                clicked => { root.open-download-page(); }
+            }
+        }
+        if root.update-checking: ProgressIndicator {
+            indeterminate: true;
+        }
+        Text {
+            text: root.update-status;
+            color: root.update-status-error ? Theme.error : Theme.text-secondary;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+        if root.update-last-checked != "": Text {
+            text: root.update-last-checked;
+            color: Theme.text-dim;
+            font-size: Theme.font-body;
+        }
+        Text {
+            text: root.t-version-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.category == 8: VerticalLayout {
+        spacing: 12px;
+        Text {
+            text: "Strandcut";
+            color: Theme.text-primary;
+            font-size: Theme.font-heading;
+            font-weight: 700;
+        }
+        Text {
+            text: root.t-version + " " + root.version-label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+        }
+        Text {
+            text: root.t-license;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.t-system-info;
+                color: Theme.text-primary;
+                font-size: Theme.font-title;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Button {
+                text: root.t-copy-system-info;
+                clicked => {
+                    sysinfo-input.select-all();
+                    sysinfo-input.copy();
+                    sysinfo-input.clear-selection();
+                    root.system-info-copied();
+                }
+            }
+        }
+        sysinfo-input := TextInput {
+            height: 0px;
+            opacity: 0;
+            text: root.system-info-text;
+            read-only: true;
+            single-line: false;
+        }
+        for row in root.system-info-rows: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: row.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                width: 260px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: row.value;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        Text {
+            text: root.t-sys-probe-note;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: root.t-home-github;
+                clicked => { root.open-about-link(1); }
+            }
+            Button {
+                text: root.t-home-docs;
+                clicked => { root.open-about-link(0); }
+            }
+            Button {
+                text: root.t-home-report-issue;
+                clicked => { root.open-about-link(2); }
+            }
+            if root.about-has-log-dir: Button {
+                text: root.t-open-log-folder;
+                clicked => { root.open-about-folder(0); }
+            }
+            if root.about-has-config-dir: Button {
+                text: root.t-open-config-folder;
+                clicked => { root.open-about-folder(1); }
+            }
+        }
+        if root.about-status != "": Text {
+            text: root.about-status;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+}

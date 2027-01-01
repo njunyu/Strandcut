@@ -3,8 +3,10 @@
 > 对象：storytold/filmcraft main `ac0624e`（MIT OR Apache-2.0，浅克隆实读）。
 > 本文每项标注源码路径为依据；与 `docs/filmcraft-study.md` 的关系：study 定三档借鉴，
 > 本文定**整体布局适配 + 功能适配清单**。用户已确认可抄代码适配（MIT/Apache，保留声明+NOTICE 登记）。
-> Strandcut 现状：Slint 固定布局（`crates/strandcut-app/ui/panes/` 13 个 pane），
-> 左侧分类页签+右侧上下文属性+设置页已落地；一二档（缩略图/波形/markers/journal/调色等）执行中。
+> Strandcut 现状（2027-01-02 复核）：方案中的命令注册表、布局骨架、
+> 调色/示波器/混音/效果浏览器等一二档功能均已落地；当前 UI 结构与
+> 模块名以 [ui-layout.md](ui-layout.md) 与源码为准（本文件保留为方案
+> 记录，文中旧 pane 名如 `source-monitor` 已在后续基线中移除）。
 
 ## 1. FilmCraft 布局系统实读
 

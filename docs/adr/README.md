@@ -8,7 +8,7 @@
 
 | 编号 | 标题 | 状态 | 日期 |
 |---|---|---|---|
-| [0001](0001-agpl-own-code-route.md) | AGPL 自有代码路线：参考 Concat 源码写规格，非 fork，品牌独立 | accepted | 2026-12-28 |
+| [0001](0001-agpl-own-code-route.md) | AGPL 自有代码路线：非 fork、原创实现、品牌独立 | accepted | 2026-12-28 |
 | [0002](0002-libav-feature-dual-build.md) | libav feature 门控双构建 | accepted | 2026-12-28 |
 | [0003](0003-ai-models-user-downloaded.md) | AI 模型不打包：用户确认后下载 + SHA-256 校验 | accepted | 2026-12-28 |
 | [0004](0004-mcp-thin-protocol-layer.md) | MCP 自写薄协议层、双时代兼容 | accepted | 2026-12-28 |

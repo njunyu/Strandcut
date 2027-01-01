@@ -10,7 +10,7 @@ AGPL-3.0-or-later（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
 > **仓库状态（如实说明）**：截至 2026-12-28，本项目尚无远程仓库、
 > 未公开发布。下文涉及 GitHub 的流程（Issue、PR、CODEOWNERS、
 > Dependabot、分支保护）均为**待建仓**后生效的预置配置，建仓前
-> 请勿假设这些渠道已可用。版本号为 `0.1.0` 且未发布
+> 请勿假设这些渠道已可用。版本号为 `0.1.11` 且未发布
 > （见 [CHANGELOG.md](CHANGELOG.md)）。
 
 ## 仓库结构
@@ -33,7 +33,7 @@ Rust workspace，7 个 crate，依赖单向向下：
 
 ## 开发环境
 
-- **Rust**：`rust-toolchain.toml` 固定 `stable` 通道（含 rustfmt、
+- **Rust**：`rust-toolchain.toml` 固定 `1.101.0`（含 rustfmt、
   clippy 组件），workspace 声明 `rust-version = "1.93"`。
   Windows 目标为 MSVC 版（`x86_64-pc-windows-msvc`）+ Visual Studio
   C++ 构建工具；骨架代码跨平台，Linux 上可构建测试（目标平台为
@@ -181,15 +181,15 @@ git commit -s -m "feat(core): ..."
 - **图标**：只用开源图标（现为 Lucide，ISC，个别源自 Feather
   为 MIT），仅 vendor 实际用到的 SVG 到
   `crates/strandcut-app/ui/icons/` 并保留其 LICENSE；
-  不复制 Concat 或其他产品的图标/品牌素材。
+  不复制其他产品的图标/品牌素材。
 - **AI 模型**：权重**不进仓库、不随包分发**，用户确认后从官方源
   下载、SHA-256 校验（见 [docs/ai.md](docs/ai.md) 与
   [ADR-0003](docs/adr/0003-ai-models-user-downloaded.md)）。
   新增模型须在模型目录钉死官方源、大小与 SHA-256，并在 NOTICE
   登记权重许可；下载前必须经用户确认，不许自动下载。
-- **品牌边界**：Strandcut 自有名称与品牌；参考 Concat 源码写规格
-  的路线与边界见 [ADR-0001](docs/adr/0001-agpl-own-code-route.md)，
-  不照抄代码、不 fork、不碰其名称/logo/图标素材。
+- **品牌边界**：Strandcut 自有名称与品牌；原创代码路线与边界
+  见 [ADR-0001](docs/adr/0001-agpl-own-code-route.md)：不 fork、
+  不照抄代码、不碰他方名称/logo/图标素材。
 
 ## PR 流程（待建仓）
 

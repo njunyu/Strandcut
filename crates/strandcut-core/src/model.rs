@@ -102,10 +102,14 @@ pub struct TextStyle {
         skip_serializing_if = "is_default_outline"
     )]
     pub outline_px: f64,
-    /// Semi-transparent dark box behind the text (drawtext
-    /// box=1). Subtitle default; titles default off.
+    /// Semi-transparent box behind the text (drawtext box=1).
+    /// Both titles and subtitles default off (no background).
     #[serde(default, skip_serializing_if = "is_false")]
     pub box_background: bool,
+    /// Optional custom background hex color (`#RRGGBB` or `#RRGGBBAA`).
+    /// `None` = no background unless `box_background` is true (fallback black@0.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
 }
 
 fn default_outline_px() -> f64 {
@@ -137,13 +141,14 @@ impl Default for TextStyle {
             anchor: TitleAnchor::default(),
             outline_px: default_outline_px(),
             box_background: false,
+            background_color: None,
         }
     }
 }
 
 impl TextStyle {
     /// Subtitle cue style: bottom-centred, smaller than a
-    /// title, heavy outline + dark box for readability.
+    /// title, outline for readability; no background box by default.
     pub fn subtitle_default() -> Self {
         TextStyle {
             font_size_px: 40.0,
@@ -151,7 +156,8 @@ impl TextStyle {
             align: TextAlign::Center,
             anchor: TitleAnchor::Bottom,
             outline_px: 3.0,
-            box_background: true,
+            box_background: false,
+            background_color: None,
         }
     }
 }
@@ -689,6 +695,155 @@ pub fn even_floor_dim(dim: u32) -> u32 {
 /// without the encoder fails explicitly, never substitutes).
 /// CRF is stored once in x264 scale (12..=32) and mapped per
 /// codec (see `ExportPreferences::mapped_crf`).
+/// Output container format for export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportContainer {
+    #[default]
+    Mp4,
+    Mov,
+    Mkv,
+    Webm,
+    Avi,
+    Gif,
+    Mp3,
+    Wav,
+}
+
+impl ExportContainer {
+    pub const ALL: [ExportContainer; 8] = [
+        ExportContainer::Mp4,
+        ExportContainer::Mov,
+        ExportContainer::Mkv,
+        ExportContainer::Webm,
+        ExportContainer::Avi,
+        ExportContainer::Gif,
+        ExportContainer::Mp3,
+        ExportContainer::Wav,
+    ];
+
+    pub fn extension(&self) -> &'static str {
+        match self {
+            ExportContainer::Mp4 => "mp4",
+            ExportContainer::Mov => "mov",
+            ExportContainer::Mkv => "mkv",
+            ExportContainer::Webm => "webm",
+            ExportContainer::Avi => "avi",
+            ExportContainer::Gif => "gif",
+            ExportContainer::Mp3 => "mp3",
+            ExportContainer::Wav => "wav",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            ExportContainer::Mp4 => "MP4",
+            ExportContainer::Mov => "MOV",
+            ExportContainer::Mkv => "MKV",
+            ExportContainer::Webm => "WebM",
+            ExportContainer::Avi => "AVI",
+            ExportContainer::Gif => "GIF",
+            ExportContainer::Mp3 => "MP3 (Audio)",
+            ExportContainer::Wav => "WAV (Audio)",
+        }
+    }
+
+    pub fn is_audio_only(&self) -> bool {
+        matches!(self, ExportContainer::Mp3 | ExportContainer::Wav)
+    }
+
+    pub fn supports_faststart(&self) -> bool {
+        matches!(self, ExportContainer::Mp4 | ExportContainer::Mov)
+    }
+
+    /// FFmpeg subtitle codec for embedded subtitles, or `None` when the
+    /// container only supports burn-in / no embedded subtitles.
+    pub fn subtitle_codec(&self) -> Option<&'static str> {
+        match self {
+            ExportContainer::Mp4 | ExportContainer::Mov => Some("mov_text"),
+            ExportContainer::Mkv => Some("srt"),
+            ExportContainer::Webm => Some("webvtt"),
+            ExportContainer::Avi
+            | ExportContainer::Gif
+            | ExportContainer::Mp3
+            | ExportContainer::Wav => None,
+        }
+    }
+
+    /// Whether `codec` is valid inside this container.
+    pub fn supports_codec(&self, codec: ExportCodec) -> bool {
+        match self {
+            ExportContainer::Mp4 => matches!(
+                codec,
+                ExportCodec::H264 | ExportCodec::Hevc | ExportCodec::Av1
+            ),
+            ExportContainer::Mov => matches!(
+                codec,
+                ExportCodec::H264 | ExportCodec::Hevc | ExportCodec::ProRes
+            ),
+            ExportContainer::Mkv => matches!(
+                codec,
+                ExportCodec::H264 | ExportCodec::Hevc | ExportCodec::Av1 | ExportCodec::Vp9
+            ),
+            ExportContainer::Webm => matches!(codec, ExportCodec::Vp9 | ExportCodec::Av1),
+            ExportContainer::Avi => matches!(codec, ExportCodec::H264 | ExportCodec::Mpeg4),
+            ExportContainer::Gif | ExportContainer::Mp3 | ExportContainer::Wav => true,
+        }
+    }
+
+    /// Default FFmpeg audio encoder for this container.
+    pub fn default_audio_codec(&self, codec: ExportCodec) -> Option<&'static str> {
+        match self {
+            ExportContainer::Mp4 => Some("aac"),
+            ExportContainer::Mov => Some(if codec == ExportCodec::ProRes {
+                "pcm_s16le"
+            } else {
+                "aac"
+            }),
+            ExportContainer::Mkv => Some("aac"),
+            ExportContainer::Webm => Some("libopus"),
+            ExportContainer::Avi => Some("libmp3lame"),
+            ExportContainer::Gif => None,
+            ExportContainer::Mp3 => Some("libmp3lame"),
+            ExportContainer::Wav => Some("pcm_s16le"),
+        }
+    }
+}
+
+/// Output pixel format / bit-depth for video export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportPixelFormat {
+    #[default]
+    Yuv420p,
+    Yuv420p10le,
+    Yuva444p10le,
+}
+
+impl ExportPixelFormat {
+    pub const ALL: [ExportPixelFormat; 3] = [
+        ExportPixelFormat::Yuv420p,
+        ExportPixelFormat::Yuv420p10le,
+        ExportPixelFormat::Yuva444p10le,
+    ];
+
+    pub fn ffmpeg_name(&self) -> &'static str {
+        match self {
+            ExportPixelFormat::Yuv420p => "yuv420p",
+            ExportPixelFormat::Yuv420p10le => "yuv420p10le",
+            ExportPixelFormat::Yuva444p10le => "yuva444p10le",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            ExportPixelFormat::Yuv420p => "8-bit (yuv420p)",
+            ExportPixelFormat::Yuv420p10le => "10-bit (yuv420p10le)",
+            ExportPixelFormat::Yuva444p10le => "10-bit Alpha (ProRes 4444)",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportCodec {
@@ -696,6 +851,9 @@ pub enum ExportCodec {
     H264,
     Hevc,
     Av1,
+    Vp9,
+    ProRes,
+    Mpeg4,
 }
 
 impl ExportCodec {
@@ -704,6 +862,9 @@ impl ExportCodec {
             ExportCodec::H264 => "H.264",
             ExportCodec::Hevc => "HEVC",
             ExportCodec::Av1 => "AV1",
+            ExportCodec::Vp9 => "VP9",
+            ExportCodec::ProRes => "ProRes",
+            ExportCodec::Mpeg4 => "MPEG-4",
         }
     }
 
@@ -714,6 +875,9 @@ impl ExportCodec {
             ExportCodec::H264 => 1.0,
             ExportCodec::Hevc => 0.55,
             ExportCodec::Av1 => 0.45,
+            ExportCodec::Vp9 => 0.6,
+            ExportCodec::ProRes => 4.5,
+            ExportCodec::Mpeg4 => 1.35,
         }
     }
 }
@@ -770,6 +934,9 @@ impl ExportEncoder {
             (ExportEncoder::Software, ExportCodec::H264) => "libx264",
             (ExportEncoder::Software, ExportCodec::Hevc) => "libx265",
             (ExportEncoder::Software, ExportCodec::Av1) => "libsvtav1",
+            (ExportEncoder::Software, ExportCodec::Vp9) => "libvpx-vp9",
+            (ExportEncoder::Software, ExportCodec::ProRes) => "prores_ks",
+            (ExportEncoder::Software, ExportCodec::Mpeg4) => "mpeg4",
             (ExportEncoder::Nvenc, ExportCodec::H264) => "h264_nvenc",
             (ExportEncoder::Nvenc, ExportCodec::Hevc) => "hevc_nvenc",
             (ExportEncoder::Nvenc, ExportCodec::Av1) => "av1_nvenc",
@@ -779,6 +946,10 @@ impl ExportEncoder {
             (ExportEncoder::Amf, ExportCodec::H264) => "h264_amf",
             (ExportEncoder::Amf, ExportCodec::Hevc) => "hevc_amf",
             (ExportEncoder::Amf, ExportCodec::Av1) => "av1_amf",
+            // Software-only codecs fall back to their named encoder string.
+            (_, ExportCodec::Vp9) => "libvpx-vp9",
+            (_, ExportCodec::ProRes) => "prores_ks",
+            (_, ExportCodec::Mpeg4) => "mpeg4",
         }
     }
 }
@@ -836,6 +1007,12 @@ pub struct ExportPreferences {
     /// Video codec (absent in older project files = H.264).
     #[serde(default, skip_serializing_if = "is_h264")]
     pub codec: ExportCodec,
+    /// Output container format (absent in older project files = MP4).
+    #[serde(default, skip_serializing_if = "is_mp4")]
+    pub container: ExportContainer,
+    /// Output pixel format / bit-depth (absent = yuv420p).
+    #[serde(default, skip_serializing_if = "is_yuv420p")]
+    pub pixel_format: ExportPixelFormat,
     /// Subtitle handling on export (absent = burn-in).
     #[serde(default, skip_serializing_if = "is_burn")]
     pub subtitles: SubtitleExportMode,
@@ -843,6 +1020,14 @@ pub struct ExportPreferences {
 
 fn is_h264(codec: &ExportCodec) -> bool {
     *codec == ExportCodec::H264
+}
+
+fn is_mp4(container: &ExportContainer) -> bool {
+    *container == ExportContainer::Mp4
+}
+
+fn is_yuv420p(pix_fmt: &ExportPixelFormat) -> bool {
+    *pix_fmt == ExportPixelFormat::Yuv420p
 }
 
 fn is_burn(mode: &SubtitleExportMode) -> bool {
@@ -866,6 +1051,8 @@ impl Default for ExportPreferences {
             encoder: ExportEncoder::Software,
             audio_bitrate_kbps: default_export_audio_kbps(),
             codec: ExportCodec::H264,
+            container: ExportContainer::Mp4,
+            pixel_format: ExportPixelFormat::Yuv420p,
             subtitles: SubtitleExportMode::Burn,
         }
     }
@@ -921,7 +1108,8 @@ impl ExportPreferences {
     pub fn mapped_crf(&self) -> u8 {
         match self.codec {
             ExportCodec::H264 | ExportCodec::Hevc => self.crf,
-            ExportCodec::Av1 => self.crf + 12,
+            ExportCodec::Av1 | ExportCodec::Vp9 => self.crf + 12,
+            ExportCodec::ProRes | ExportCodec::Mpeg4 => self.crf,
         }
     }
 
@@ -1140,6 +1328,8 @@ mod tests {
             encoder: ExportEncoder::Nvenc,
             audio_bitrate_kbps: 96,
             codec: ExportCodec::Hevc,
+            container: ExportContainer::Mov,
+            pixel_format: ExportPixelFormat::Yuv420p10le,
             subtitles: SubtitleExportMode::Both,
         };
         let saved = serde_json::to_string(&project).unwrap();

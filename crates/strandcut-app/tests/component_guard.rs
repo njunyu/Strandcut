@@ -28,8 +28,9 @@
 //!    in source; std-widget wrappers (SliderRow/Dropdown)
 //!    delegate states to the std widget and are exempt with
 //!    the reason recorded.
-//! 6. Docs catalogue: every exported base component is named
-//!    in docs/component-engineering.md (docs + example rule).
+//! 6. Docs catalogue: every exported base component has a heading in
+//!    docs/components.md (generated from ui/components/manifest.json
+//!    and verified by tests/ui_contract.rs).
 //! 7. Virtualization: the library asset list stays a ListView
 //!    (component plan batch 2); regressing to ScrollView+for
 //!    over `assets` fails here.
@@ -68,7 +69,21 @@ fn slint_files() -> Vec<(String, String)> {
     }
     let base = ui_dir();
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    // Additional UI roots outside app.slint: the dev-only component
+    // states gallery (feature `ui-gallery`), its deterministic
+    // snapshot board, and the behaviour-test harness. They follow the
+    // same naming/token rules.
     let mut stack = vec![base.join("app.slint")];
+    for extra in [
+        "gallery.slint",
+        "gallery-snapshot.slint",
+        "test-harness.slint",
+    ] {
+        let path = base.join(extra);
+        if path.exists() {
+            stack.push(path);
+        }
+    }
     let mut out = Vec::new();
     while let Some(file) = stack.pop() {
         let file = normalize(&file);
@@ -209,11 +224,7 @@ fn pane_files_stay_under_size_target() {
     // the Rust API surface, exempt by construction. Whitelist
     // ceilings are ratchets: over-target files may only shrink.
     const TARGET: usize = 620;
-    let ceilings: &[(&str, usize, &str)] = &[(
-        "panes/settings-page.slint",
-        1250,
-        "nine categories in one page; split per category is the recorded follow-up",
-    )];
+    let ceilings: &[(&str, usize, &str)] = &[];
     let files = slint_files();
     let mut problems = Vec::new();
     let mut used = BTreeSet::new();
@@ -283,11 +294,6 @@ fn theme_tokens_are_the_only_visual_values() {
             "ruler tick micro-labels",
         ),
         (
-            "panes/source-monitor.slint",
-            "font-size: 14px;",
-            "source timecode",
-        ),
-        (
             "panes/preview-pane.slint",
             "font-size: 16px;",
             "program timecode",
@@ -303,27 +309,17 @@ fn theme_tokens_are_the_only_visual_values() {
             "home hero display size",
         ),
         (
-            "app.slint",
-            "font-size: 28px;",
-            "title overlay default (Rust-set per canvas)",
-        ),
-        (
-            "app.slint",
-            "font-size: 22px;",
-            "subtitle overlay default (Rust-set per canvas)",
-        ),
-        (
             "panes/library-pane.slint",
             "border-radius: 5px;",
             "asset/browser row card radius",
         ),
         (
-            "panes/settings-page.slint",
+            "panes/settings-cards.slint",
             "border-radius: 10px;",
             "model card radius",
         ),
         (
-            "panes/settings-page.slint",
+            "panes/settings-cards.slint",
             "border-radius: 2px;",
             "speed-tier micro geometry",
         ),
@@ -476,19 +472,22 @@ fn base_components_implement_the_state_matrix() {
 
 #[test]
 fn base_components_are_catalogued_in_docs() {
-    let doc = std::fs::read_to_string(manifest_dir().join("../../docs/component-engineering.md"))
-        .expect("read docs/component-engineering.md");
+    // docs/components.md is generated from ui/components/manifest.json
+    // and verified byte-for-byte by tests/ui_contract.rs; this test
+    // catches the doc going missing or losing an entry.
+    let doc = std::fs::read_to_string(manifest_dir().join("../../docs/components.md"))
+        .expect("read docs/components.md");
     let files = slint_files();
     let missing: Vec<String> = component_blocks(&files)
         .into_iter()
         .filter(|b| b.exported && b.file.starts_with("components/"))
         .map(|b| b.name)
-        .filter(|name| !doc.contains(&format!("`{name}`")))
+        .filter(|name| !doc.contains(&format!("## {name}\n")))
         .collect();
     assert!(
         missing.is_empty(),
         "exported base components missing from the catalogue in \
-         docs/component-engineering.md: {missing:?}"
+         docs/components.md: {missing:?}"
     );
 }
 

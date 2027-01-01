@@ -245,40 +245,41 @@ export component HomePane inherits Rectangle {
         floor((root.width - 264px - 48px + 16px) / 280px));
 
     HorizontalLayout {
-        // Left rail.
+        // Left rail (uniform left alignment, subtle right divider).
         Rectangle {
-            width: 264px;
+            width: 248px;
             background: Theme.bg-pane;
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.border;
+            }
             VerticalLayout {
                 padding: 20px;
-                spacing: Theme.space-m;
+                spacing: Theme.space-s;
                 Text {
                     text: "Strandcut";
                     color: Theme.text-primary;
                     font-size: 22px;
+                    font-weight: 700;
                 }
-                Rectangle { height: Theme.space-m; }
+                Rectangle { height: Theme.space-l; }
                 IconButton {
                     icon: @image-url("../icons/file-plus.svg");
                     label: root.t-new-project;
                     primary: true;
-                    btn-width: 224px;
+                    btn-width: 208px;
                     clicked => { root.new-project(); }
                 }
                 IconButton {
                     icon: @image-url("../icons/folder-open.svg");
                     label: root.t-open-project;
-                    btn-width: 224px;
+                    btn-width: 208px;
                     clicked => { root.open-project(); }
                 }
                 Rectangle { vertical-stretch: 1; }
-                IconButton {
-                    icon: @image-url("../icons/settings.svg");
-                    label: root.t-settings;
-                    tooltip: root.t-settings-tooltip;
-                    btn-width: 224px;
-                    clicked => { root.open-settings(); }
-                }
                 LinkRow {
                     label: root.t-docs;
                     clicked => { root.open-link(0); }
@@ -292,7 +293,7 @@ export component HomePane inherits Rectangle {
                     clicked => { root.open-link(2); }
                 }
                 if root.version-label != "": Text {
-                    text: "Strandcut " + root.version-label;
+                    text: "v" + root.version-label;
                     color: Theme.text-faint;
                     font-size: Theme.font-caption;
                 }
@@ -324,13 +325,58 @@ export component HomePane inherits Rectangle {
             if root.cards.length == 0: VerticalLayout {
                 vertical-stretch: 1;
                 alignment: center;
-                spacing: Theme.space-l;
-                Text {
-                    text: root.t-empty;
-                    color: Theme.text-dim;
-                    font-size: Theme.font-body;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 380px;
+                        height: 220px;
+                        background: Theme.bg-pane;
+                        border-radius: Theme.radius-l;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: Theme.space-m;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 48px;
+                                    height: 48px;
+                                    border-radius: Theme.radius-l;
+                                    background: Theme.bg-panel;
+                                    Image {
+                                        width: 24px;
+                                        height: 24px;
+                                        source: @image-url("../icons/film.svg");
+                                        colorize: Theme.accent-light;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.t-empty;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-body;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: Theme.space-m;
+                                IconButton {
+                                    icon: @image-url("../icons/file-plus.svg");
+                                    label: root.t-new-project;
+                                    primary: true;
+                                    clicked => { root.new-project(); }
+                                }
+                                IconButton {
+                                    icon: @image-url("../icons/folder-open.svg");
+                                    label: root.t-open-project;
+                                    clicked => { root.open-project(); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if root.cards.length > 0: ScrollView {

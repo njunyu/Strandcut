@@ -1,0 +1,287 @@
+// Custom HSV color picker + 32-color quick swatch grid.
+// Zero hex literals in .slint: the rainbow hue bar, 2D SV
+// spectrum image, and swatch list are generated in Rust
+// (`palette.rs`) and pushed in as properties.
+import { LineEdit, Slider } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { SwatchView } from "../types.slint";
+
+export component ColorPalettePicker inherits Rectangle {
+    in property <string> label;
+    in property <bool> is-zh: true;
+    in property <bool> allow-none: false;
+    in property <bool> is-none: false;
+    in property <color> current-color;
+    in-out property <string> hex-text;
+    in property <float> hue: 0;       // 0..360
+    in property <float> sat: 0;       // 0..1
+    in property <float> val: 1;       // 0..1
+    in property <float> alpha: 1;     // 0..1
+    in property <image> sv-image;
+    in property <image> hue-image;
+    in property <[SwatchView]> swatches;
+    in-out property <bool> expanded: false;
+    callback toggle-none();
+    callback pick-swatch(string);
+    callback set-sv(float, float);
+    callback set-hue(float);
+    callback set-alpha(float);
+    callback commit-hex(string);
+
+    background: root.expanded ? Theme.bg-panel : transparent;
+    border-radius: Theme.radius-m;
+    border-width: root.expanded ? 1px : 0px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        spacing: Theme.space-s;
+        padding: root.expanded ? Theme.space-s : 0px;
+
+        // Compact header row: label | color swatch trigger | hex readout | optional None toggle
+        HorizontalLayout {
+            spacing: Theme.space-s;
+            Text {
+                text: root.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                width: 36px;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 26px;
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: trigger-touch.has-hover || root.expanded
+                    ? Theme.accent-light : Theme.border-strong;
+                background: trigger-touch.pressed ? Theme.bg-pressed
+                    : trigger-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+                accessible-role: button;
+                accessible-label: root.label + " " + root.hex-text;
+                accessible-action-default => { root.expanded = !root.expanded; }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 8px;
+                    spacing: Theme.space-s;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: Theme.radius-s;
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+                            background: root.is-none ? transparent : root.current-color;
+                            if root.is-none: Image {
+                                width: 12px;
+                                height: 12px;
+                                source: @image-url("../icons/x.svg");
+                                colorize: Theme.text-faint;
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.is-none
+                            ? (root.is-zh ? "无背景" : "None")
+                            : root.hex-text;
+                        color: root.is-none ? Theme.text-muted : Theme.text-primary;
+                        font-size: Theme.font-small;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
+                trigger-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.expanded = !root.expanded; }
+                }
+            }
+            if root.allow-none: Rectangle {
+                width: 44px;
+                height: 26px;
+                border-radius: Theme.radius-s;
+                border-width: root.is-none ? 1px : 0px;
+                border-color: Theme.accent-light;
+                background: root.is-none ? Theme.bg-hover-strong
+                    : none-touch.pressed ? Theme.bg-pressed
+                    : none-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+                accessible-role: button;
+                accessible-label: root.is-zh ? "无背景" : "No background";
+                accessible-checkable: true;
+                accessible-checked: root.is-none;
+                accessible-action-default => { root.toggle-none(); }
+                Text {
+                    text: root.is-zh ? "无" : "Off";
+                    color: root.is-none ? Theme.text-primary : Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                none-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-none(); }
+                }
+            }
+        }
+
+        // Expandable custom spectrum picker
+        if root.expanded: VerticalLayout {
+            spacing: Theme.space-s;
+
+            // 2D Saturation-Value spectrum square
+            sv-box := Rectangle {
+                height: 112px;
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.sv-image;
+                    image-fit: fill;
+                }
+                // Selector thumb
+                Rectangle {
+                    x: max(0px, min(sv-box.width, root.sat * sv-box.width)) - 6px;
+                    y: max(0px, min(sv-box.height, (1 - root.val) * sv-box.height)) - 6px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: Theme.radius-m;
+                    border-width: 2px;
+                    border-color: Theme.text-primary;
+                    background: root.current-color;
+                }
+                sv-touch := TouchArea {
+                    mouse-cursor: crosshair;
+                    accessible-role: slider;
+                    accessible-label: root.is-zh ? "饱和度与亮度" : "Saturation and brightness";
+                    pointer-event(event) => {
+                        if ((event.kind == PointerEventKind.down || self.pressed)
+                            && sv-box.width > 1px && sv-box.height > 1px) {
+                            root.set-sv(
+                                max(0, min(1, (self.mouse-x / 1px) / (sv-box.width / 1px))),
+                                max(0, min(1, 1 - (self.mouse-y / 1px) / (sv-box.height / 1px))));
+                        }
+                    }
+                    moved => {
+                        if (self.pressed && sv-box.width > 1px && sv-box.height > 1px) {
+                            root.set-sv(
+                                max(0, min(1, (self.mouse-x / 1px) / (sv-box.width / 1px))),
+                                max(0, min(1, 1 - (self.mouse-y / 1px) / (sv-box.height / 1px))));
+                        }
+                    }
+                }
+            }
+
+            // Rainbow Hue bar
+            hue-box := Rectangle {
+                height: 14px;
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.hue-image;
+                    image-fit: fill;
+                }
+                Rectangle {
+                    x: max(0px, min(hue-box.width - 4px, (root.hue / 360) * hue-box.width - 2px));
+                    y: 0px;
+                    width: 4px;
+                    height: hue-box.height;
+                    border-radius: Theme.radius-s;
+                    background: Theme.text-primary;
+                    border-width: 1px;
+                    border-color: Theme.bg-window;
+                }
+                hue-touch := TouchArea {
+                    mouse-cursor: ew-resize;
+                    accessible-role: slider;
+                    accessible-label: root.is-zh ? "色相" : "Hue";
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && hue-box.width > 1px) {
+                            root.set-hue(max(0, min(359.9, (self.mouse-x / 1px) / (hue-box.width / 1px) * 360)));
+                        }
+                    }
+                    moved => {
+                        if (self.pressed && hue-box.width > 1px) {
+                            root.set-hue(max(0, min(359.9, (self.mouse-x / 1px) / (hue-box.width / 1px) * 360)));
+                        }
+                    }
+                }
+            }
+
+            // Alpha slider (enabled for background color)
+            if root.allow-none: HorizontalLayout {
+                spacing: Theme.space-s;
+                Text {
+                    text: root.is-zh ? "透明" : "Alpha";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    width: 34px;
+                    vertical-alignment: center;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: 1;
+                    value: root.alpha;
+                    accessible-label: root.is-zh ? "背景不透明度" : "Background opacity";
+                    changed value => { root.set-alpha(self.value); }
+                }
+                Text {
+                    text: round(root.alpha * 100) + "%";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    width: 32px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Custom Hex input
+            HorizontalLayout {
+                spacing: Theme.space-s;
+                Text {
+                    text: "HEX";
+                    color: Theme.text-dim;
+                    font-size: Theme.font-caption;
+                    width: 28px;
+                    vertical-alignment: center;
+                }
+                hex-input := LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.hex-text;
+                    placeholder-text: "RRGGBB";
+                    accepted => { root.commit-hex(self.text); }
+                }
+            }
+
+            // 4x8 Quick swatch grid (driven by Rust SWATCHES model)
+            if root.swatches.length >= 32: VerticalLayout {
+                spacing: 4px;
+                for row-idx in [0, 1, 2, 3]: HorizontalLayout {
+                    spacing: 4px;
+                    for col-idx in [0, 1, 2, 3, 4, 5, 6, 7]: Rectangle {
+                        property <SwatchView> sw: root.swatches[row-idx * 8 + col-idx];
+                        horizontal-stretch: 1;
+                        height: 18px;
+                        border-radius: Theme.radius-s;
+                        background: self.sw.color;
+                        border-width: sw-touch.has-hover ? 2px : 1px;
+                        border-color: sw-touch.has-hover ? Theme.accent-light : Theme.border-strong;
+                        accessible-role: button;
+                        accessible-label: self.sw.label;
+                        sw-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pick-swatch(parent.sw.hex); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

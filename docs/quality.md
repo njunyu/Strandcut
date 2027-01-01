@@ -168,13 +168,19 @@ e2e 覆盖，hermetic 单测不可达）与 Windows/macOS cfg
 ## 其他第二档体系
 
 - 性能预算：[performance.md](performance.md) + `scripts/perf-bench.sh`
-- 视觉回归：`scripts/visual-regression.sh`（Xvfb 固定场景中英
-  截图 vs `docs/visual-baseline/`：编辑器 `{zh,en}.png` + 首页
-  `home-{zh,en}.png`（`STRANDCUT_HOME_FIXTURE` 注入假 recent），
-  容差统一 0.5% 像素；字体经 `STRANDCUT_FONT_FAMILY` 钉死消除
-  跨机拉丁字体漂移，黑帧有限重试吸收首帧延迟，详见脚本头注释）
-- 无障碍：[accessibility.md](accessibility.md)（对比度实测表、
-  键盘清单、缺口分级）
+- 视觉回归：`scripts/visual-regression.sh`（Xvfb 16 个固定场景
+  × 中英截图 vs `docs/visual-baseline/`：编辑器、首页、设置
+  五类目、人声分离面板，容差统一 0.5% 像素；字体经
+  `STRANDCUT_FONT_FAMILY` 钉死消除跨机拉丁字体漂移，黑帧
+  有限重试吸收首帧延迟，详见脚本头注释）
+- 组件状态基线：`tests/gallery_snapshots.rs`（feature
+  `ui-gallery`）用 Slint 软件渲染器离屏渲染 `ui/gallery-snapshot.slint`
+  并比对 `docs/gallery-baseline/`（rest/hover/pressed/focus，
+  固定内置 Bitstream Vera 字体，无需 Xvfb；`scripts/gallery-regression.sh`
+  包装，CI `gallery` 作业）
+- 无障碍：[accessibility.md](accessibility.md)（键盘清单、缺口分级；
+  对比度门禁与生成表见 [design-tokens.md](design-tokens.md)，
+  `tests/ui_contract.rs` 机械校验）
 - 日志与诊断：结构化 JSON-lines 本地日志（轮转上限 1MB×3）、
   panic 记录、`strandcut diagnostics` 导出；无遥测，见
   [privacy.md](privacy.md)

@@ -173,6 +173,7 @@ pub fn random_text_style(rng: &mut Rng) -> TextStyle {
         anchor: *rng.pick(&[TitleAnchor::Top, TitleAnchor::Center, TitleAnchor::Bottom]),
         outline_px: rng.rounded(0.0, 16.0),
         box_background: rng.chance(50),
+        background_color: None,
     }
 }
 
@@ -396,7 +397,16 @@ pub fn random_project(rng: &mut Rng) -> Project {
                 ExportEncoder::Amf,
             ]),
             audio_bitrate_kbps: rng.range_i64(32, 512) as u32,
-            codec: *rng.pick(&[ExportCodec::H264, ExportCodec::Hevc, ExportCodec::Av1]),
+            codec: *rng.pick(&[
+                ExportCodec::H264,
+                ExportCodec::Hevc,
+                ExportCodec::Av1,
+                ExportCodec::Vp9,
+                ExportCodec::ProRes,
+                ExportCodec::Mpeg4,
+            ]),
+            container: *rng.pick(&strandcut_core::ExportContainer::ALL),
+            pixel_format: *rng.pick(&strandcut_core::ExportPixelFormat::ALL),
             subtitles: *rng.pick(&[
                 SubtitleExportMode::None,
                 SubtitleExportMode::Burn,

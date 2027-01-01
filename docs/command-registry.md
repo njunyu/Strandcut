@@ -33,19 +33,18 @@ GUI 可绑定的在设置页列出。
 注册表只管元数据：新增命令 = 注册表加一行 + 写 handler，
 各界面自动获得标签/快捷键/描述。
 
-默认快捷键在原有基础上新增：Ctrl+N/O/I/E（新建/打开/
-导入/导出）、Ctrl+,（设置）、Ctrl+=/Ctrl+-（时间线
-缩放）、Shift+Z（Fit；Ctrl+0 已让给 file.home 返回
-首页）、Ctrl+1..6（工作区切换）；原有
-Space/S/Delete/Shift+Delete/Ctrl+Z/Y/S、J/K/L、Q/W、
-,/.、M/Shift+M/Ctrl+Shift+M、Home/End、Esc 不变；
-批次5 新增 I/O（源入/出点）、Shift+I/O（节目入/出点）、
-Ctrl+Shift+I/O（清除标记）、F9/F10（插入/覆盖）、
-;/'（lift/extract）、Shift+Space（源播放）、
-V/N/Y/U/R（选择/滚动/滑移/滑动/速率伸缩工具），
-启用条件新增 `HasSource`（无源素材时禁用原因明说），
-Backspace 与 Ctrl+Shift+Z 为不可编辑别名（改绑主绑定后
-别名失效）。
+默认快捷键（全部可在设置 > 快捷键改绑/解绑/恢复默认；当前
+注册表 85 条命令）：文件/应用 Ctrl+N/O/S/I/E、Ctrl+0 首页、
+Ctrl+, 设置；编辑 Ctrl+Z / Ctrl+Y（别名 Ctrl+Shift+Z）、S 分割、
+Delete/Backspace 删除、Esc 取消、Q/W 波纹修剪、, / . 逐帧微调、
+F9/F10 插入/覆盖、; / ' Lift/Extract、Shift+I/O 节目入出点、
+Ctrl+Shift+O 清除、I/O/Shift+I 等源入出点命令 id 保留（单监视器
+下作用于节目监视器）；播放 Space、J/K/L 穿梭、Home/End、Shift+Space；
+工具 V/N/Y/U/R；标记 M、Shift+M、Ctrl+Shift+M；视图 Ctrl+= /
+Ctrl+- / Shift+Z、Ctrl+1..6 工作区。原 `Shift+Delete` 波纹删除
+快捷键已按统一删除基线移除，`edit.ripple_delete` 默认无绑定
+（可在快捷键编辑器改绑）。Backspace 与 Ctrl+Shift+Z 为不可编辑
+别名（改绑主绑定后别名失效）。
 
 ## 快捷键编辑器（#15）
 
@@ -64,53 +63,43 @@ Backspace 与 Ctrl+Shift+Z 为不可编辑别名（改绑主绑定后
 - 固定操作（拖拽 Alt 关吸附、Esc 关面板）在页脚明说，
   不做假可绑行。预设导入导出未做（后续批次评估）。
 
-## 工作区布局骨架（适配 #1）
+## 工作区布局骨架（当前）
 
-顶栏中央 6 个工作区页签：剪辑/组装/调色/效果/音频/字幕
-（Ctrl+1..6 亦可切换）。骨架为固定三区（左面板 |
-预览 | 右面板）+ 底行（剪辑栏 | 时间线 | 电平表），
-工作区是数据不是停靠树：每工作区记住左面板分类、
-右面板分区与左右宽度，切换时恢复。默认组装（均为现有
-真实面板，无假页签）：
+工作区由顶栏/左栏导航切换（`workspace` 0..5，Ctrl+1..6 亦可），
+骨架为固定三区（左侧面板 | 预览监视器 | 右侧属性）+ 底行
+（剪辑条 | 时间线 | 状态栏/电平表），工作区是数据不是停靠树。
+左栏顶部横向导航条当前为：媒体 / 音频 / 文字 / 效果（切左栏分类）
++ 调色 / 调音（切专用面板），当前三级面板均已落地、无占位页签：
 
-| 工作区 | 左面板 | 右面板 |
+| 工作区入口 | 左栏内容 | 右侧内容 |
 |---|---|---|
-| 剪辑 | 素材库（媒体） | 基本属性 |
-| 组装 | 素材库（媒体，宽） | 基本属性 |
-| 调色 | 效果库（亮度/对比/饱和/模糊） | 效果参数 |
-| 效果 | 效果库 | 关键帧 |
-| 音频 | 音频库（AI 配音/降噪） | 基本属性（音量） |
-| 字幕 | 字幕库（导入/自动字幕） | 字幕文本样式 |
+| 媒体 / 音频 / 文字 / 效果 | 素材库对应分类（导入、素材列表、标题/字幕、效果浏览器、AI 入口） | 属性检查器（默认折叠，按功能展开分区） |
+| 调色（Ctrl+3） | 示波器/曲线等 `ScopesPane` | 六段调色 + 曲线编辑等（`color-pane` / 调色面板） |
+| 调音（Ctrl+5） | 混音台 `MixerPane` + BS.1770 响度读数 | 属性检查器 |
+| 字幕等其余工作区 | 对应左栏分类/面板 | 按上下文展开的检查器分区 |
 
-调色/效果/音频/字幕的专用面板（示波器/效果浏览器/
-混音台等）是后续批次，届时往此骨架里填，不改骨架。
-左右分隔条可拖拽调宽（左 180–560px、右 220–560px，
-绝对坐标跟踪，松手持久化）；手动切换左分类/右分区
-同样记入当前工作区。布局持久化为 preferences.txt 的
-`workspace=` + `layout.<n>=左宽,右宽,分类,分区` 行，
-非法值钳制/回退默认。任意停靠/浮动/自定义工作区不做
-（适配文档已定）。
+左右分隔条可拖拽调宽（绝对坐标跟踪，松手持久化）；布局持久化
+为 preferences.txt 的 `workspace=` + `layout.<n>=左宽,右宽,分类,分区`
+行，非法值钳制/回退默认。任意停靠/浮动/自定义工作区不做。
+调色/示波器/混音/电平表/效果浏览器均已实现，详见
+[color-audio.md](color-audio.md) 与 [ui-layout.md](ui-layout.md)。
 
 ## 电平表列（适配 #14）
 
-时间线右侧电平表列显示 libav 播放器混音总线的真实
-左右峰值（软限幅后采样，`player::bus_peaks`），显示
-带衰减。无数据时（默认构建无音频、暂停、无声卡）衰减
-到空并显示「无信号」，不假装有电平。响度（BS.1770）
-读数是后续批次。
+时间线右侧电平表列显示 libav 播放器混音总线的真实左右峰值
+（软限幅后采样，`player::bus_peaks`），显示带衰减。无数据时
+（默认构建无音频、暂停、无声卡）衰减到空并显示「无信号」，
+不假装有电平。响度（BS.1770）读数已落地（见
+[color-audio.md](color-audio.md)）。
 
-## 顶栏融合（品牌/项目名只出现一次）
+## 无边框单行顶栏（当前）
 
-品牌名与项目名只出现在原生窗口标题一处
-（未命名时只显示「Strandcut」；有项目名时
-「项目名 — Strandcut」，保存后为文件名，脏标记 `*`）；
-应用内顶栏不再重复品牌/项目名文本，状态栏也不再重复
-项目名。顶栏背景与窗口背景同 token（#191919）；
-Windows 上经 DWM 把原生 caption/边框/文字色染成同色
-（Win11 caption color + Win10 沉浸深色），与顶栏融为
-一体。**Windows 真机标题栏效果未验证**（本机为 Linux
-Xvfb 截图验证顶栏单名称；DWM 代码仅编译级核对，
-待 Windows 重打包真机复测）。
+`no-frame: true`，40px 单行 `TitleBar`：左侧 logo + 品牌名 +
+首页/新建/打开/保存（纯图标 ToolButton，tooltip 来自注册表）；
+中间可拖拽标题区仅在工程名不同于品牌时显示项目名；右侧取消
+导出（条件）/设置/主色导出/分隔线 + 自绘最小化/最大化/关闭；
+Windows 上 8 向边缘拖拽缩放由 Win32 `WM_NCLBUTTONDOWN` 实现。
+详见 [ui-layout.md](ui-layout.md)。
 
 ## 入口归属表（单一入口，2026-12-29 批4 落表）
 
@@ -141,8 +130,8 @@ MCP 是独立界面，均不计入 GUI 入口数；下表「唯一 GUI
 | `edit.undo` | 编辑条撤销 |
 | `edit.redo` | 编辑条重做 |
 | `edit.split` | 编辑条分割 |
-| `edit.delete` | 编辑条删除 |
-| `edit.ripple_delete` | 编辑条波纹删除 |
+| `edit.delete` | 编辑条统一删除（选中关键帧删关键帧，否则删片段；片段右键菜单同动作） |
+| `edit.ripple_delete` | 无按钮/无默认快捷键（统一删除后移除独立入口；可在设置 > 快捷键改绑，当前分发与 `edit.delete` 同实现） |
 | `edit.add_title` | 左栏文本分类 |
 | `edit.add_subtitle` | 左栏字幕分类 |
 | `edit.import_subtitles` | 左栏字幕分类 |
@@ -152,20 +141,20 @@ MCP 是独立界面，均不计入 GUI 入口数；下表「唯一 GUI
 | `edit.ripple_trim_tail` | 键盘 W |
 | `edit.nudge_left` | 键盘 , |
 | `edit.nudge_right` | 键盘 . |
-| `edit.insert` | 源监视器插入按钮 |
-| `edit.overwrite` | 源监视器覆盖按钮 |
+| `edit.insert` | 键盘 F9（单监视器后无源监视器按钮） |
+| `edit.overwrite` | 键盘 F10（单监视器后无源监视器按钮） |
 | `edit.lift` | 键盘 ; |
 | `edit.extract` | 键盘 ' |
 | `edit.mark_in` | 键盘 Shift+I（节目入点，无按钮） |
 | `edit.mark_out` | 键盘 Shift+O（节目出点，无按钮） |
 | `edit.clear_marks` | 键盘 Ctrl+Shift+O |
-| `source.mark_in` | 源监视器入点按钮 |
-| `source.mark_out` | 源监视器出点按钮 |
-| `source.clear_marks` | 源监视器清除标记按钮 |
-| `source.play_pause` | 源监视器播放（tooltip「源播放 (Shift+Space)」） |
-| `source.append` | 源监视器追加按钮 |
-| `source.patch_video` | 源监视器视频目标轨道切换 |
-| `source.patch_audio` | 源监视器音频目标轨道切换 |
+| `source.mark_in` | 键盘 I（单监视器：作用于节目监视器，无独立源监视器按钮） |
+| `source.mark_out` | 键盘 O（同上） |
+| `source.clear_marks` | 键盘 Ctrl+Shift+I（同上） |
+| `source.play_pause` | 键盘 Shift+Space（并入播放/暂停） |
+| `source.append` | 无 GUI（单监视器后保留注册表命令，无按钮/快捷键） |
+| `source.patch_video` | 无 GUI（同上） |
+| `source.patch_audio` | 无 GUI（同上） |
 | `tool.selection` | 编辑条工具组 |
 | `tool.roll` | 编辑条工具组 |
 | `tool.slip` | 编辑条工具组 |
@@ -179,12 +168,12 @@ MCP 是独立界面，均不计入 GUI 入口数；下表「唯一 GUI
 | `playback.shuttle_forward` | 键盘 L |
 | `playback.jump_start` | 节目监视器跳首 |
 | `playback.jump_end` | 节目监视器跳尾 |
-| `marker.add` | 标记面板添加（编辑条标记图标只开面板） |
-| `marker.next` | 标记面板下一个 |
-| `marker.prev` | 标记面板上一个 |
-| `marker.list` | 编辑条标记图标 |
-| `marker.update` | 标记面板应用 |
-| `marker.delete` | 标记面板删除 |
+| `marker.add` | 键盘 M（标记显示在时间线标尺；旧标记面板已移除） |
+| `marker.next` | 键盘 Shift+M |
+| `marker.prev` | 键盘 Ctrl+Shift+M |
+| `marker.list` | 无 GUI 按钮（标记面板已移除；命令保留） |
+| `marker.update` | 无 GUI 按钮（同上） |
+| `marker.delete` | 无 GUI 按钮（同上） |
 | `history.panel` | 编辑条历史图标 |
 | `view.toggle_snap` | 编辑条磁铁（设置页吸附行已删） |
 | `view.zoom_in` | 编辑条右端缩放组 |

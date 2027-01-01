@@ -30,9 +30,12 @@ export component MetersPane inherits Rectangle {
     in-out property <bool> has-signal;
     in-out property <string> t-meters-title;
     in-out property <string> t-meters-no-signal;
-    width: 52px;
+    width: 60px;
     background: Theme.bg-pane;
-    border-radius: Theme.radius-m;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
     VerticalLayout {
         padding: Theme.space-xs;
         spacing: Theme.space-xs;

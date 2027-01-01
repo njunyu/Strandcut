@@ -16,6 +16,7 @@ pub mod frame_queue;
 pub mod geometry;
 pub mod i18n;
 pub mod layout;
+pub mod palette;
 pub mod playback;
 pub mod preview;
 pub mod recent;

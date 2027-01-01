@@ -4707,6 +4707,8 @@ name = "strandcut-app"
 version = "0.1.11"
 dependencies = [
  "cpal",
+ "i-slint-backend-testing",
+ "png",
  "raw-window-handle",
  "rfd",
  "serde",

@@ -994,6 +994,12 @@ impl Session {
             opacity: 1.0,
             p1: Default::default(),
         };
+        let timeline_was_empty = self
+            .editor
+            .project
+            .timeline(timeline_id)
+            .map(|tl| tl.tracks.iter().all(|t| t.clips.is_empty()))
+            .unwrap_or(false);
         self.editor
             .execute(Command::AddClip {
                 timeline_id,
@@ -1001,6 +1007,19 @@ impl Session {
                 clip,
             })
             .map_err(|e| e.to_string())?;
+        // Auto-match canvas dimensions on the very first visual
+        // clip added to an empty timeline so vertical footage
+        // fills the preview without black bars.
+        if timeline_was_empty && matches!(media.kind, MediaKind::Video | MediaKind::Image) {
+            if let (Some(w), Some(h)) = (media.width, media.height) {
+                if w > 0 && h > 0 {
+                    let (old_w, old_h, fps) = self.canvas();
+                    if old_w != w || old_h != h {
+                        let _ = self.set_canvas(w, h, fps);
+                    }
+                }
+            }
+        }
         self.selected_clip = Some(clip_id);
         self.mark_dirty();
         Ok(clip_id)
@@ -1750,6 +1769,149 @@ impl Session {
         self.update_selected_p1(state)
     }
 
+    /// Delete keyframes across all properties on `clip_id` at `fraction`
+    /// (unified timeline delete when a track diamond is selected).
+    /// One undo step.
+    pub fn delete_keyframes_at(&mut self, clip_id: ClipId, fraction: f64) -> Result<bool, String> {
+        let clip = {
+            let timeline = self
+                .editor
+                .project
+                .active_timeline()
+                .map_err(|e| e.to_string())?;
+            let (_, clip) = timeline.find_clip(clip_id).map_err(|e| e.to_string())?;
+            clip.clone()
+        };
+        let mut state = clip.p1.clone();
+        let mut removed = false;
+        for property in [
+            KeyframeProperty::Opacity,
+            KeyframeProperty::Scale,
+            KeyframeProperty::OffsetX,
+            KeyframeProperty::OffsetY,
+            KeyframeProperty::Volume,
+            KeyframeProperty::Speed,
+        ] {
+            let matching: Vec<f64> = state
+                .keyframes
+                .track(property)
+                .iter()
+                .filter(|k| (k.fraction - fraction).abs() <= 0.005)
+                .map(|k| k.fraction)
+                .collect();
+            for f in matching {
+                state.keyframes.remove_at(property, f);
+                removed = true;
+            }
+        }
+        if !removed {
+            return Ok(false);
+        }
+        self.selected_clip = Some(clip_id);
+        self.update_selected_p1(state)
+    }
+
+    /// Select a clip by id and return its `(start_secs, duration_secs)`
+    /// for jumping the playhead to a clicked keyframe diamond.
+    pub fn select_clip_by_id(&mut self, clip_id: ClipId) -> Option<(f64, f64)> {
+        let timeline = self.editor.project.active_timeline().ok()?;
+        let (_, clip) = timeline.find_clip(clip_id).ok()?;
+        let span = (clip.start_secs, clip.duration_secs);
+        self.selected_clip = Some(clip_id);
+        Some(span)
+    }
+
+    /// Move all property keyframes on `clip_id` at `old_frac` to `new_frac`
+    /// (preserving value, easing, and bezier handles). One undo step.
+    pub fn move_keyframes_at(
+        &mut self,
+        clip_id: ClipId,
+        old_frac: f64,
+        new_frac: f64,
+    ) -> Result<bool, String> {
+        let target = new_frac.clamp(0.0, 1.0);
+        if (target - old_frac).abs() < 1e-4 {
+            return Ok(false);
+        }
+        let clip = {
+            let timeline = self
+                .editor
+                .project
+                .active_timeline()
+                .map_err(|e| e.to_string())?;
+            let (_, clip) = timeline.find_clip(clip_id).map_err(|e| e.to_string())?;
+            clip.clone()
+        };
+        let mut state = clip.p1.clone();
+        let mut moved = false;
+        for property in [
+            KeyframeProperty::Opacity,
+            KeyframeProperty::Scale,
+            KeyframeProperty::OffsetX,
+            KeyframeProperty::OffsetY,
+            KeyframeProperty::Volume,
+            KeyframeProperty::Speed,
+        ] {
+            let matching: Vec<Keyframe> = state
+                .keyframes
+                .track(property)
+                .iter()
+                .filter(|k| (k.fraction - old_frac).abs() <= 0.005)
+                .copied()
+                .collect();
+            for mut kf in matching {
+                state.keyframes.remove_at(property, kf.fraction);
+                kf.fraction = target;
+                state.keyframes.upsert(property, kf);
+                moved = true;
+            }
+        }
+        if !moved {
+            return Ok(false);
+        }
+        self.selected_clip = Some(clip_id);
+        self.update_selected_p1(state)
+    }
+
+    /// Return the previous (`dir < 0`) or next (`dir > 0`) unique keyframe
+    /// fraction on `clip_id` relative to `current_frac`.
+    pub fn step_keyframe(
+        &self,
+        clip_id: ClipId,
+        current_frac: f64,
+        dir: i32,
+    ) -> Option<(f64, f64, f64)> {
+        let timeline = self.editor.project.active_timeline().ok()?;
+        let (_, clip) = timeline.find_clip(clip_id).ok()?;
+        let mut fracs: Vec<f64> = Vec::new();
+        for property in [
+            KeyframeProperty::Opacity,
+            KeyframeProperty::Scale,
+            KeyframeProperty::OffsetX,
+            KeyframeProperty::OffsetY,
+            KeyframeProperty::Volume,
+            KeyframeProperty::Speed,
+        ] {
+            for kf in clip.p1.keyframes.track(property) {
+                if !fracs.iter().any(|f| (f - kf.fraction).abs() < 1e-4) {
+                    fracs.push(kf.fraction);
+                }
+            }
+        }
+        fracs.sort_by(|a, b| a.total_cmp(b));
+        let target = if dir < 0 {
+            fracs.into_iter().rev().find(|f| *f < current_frac - 0.005)
+        } else {
+            fracs.into_iter().find(|f| *f > current_frac + 0.005)
+        }?;
+        Some((clip.start_secs, clip.duration_secs, target))
+    }
+
+    /// Clear the current clip selection.
+    pub fn clear_selection(&mut self) {
+        self.selected_clip = None;
+    }
+
     /// Set an animatable property from a slider. When the
     /// property has keyframes (or has no static field: scale /
     /// offsets), the edit writes the keyframe at the playhead
@@ -2355,6 +2517,42 @@ impl Session {
                 Ok(id)
             }
         }
+    }
+
+    /// Remove an imported media item from the library when no
+    /// clip on any timeline still references it.
+    pub fn remove_media_asset(&mut self, media_id: MediaId) -> Result<(), String> {
+        let in_use = self.editor.project.timelines.iter().any(|tl| {
+            tl.tracks
+                .iter()
+                .any(|t| t.clips.iter().any(|c| c.media_id == Some(media_id)))
+        });
+        if in_use {
+            return Err("media is used on the timeline; remove its clips first".to_string());
+        }
+        let before = self.editor.project.media.len();
+        self.editor.project.media.retain(|m| m.id != media_id);
+        if self.editor.project.media.len() == before {
+            return Err("media item not found".to_string());
+        }
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Add a new numbered track to the active timeline.
+    pub fn add_track(&mut self) -> Result<TrackId, String> {
+        let timeline_id = self.timeline_id()?;
+        let id = self.editor.project.alloc_id();
+        let timeline = self
+            .editor
+            .project
+            .timeline_mut(timeline_id)
+            .map_err(|e| e.to_string())?;
+        let next_num = timeline.tracks.len() + 1;
+        let name = format!("Track {next_num}");
+        timeline.tracks.push(strandcut_core::Track::new(id, &name));
+        self.mark_dirty();
+        Ok(id)
     }
 
     /// Add a subtitle cue at the playhead on the Subtitles
@@ -3655,17 +3853,26 @@ pub fn ensure_project_extension(path: &Path) -> PathBuf {
     }
 }
 
-/// Ensure an export path ends in `.mp4`.
-pub fn ensure_mp4_extension(path: &Path) -> PathBuf {
+/// Ensure an export path ends in the container's canonical extension.
+pub fn ensure_extension_for_container(
+    path: &Path,
+    container: strandcut_core::ExportContainer,
+) -> PathBuf {
+    let ext = container.extension();
     if path
         .extension()
-        .map(|e| e.eq_ignore_ascii_case("mp4"))
+        .map(|e| e.eq_ignore_ascii_case(ext))
         .unwrap_or(false)
     {
         path.to_path_buf()
     } else {
-        path.with_extension("mp4")
+        path.with_extension(ext)
     }
+}
+
+/// Ensure an export path ends in `.mp4`.
+pub fn ensure_mp4_extension(path: &Path) -> PathBuf {
+    ensure_extension_for_container(path, strandcut_core::ExportContainer::Mp4)
 }
 
 #[cfg(test)]

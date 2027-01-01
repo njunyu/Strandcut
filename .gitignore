@@ -17,3 +17,8 @@
 
 # Linux release package output (scripts/package-linux.sh)
 /dist/
+
+# Local snapshot/transfer tooling artifacts (not project source)
+/.bootstrap/
+/.ci-rerun
+/.strandcut-write-test

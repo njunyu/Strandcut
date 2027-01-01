@@ -2,8 +2,9 @@
 // editor, opacity, speed, keyframes, transition, effects).
 import { Theme } from "../theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
-import { IconButton, SliderRow, Panel, TabButton } from "../components/widgets.slint";
-import { EffectRowView } from "../types.slint";
+import { IconButton, KeyframeToggle, SliderRow, Panel } from "../components/widgets.slint";
+import { ColorPalettePicker } from "../components/color-picker.slint";
+import { EffectRowView, SwatchView } from "../types.slint";
 
 export component InspectorPane inherits Panel {
     // Definition-table generated rows (header + params).
@@ -34,6 +35,27 @@ export component InspectorPane inherits Panel {
     in-out property <int> title-font-size;
     in-out property <int> title-color-index;
     in-out property <int> title-anchor-index;
+    in-out property <int> title-align-index;
+    in-out property <float> title-outline-px: 2;
+    in-out property <int> title-bg-color-index;
+    // Custom HSV color pickers (text + background).
+    in-out property <[SwatchView]> palette-swatches;
+    in-out property <image> palette-hue-image;
+    in-out property <color> title-fg-color;
+    in-out property <string> title-fg-hex;
+    in-out property <float> title-fg-hue;
+    in-out property <float> title-fg-sat;
+    in-out property <float> title-fg-val;
+    in-out property <image> title-fg-sv-image;
+    in-out property <bool> title-bg-enabled;
+    in-out property <color> title-bg-color;
+    in-out property <string> title-bg-hex;
+    in-out property <float> title-bg-hue;
+    in-out property <float> title-bg-sat;
+    in-out property <float> title-bg-val;
+    in-out property <float> title-bg-alpha: 0.65;
+    in-out property <image> title-bg-sv-image;
+    in-out property <bool> is-zh: true;
     in-out property <bool> title-editing;
     in-out property <bool> opacity-visible;
     in-out property <float> opacity-value;
@@ -108,62 +130,31 @@ export component InspectorPane inherits Panel {
     // handle 0/1, x 0..1, y -1..2 (segment-normalized).
     callback bezier-move(int, float, float);
     callback set-speed(float);
-    callback apply-title(string, int, int, int);
+    callback apply-title(string, int, int, int, int);
+    callback set-title-color-hsv(bool, float, float, float, float); // (is_bg, h, s, v, a)
+    callback set-title-color-hex(bool, string);                      // (is_bg, hex)
+    callback toggle-title-bg-none();
+    callback set-title-align(int);
+    callback set-title-outline(float);
     background: Theme.bg-pane;
-    border-radius: Theme.radius-m;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
     VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 6px;
-            VerticalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-s;
+        if root.section < 0 || (!root.p1-visible && !root.title-editor-visible): VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-m;
+            HorizontalLayout {
                 alignment: center;
-                Image {
-                    source: @image-url("../icons/settings.svg");
-                    width: 16px;
-                    height: 16px;
-                    colorize: Theme.text-secondary;
-                }
+                Image { source: @image-url("../icons/sliders-horizontal.svg"); width: 28px; height: 28px; colorize: Theme.text-faint; }
             }
-            Text {
-                text: root.t-inspector;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
+            Text { text: root.t-inspector-empty; color: Theme.text-muted; font-size: Theme.font-small; horizontal-alignment: center; wrap: word-wrap; }
         }
-        Text {
-            text: root.selected-label;
-            color: Theme.text-dim;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-        // Section text tabs, two rows of three so the English
-        // labels (Keyframes/Transition) stay readable at the
-        // default pane width.
-        VerticalLayout {
-            spacing: 4px;
-            HorizontalLayout {
-                spacing: 4px;
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-basic; selected: root.section == 0; clicked => { root.select-section(0); } }
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-speed; selected: root.section == 1; clicked => { root.select-section(1); } }
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-keyframes; selected: root.section == 2; clicked => { root.select-section(2); } }
-            }
-            HorizontalLayout {
-                spacing: 4px;
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-transition; selected: root.section == 3; clicked => { root.select-section(3); } }
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-effects; selected: root.section == 4; clicked => { root.select-section(4); } }
-                TabButton { height: 24px; horizontal-stretch: 1; radius: Theme.radius-s; rest-background: Theme.bg-button; font-size: Theme.font-caption; label: root.t-text; selected: root.section == 5; clicked => { root.select-section(5); } }
-            }
-        }
-        if !root.p1-visible && !root.title-editor-visible: Text {
-            text: root.t-inspector-empty;
-            color: Theme.text-faint;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-        ScrollView {
+        if root.section >= 0 && (root.p1-visible || root.title-editor-visible): ScrollView {
             vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
             vertical-stretch: 1;
@@ -175,12 +166,6 @@ export component InspectorPane inherits Panel {
                 // Title editor (selected title clip)
                 if root.title-editor-visible && (root.section == 5 || root.section == 0): VerticalLayout {
                     spacing: 6px;
-                    Text {
-                        text: root.title-editor-is-subtitle
-                            ? root.t-subtitle-label : root.t-title-label;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                    }
                     title-input := LineEdit {
                         text <=> root.title-text;
                         placeholder-text: root.title-editor-is-subtitle
@@ -190,11 +175,7 @@ export component InspectorPane inherits Panel {
                             root.title-editing = self.has-focus;
                         }
                         accepted => {
-                            root.apply-title(
-                                root.title-text,
-                                root.title-font-size,
-                                root.title-color-index,
-                                root.title-anchor-index);
+                            root.apply-title(root.title-text, root.title-font-size, root.title-color-index, root.title-anchor-index, root.title-bg-color-index);
                         }
                     }
                     HorizontalLayout {
@@ -202,18 +183,59 @@ export component InspectorPane inherits Panel {
                         Text {
                             text: root.t-size;
                             color: Theme.text-secondary;
+                            width: 36px;
                             vertical-alignment: center;
                         }
                         SpinBox {
+                            horizontal-stretch: 1;
                             minimum: 12;
                             maximum: 200;
                             value <=> root.title-font-size;
+                            edited => {
+                                root.apply-title(root.title-text, root.title-font-size, root.title-color-index, root.title-anchor-index, root.title-bg-color-index);
+                            }
                         }
-                        ComboBox {
-                            horizontal-stretch: 1;
-                            model: [root.t-color-white, root.t-color-yellow, root.t-color-black, root.t-color-red, root.t-color-cyan];
-                            current-index <=> root.title-color-index;
-                        }
+                    }
+                    // Custom text color picker (full HSV + 32 swatches + Hex)
+                    ColorPalettePicker {
+                        label: root.is-zh ? "颜色" : "Color";
+                        is-zh: root.is-zh;
+                        allow-none: false;
+                        current-color: root.title-fg-color;
+                        hex-text <=> root.title-fg-hex;
+                        hue: root.title-fg-hue;
+                        sat: root.title-fg-sat;
+                        val: root.title-fg-val;
+                        alpha: 1;
+                        sv-image: root.title-fg-sv-image;
+                        hue-image: root.palette-hue-image;
+                        swatches: root.palette-swatches;
+                        pick-swatch(hex) => { root.set-title-color-hex(false, hex); }
+                        commit-hex(hex) => { root.set-title-color-hex(false, hex); }
+                        set-sv(s, v) => { root.set-title-color-hsv(false, root.title-fg-hue, s, v, 1); }
+                        set-hue(h) => { root.set-title-color-hsv(false, h, root.title-fg-sat, root.title-fg-val, 1); }
+                    }
+                    // Custom background color picker (None toggle + HSV + Alpha + 32 swatches + Hex)
+                    ColorPalettePicker {
+                        label: root.is-zh ? "背景" : "Bg";
+                        is-zh: root.is-zh;
+                        allow-none: true;
+                        is-none: !root.title-bg-enabled;
+                        current-color: root.title-bg-color;
+                        hex-text <=> root.title-bg-hex;
+                        hue: root.title-bg-hue;
+                        sat: root.title-bg-sat;
+                        val: root.title-bg-val;
+                        alpha: root.title-bg-alpha;
+                        sv-image: root.title-bg-sv-image;
+                        hue-image: root.palette-hue-image;
+                        swatches: root.palette-swatches;
+                        toggle-none => { root.toggle-title-bg-none(); }
+                        pick-swatch(hex) => { root.set-title-color-hex(true, hex); }
+                        commit-hex(hex) => { root.set-title-color-hex(true, hex); }
+                        set-sv(s, v) => { root.set-title-color-hsv(true, root.title-bg-hue, s, v, root.title-bg-alpha); }
+                        set-hue(h) => { root.set-title-color-hsv(true, h, root.title-bg-sat, root.title-bg-val, root.title-bg-alpha); }
+                        set-alpha(a) => { root.set-title-color-hsv(true, root.title-bg-hue, root.title-bg-sat, root.title-bg-val, a); }
                     }
                     HorizontalLayout {
                         spacing: 6px;
@@ -221,55 +243,66 @@ export component InspectorPane inherits Panel {
                             horizontal-stretch: 1;
                             model: [root.t-anchor-top, root.t-anchor-center, root.t-anchor-bottom];
                             current-index <=> root.title-anchor-index;
-                        }
-                        IconButton {
-                            icon: @image-url("../icons/check.svg");
-                            label: root.title-editor-is-subtitle
-                                ? root.t-apply-subtitle : root.t-apply-title;
-                            clicked => {
-                                root.apply-title(
-                                    root.title-text,
-                                    root.title-font-size,
-                                    root.title-color-index,
-                                    root.title-anchor-index);
+                            selected => {
+                                root.apply-title(root.title-text, root.title-font-size, root.title-color-index, root.title-anchor-index, root.title-bg-color-index);
                             }
+                        }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: [
+                                root.is-zh ? "左对齐" : "Left",
+                                root.is-zh ? "居中" : "Center",
+                                root.is-zh ? "右对齐" : "Right",
+                            ];
+                            current-index: root.title-align-index;
+                            selected => { root.set-title-align(self.current-index); }
+                        }
+                    }
+                    SliderRow {
+                        label: root.is-zh ? "描边" : "Outline";
+                        value-label: root.title-outline-px.to-fixed(1) + "px";
+                        minimum: 0;
+                        maximum: 10;
+                        value: root.title-outline-px;
+                        changed(v) => { root.set-title-outline(v); }
+                    }
+                    IconButton {
+                        icon: @image-url("../icons/check.svg");
+                        label: root.title-editor-is-subtitle
+                            ? root.t-apply-subtitle : root.t-apply-title;
+                        clicked => {
+                            root.apply-title(root.title-text, root.title-font-size, root.title-color-index, root.title-anchor-index, root.title-bg-color-index);
                         }
                     }
                 }
 
-                // Opacity (compositing)
-                                if root.opacity-visible && root.section == 0: SliderRow {
-                                    label: root.t-opacity;
-                                    value-label: round(root.opacity-value * 100) + "%";
-                                    minimum: 0;
-                                    maximum: 1;
-                                    value: root.opacity-value;
-                                    changed(v) => { root.set-opacity(v); }
-                                }
+                // Opacity (compositing) with mini keyframe diamond
+                if root.opacity-visible && root.section == 0: HorizontalLayout {
+                    spacing: 4px;
+                    SliderRow {
+                        horizontal-stretch: 1;
+                        label: root.t-opacity;
+                        value-label: round(root.opacity-value * 100) + "%";
+                        minimum: 0;
+                        maximum: 1;
+                        value: root.opacity-value;
+                        changed(v) => { root.set-opacity(v); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        KeyframeToggle {
+                            label: root.t-opacity;
+                            clicked => { root.add-keyframe(0); }
+                        }
+                    }
+                }
 
                 // Constant speed (span-preserving;
                 // curve editing via Speed keyframes)
                 if root.speed-visible && root.section == 1: VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("../icons/gauge.svg");
-                                width: 14px;
-                                height: 14px;
-                                colorize: Theme.text-secondary;
-                            }
-                        }
-                        Text {
-                            text: root.t-speed;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-small;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
+                        alignment: end;
                         Text {
                             text: root.speed-value.to-fixed(2) + "x";
                             color: Theme.text-secondary;
@@ -311,46 +344,14 @@ export component InspectorPane inherits Panel {
                 }
 
                 // P1: keyframes (section 2) / transform+volume
-                // (section 0 basic)
+                // (section 0 basic). Add/delete live on the timeline tray.
                 if root.p1-visible && (root.section == 0 || root.section == 2): VerticalLayout {
                     spacing: 6px;
-                    if root.section == 2: HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("../icons/diamond.svg");
-                                width: 14px;
-                                height: 14px;
-                                colorize: Theme.accent-warn;
-                            }
-                        }
-                        Text {
-                            text: root.t-keyframes;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-small;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
                     if root.section == 2: ComboBox {
                         model: [root.t-prop-opacity, root.t-prop-scale, root.t-prop-offset-x, root.t-prop-offset-y, root.t-prop-volume, root.t-prop-speed];
                         current-index <=> root.keyframe-property-index;
                         selected => {
                             root.keyframe-property-changed(self.current-index);
-                        }
-                    }
-                    if root.section == 2: HorizontalLayout {
-                        spacing: 6px;
-                        IconButton {
-                            icon: @image-url("../icons/plus.svg");
-                            label: root.t-add-keyframe;
-                            clicked => { root.add-keyframe(root.keyframe-property-index); }
-                        }
-                        IconButton {
-                            icon: @image-url("../icons/trash.svg");
-                            label: root.t-delete-keyframe;
-                            clicked => { root.delete-keyframe(root.keyframe-property-index); }
                         }
                     }
                     // Easing of the keyframe near the playhead
@@ -451,74 +452,87 @@ export component InspectorPane inherits Panel {
                             wrap: word-wrap;
                         }
                     }
-                    if root.section == 0: SliderRow {
-                                        label: root.t-scale;
-                                        value-label: root.scale-value.to-fixed(2) + "x";
-                                        minimum: 0.1;
-                                        maximum: 3;
-                                        value: root.scale-value;
-                                        changed(v) => { root.set-property(1, v); }
-                                    }
-                    if root.section == 0: SliderRow {
-                                        label: root.t-prop-offset-x;
-                                        value-label: round(root.offset-x-value * 100) + "%";
-                                        minimum: -0.5;
-                                        maximum: 0.5;
-                                        value: root.offset-x-value;
-                                        changed(v) => { root.set-property(2, v); }
-                                    }
-                    if root.section == 0: SliderRow {
-                                        label: root.t-prop-offset-y;
-                                        value-label: round(root.offset-y-value * 100) + "%";
-                                        minimum: -0.5;
-                                        maximum: 0.5;
-                                        value: root.offset-y-value;
-                                        changed(v) => { root.set-property(3, v); }
-                                    }
                     if root.section == 0: HorizontalLayout {
-                        spacing: 6px;
+                        spacing: 4px;
+                        SliderRow {
+                            horizontal-stretch: 1;
+                            label: root.t-scale;
+                            value-label: root.scale-value.to-fixed(2) + "x";
+                            minimum: 0.1;
+                            maximum: 3;
+                            value: root.scale-value;
+                            changed(v) => { root.set-property(1, v); }
+                        }
                         VerticalLayout {
                             alignment: center;
-                            Image {
-                                source: @image-url("../icons/volume-2.svg");
-                                width: 14px;
-                                height: 14px;
-                                colorize: Theme.text-secondary;
+                            KeyframeToggle {
+                                label: root.t-scale;
+                                clicked => { root.add-keyframe(1); }
                             }
                         }
-                        Text { text: root.t-volume; color: Theme.text-secondary; font-size: Theme.font-small; horizontal-stretch: 1; }
-                        Text { text: round(root.volume-value * 100) + "%"; color: Theme.text-secondary; font-size: Theme.font-small; }
                     }
-                    if root.section == 0: Slider {
-                        minimum: 0;
-                        maximum: 2;
-                        value <=> root.volume-value;
-                        changed value => { root.set-property(4, self.value); }
+                    if root.section == 0: HorizontalLayout {
+                        spacing: 4px;
+                        SliderRow {
+                            horizontal-stretch: 1;
+                            label: root.t-prop-offset-x;
+                            value-label: round(root.offset-x-value * 100) + "%";
+                            minimum: -0.5;
+                            maximum: 0.5;
+                            value: root.offset-x-value;
+                            changed(v) => { root.set-property(2, v); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            KeyframeToggle {
+                                label: root.t-prop-offset-x;
+                                clicked => { root.add-keyframe(2); }
+                            }
+                        }
+                    }
+                    if root.section == 0: HorizontalLayout {
+                        spacing: 4px;
+                        SliderRow {
+                            horizontal-stretch: 1;
+                            label: root.t-prop-offset-y;
+                            value-label: round(root.offset-y-value * 100) + "%";
+                            minimum: -0.5;
+                            maximum: 0.5;
+                            value: root.offset-y-value;
+                            changed(v) => { root.set-property(3, v); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            KeyframeToggle {
+                                label: root.t-prop-offset-y;
+                                clicked => { root.add-keyframe(3); }
+                            }
+                        }
+                    }
+                    if root.section == 0: HorizontalLayout {
+                        spacing: 4px;
+                        SliderRow {
+                            horizontal-stretch: 1;
+                            label: root.t-volume;
+                            value-label: round(root.volume-value * 100) + "%";
+                            minimum: 0;
+                            maximum: 2;
+                            value: root.volume-value;
+                            changed(v) => { root.set-property(4, v); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            KeyframeToggle {
+                                label: root.t-volume;
+                                clicked => { root.add-keyframe(4); }
+                            }
+                        }
                     }
                 }
 
                 // Transition into the selected clip
                 if root.p1-visible && root.section == 3: VerticalLayout {
                     spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("../icons/blend.svg");
-                                width: 14px;
-                                height: 14px;
-                                colorize: Theme.text-secondary;
-                            }
-                        }
-                        Text {
-                            text: root.t-transition;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-small;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
                     ComboBox {
                         model: [root.t-transition-none, root.t-transition-crossfade, root.t-transition-dip];
                         current-index: root.transition-index;
@@ -551,25 +565,6 @@ export component InspectorPane inherits Panel {
                 // Effects chain
                 if root.p1-visible && root.section == 4: VerticalLayout {
                     spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("../icons/sparkles.svg");
-                                width: 14px;
-                                height: 14px;
-                                colorize: Theme.text-secondary;
-                            }
-                        }
-                        Text {
-                            text: root.t-effects;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-small;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
                     Text {
                         text: root.t-effect-chain-hint;
                         color: Theme.text-faint;
@@ -593,6 +588,7 @@ export component InspectorPane inherits Panel {
                             IconButton {
                                 icon: @image-url("../icons/x.svg");
                                 label: "";
+                                tooltip: root.is-zh ? "移除效果" : "Remove effect";
                                 clicked => { root.remove-effect(row.effect-index); }
                             }
                         }

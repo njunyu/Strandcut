@@ -30,18 +30,21 @@ pub const WORKSPACE_COMMANDS: [&str; WORKSPACE_COUNT] = [
     "workspace.subtitles",
 ];
 
-/// Workspaces showing Source|Program side by side
-/// (adaptation §3.2): editing, assembly and effects are
-/// dual-monitor; color, audio and subtitles show Program
-/// alone so the grade/mix/caption panels get the width.
-pub fn workspace_shows_source(workspace: usize) -> bool {
-    matches!(workspace, WS_EDITING | WS_ASSEMBLY | WS_EFFECTS)
+/// Workspaces showing Source|Program side by side by default.
+/// Single-preview mode is the default across all workspaces
+/// so the Program viewer keeps clean horizontal room; users
+/// can still toggle the Source monitor on per workspace.
+pub fn workspace_shows_source(_workspace: usize) -> bool {
+    false
 }
 
 pub const LEFT_WIDTH_MIN: i32 = 180;
 pub const LEFT_WIDTH_MAX: i32 = 560;
 pub const RIGHT_WIDTH_MIN: i32 = 220;
 pub const RIGHT_WIDTH_MAX: i32 = 560;
+pub const TIMELINE_HEIGHT_MIN: i32 = 140;
+pub const TIMELINE_HEIGHT_MAX: i32 = 480;
+pub const TIMELINE_HEIGHT_DEFAULT: i32 = 240;
 
 /// Library category indices (left-pane tabs). The transition
 /// category was removed in single-entry batch 2 (#6:
@@ -80,7 +83,7 @@ impl WorkspaceLayout {
         self.left_width = self.left_width.clamp(LEFT_WIDTH_MIN, LEFT_WIDTH_MAX);
         self.right_width = self.right_width.clamp(RIGHT_WIDTH_MIN, RIGHT_WIDTH_MAX);
         self.library_category = migrate_library_category(self.library_category);
-        self.inspector_section = self.inspector_section.clamp(0, 5);
+        self.inspector_section = self.inspector_section.clamp(-1, 5);
         self
     }
 }
@@ -94,18 +97,18 @@ impl WorkspaceLayout {
 /// (import/auto-captions) + text inspector.
 pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
     WorkspaceLayout {
-        left_width: 228,
-        right_width: 284,
+        left_width: 256,
+        right_width: 304,
         library_category: 0,
-        inspector_section: 0,
-        source_visible: true,
+        inspector_section: -1,
+        source_visible: false,
     },
     WorkspaceLayout {
-        left_width: 360,
-        right_width: 260,
+        left_width: 256,
+        right_width: 304,
         library_category: 0,
-        inspector_section: 0,
-        source_visible: true,
+        inspector_section: -1,
+        source_visible: false,
     },
     WorkspaceLayout {
         left_width: 300,
@@ -119,7 +122,7 @@ pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
         right_width: 320,
         library_category: LIBRARY_CATEGORY_EFFECTS,
         inspector_section: 2,
-        source_visible: true,
+        source_visible: false,
     },
     WorkspaceLayout {
         left_width: 340,
@@ -141,6 +144,7 @@ pub const DEFAULT_LAYOUTS: [WorkspaceLayout; WORKSPACE_COUNT] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutState {
     pub current: usize,
+    pub timeline_height: i32,
     pub layouts: [WorkspaceLayout; WORKSPACE_COUNT],
 }
 
@@ -148,6 +152,7 @@ impl Default for LayoutState {
     fn default() -> Self {
         LayoutState {
             current: WS_EDITING,
+            timeline_height: TIMELINE_HEIGHT_DEFAULT,
             layouts: DEFAULT_LAYOUTS,
         }
     }
@@ -170,7 +175,14 @@ impl LayoutState {
 
     /// Preferences-file lines for this state.
     pub fn to_pref_lines(&self) -> Vec<String> {
-        let mut lines = vec![format!("workspace={}", self.current)];
+        let mut lines = vec![
+            format!("workspace={}", self.current),
+            format!(
+                "timeline_height={}",
+                self.timeline_height
+                    .clamp(TIMELINE_HEIGHT_MIN, TIMELINE_HEIGHT_MAX)
+            ),
+        ];
         for (index, layout) in self.layouts.iter().enumerate() {
             lines.push(format!(
                 "layout.{index}={},{},{},{},{}",
@@ -196,6 +208,12 @@ impl LayoutState {
             if key == "workspace" {
                 if let Ok(index) = value.parse::<usize>() {
                     state.current = index.min(WORKSPACE_COUNT - 1);
+                }
+                continue;
+            }
+            if key == "timeline_height" {
+                if let Ok(height) = value.parse::<i32>() {
+                    state.timeline_height = height.clamp(TIMELINE_HEIGHT_MIN, TIMELINE_HEIGHT_MAX);
                 }
                 continue;
             }
@@ -255,7 +273,7 @@ mod tests {
         );
         assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].library_category, 3);
         assert_eq!(DEFAULT_LAYOUTS[WS_SUBTITLES].inspector_section, 5);
-        assert!(DEFAULT_LAYOUTS[WS_ASSEMBLY].left_width > DEFAULT_LAYOUTS[WS_EDITING].left_width);
+        assert!(DEFAULT_LAYOUTS[WS_ASSEMBLY].left_width >= DEFAULT_LAYOUTS[WS_EDITING].left_width);
         for layout in DEFAULT_LAYOUTS {
             assert_eq!(layout, layout.clamped());
         }
@@ -276,6 +294,19 @@ mod tests {
             DEFAULT_LAYOUTS[WS_SUBTITLES].left_width
         );
         assert_eq!(state.current, WS_SUBTITLES);
+    }
+
+    #[test]
+    fn timeline_height_round_trips_and_clamps() {
+        let mut state = LayoutState::default();
+        assert_eq!(state.timeline_height, TIMELINE_HEIGHT_DEFAULT);
+        state.timeline_height = 312;
+        let loaded = LayoutState::from_pref_text(&state.to_pref_lines().join("\n"));
+        assert_eq!(loaded.timeline_height, 312);
+        let clamped_low = LayoutState::from_pref_text("timeline_height=10\n");
+        assert_eq!(clamped_low.timeline_height, TIMELINE_HEIGHT_MIN);
+        let clamped_high = LayoutState::from_pref_text("timeline_height=999\n");
+        assert_eq!(clamped_high.timeline_height, TIMELINE_HEIGHT_MAX);
     }
 
     #[test]
@@ -300,17 +331,21 @@ mod tests {
             loaded.layouts[WS_COLOR].library_category,
             LIBRARY_CATEGORY_EFFECTS
         );
-        assert_eq!(loaded.layouts[WS_COLOR].inspector_section, 0);
+        assert_eq!(loaded.layouts[WS_COLOR].inspector_section, -1);
     }
     #[test]
-    fn dual_monitor_workspaces_match_adaptation_table() {
-        assert!(workspace_shows_source(WS_EDITING));
-        assert!(workspace_shows_source(WS_ASSEMBLY));
-        assert!(workspace_shows_source(WS_EFFECTS));
-        assert!(!workspace_shows_source(WS_COLOR));
-        assert!(!workspace_shows_source(WS_AUDIO));
-        assert!(!workspace_shows_source(WS_SUBTITLES));
-        assert!(!workspace_shows_source(99));
+    fn workspaces_default_to_single_preview() {
+        for ws in [
+            WS_EDITING,
+            WS_ASSEMBLY,
+            WS_EFFECTS,
+            WS_COLOR,
+            WS_AUDIO,
+            WS_SUBTITLES,
+            99,
+        ] {
+            assert!(!workspace_shows_source(ws));
+        }
     }
 
     #[test]
@@ -319,15 +354,15 @@ mod tests {
             assert_eq!(layout.source_visible, workspace_shows_source(index));
         }
         let mut state = LayoutState::default();
-        state.active_mut().source_visible = false;
+        state.active_mut().source_visible = true;
         state.switch(WS_AUDIO);
         state.active_mut().source_visible = true;
         let loaded = LayoutState::from_pref_text(&state.to_pref_lines().join("\n"));
-        assert!(!loaded.layouts[WS_EDITING].source_visible);
-        assert!(loaded.layouts[WS_AUDIO].source_visible);
-        // Old 4-field lines keep workspace defaults.
-        let loaded = LayoutState::from_pref_text("layout.0=228,284,0,0\nlayout.4=340,300,1,0\n");
         assert!(loaded.layouts[WS_EDITING].source_visible);
+        assert!(loaded.layouts[WS_AUDIO].source_visible);
+        // Old 4-field lines keep workspace defaults (single preview).
+        let loaded = LayoutState::from_pref_text("layout.0=228,284,0,0\nlayout.4=340,300,1,0\n");
+        assert!(!loaded.layouts[WS_EDITING].source_visible);
         assert!(!loaded.layouts[WS_AUDIO].source_visible);
     }
 

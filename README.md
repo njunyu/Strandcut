@@ -1,13 +1,14 @@
 # Strandcut
 
-本地优先、无水印、无账号的开源视频剪辑器。参考 [Concat](https://github.com/jub0t/Concat)
-（AGPL-3.0-or-later）的公开源码与架构独立开发，使用自有名称与品牌；
-许可与署名见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。（曾用名 Scrubline，2026-12-28 改名；旧项目文件/环境变量/用户目录兼容策略见 CHANGELOG。）
+本地优先、无水印、无账号的开源视频剪辑器。全部代码为原创实现
+（非 fork，见 [ADR-0001](docs/adr/0001-agpl-own-code-route.md)），
+使用自有名称与品牌；许可与署名见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+（曾用名 Scrubline，2026-12-28 改名；旧项目文件/环境变量/用户目录兼容策略见 CHANGELOG。）
 
-**状态：P0 骨架 + GUI 壳层 + 波纹删除/标题/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 时间线缩略图条/音频波形/帧调度优先级（[docs/timeline-media.md](docs/timeline-media.md)）+ 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/人声伴奏分离/抠图/超分/视频稳定（模型用户确认后下载） + UI 布局结构对齐 Concat（素材库/预览/属性三栏 + 时间线工具条，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）+ 调色六段/示波器/混音台/BS.1770 响度/关键帧贝塞尔/效果浏览器（[docs/color-audio.md](docs/color-audio.md)）。** 还不是可用的
-剪辑器：已有文档模型、命令层与撤销、媒体探测、导出（可烧录标题），
-以及 Slint 图形界面（工具栏、预览、时间线 scrub/选中/分割/删除/
-波纹删除、标题添加与编辑、播放、导出、自动保存与崩溃恢复）。
+**状态：P0 骨架 + GUI 壳层 + 标题编辑/自动保存 + libav 真预览与音频（feature 门控）+ 时间线横向滚动与拖动移动/裁剪 + 解码线程/帧队列与代理 + 时间线缩略图条/音频波形/帧调度优先级（[docs/timeline-media.md](docs/timeline-media.md)）+ 多轨合成/混音与 libav 逐帧导出（libav 构建）+ 画布与导出设置面板 + P1 关键帧/转场/特效/字幕轨/变速/HEVC·AV1 导出 + 中英文界面切换 + P2 本地 AI 自动字幕/TTS 配音/降噪/人声伴奏分离/抠图/超分/视频稳定（模型用户确认后下载） + 首页项目列表与设置全页 + 组件工程化（token 单源/组件契约/行为测试/状态画廊，见 [docs/ui-layout.md](docs/ui-layout.md) 与 [docs/component-engineering.md](docs/component-engineering.md)，Lucide 图标）+ MCP 接口（`strandcut mcp`，AI 客户端驱动编辑，见 [docs/mcp.md](docs/mcp.md)）+ 调色六段/示波器/混音台/BS.1770 响度/关键帧贝塞尔/效果浏览器（[docs/color-audio.md](docs/color-audio.md)）。** 尚在 0.1.x 迭代：
+已有文档模型、命令层与撤销、媒体探测、导出（可烧录标题），
+以及 Slint 图形界面（统一删除/标题添加与编辑/播放/导出/
+自动保存与崩溃恢复）。
 预览/导出有两种实现（见下）：默认构建为 ffmpeg 子进程过渡方案
 （单轨预览无音频、单轨拼接导出），`--features libav` 构建为进程内
 libav 解码真预览 + 多轨合成/混音播放 + 逐帧渲染 libav 编码导出。
@@ -82,30 +83,30 @@ Rust workspace，依赖单向向下，核心层不知道 FFmpeg 与窗口的存�
 
 ![Strandcut 视频稳定（vidstab）](docs/gui-ai-stabilize.png)
 
-界面布局结构与 Concat 的工作区对齐（差异清单与不对齐理由见
-[docs/layout-alignment.md](docs/layout-alignment.md)），UI 已组件化
-（theme token / components / panes 拆分，规范见
-[docs/ui-components.md](docs/ui-components.md)，颜色字面量只许出现在
-theme.slint，`scripts/check-ui-tokens.sh` 守门）：顶部标题栏纯图标
-（新建/打开/保存/导入在左，项目名居中左，语言/画布/导出在右，
-导出纯图标以主按钮色区分），
-中部三栏——左侧素材库（导入、素材列表点击追加到时间线、添加
-标题、添加/导入/导出字幕、代理开关/清理）、中间预览监视器（下方
-传输条：时间码在左、跳首/播放/跳尾居中、时长与缩放/Fit 在右）、
-右侧属性检查器（选中片段的不透明度、变速、标题/字幕编辑、
-关键帧、缩放/偏移/音量、转场、特效，纵向滚动）；时间线上方剪辑
-工具栏纯图标（撤销/重做、分割/删除/波纹删除、添加标题/字幕，
-右端吸附开关/缩放/适应），其下时间线与状态栏。纯图标按钮悬停显示
-中英双语 tooltip（名称+快捷键，自绘 PopupWindow），同一文本为无障碍
-标签；素材库/检查器行保留图标+文字。保留 Strandcut 自有名称与配色，
-不复制 Concat 的品牌视觉与图标素材；界面图标为开源 Lucide
-（ISC，个别源自 Feather 为 MIT），仅 vendor 实际用到的 SVG 于
-`crates/strandcut-app/ui/icons/` 并附 LICENSE，登记见 NOTICE。
-颜色经 Slint `Image.colorize` 按 theme token 着色。窗口最小尺寸 1024×560，三栏中预览
-区吸收缩放余量，素材库/检查器固定宽。
+界面布局与交互基线见 [docs/ui-layout.md](docs/ui-layout.md)，UI 已组件化
+（tokens.json 单源生成 theme.slint + components/manifest.json 契约 +
+panes 拆分，规范见 [docs/ui-components.md](docs/ui-components.md)，
+颜色字面量只许出现在 theme.slint，`scripts/check-ui-tokens.sh` 与
+`tests/ui_contract.rs` 守门）：无边框 40px 单行标题栏纯图标
+（左：logo + 首页/新建/打开/保存；中：可拖拽标题区仅显示工程名；
+右：设置/导出（主按钮色）/窗口控制），
+中部三栏——左侧素材库（顶部横向导航条：媒体/音频/文字/效果与
+调色/调音面板入口；素材列表点击追加到时间线、标题/字幕、代理
+状态）、中间预览监视器（节目监视器，含画布与缩放入口；下方
+传输条：时间码在左、传输按钮居中、时长与缩放/Fit 在右）、
+右侧属性检查器（默认折叠，按需展开基本/变速/关键帧/转场/效果/
+文本分区，纵向滚动）；时间线上方剪辑工具栏纯图标（撤销/重做、
+分割/统一删除、工具组、吸附开关/缩放/适应），其下时间线与状态栏。
+纯图标按钮悬停显示中英双语 tooltip（Slint 内置 `Tooltip` 元素，
+名称+快捷键），同一文本为无障碍标签；素材库/检查器行保留图标+文字。
+界面图标为开源 Lucide（ISC，个别源自 Feather 为 MIT），仅 vendor
+实际用到的 SVG 于 `crates/strandcut-app/ui/icons/` 并附 LICENSE，
+登记见 NOTICE。颜色经 Slint `Image.colorize` 按 theme token 着色。
+窗口最小尺寸 1024×560，三栏中预览区吸收缩放余量，素材库/检查器
+宽度可拖拽并持久化。
 
 （截图为 Linux Xvfb 下实跑画面，素材为 ffmpeg 合成测试图；第二张含
-标题叠加、Titles 轨、波纹删除按钮与崩溃恢复横幅；第三张为
+标题叠加、Titles 轨与崩溃恢复横幅；第三张为
 `--features libav` 构建的进程内解码预览帧；第四张为横向滚动后
 拖动 clip-B、尾部吸附到 clip-C 起点的拖动态，含吸附线与状态栏
 实时位置，合成指针事件驱动；第五张为 4K 素材代理就绪态：片段
@@ -134,14 +135,14 @@ cargo run -p strandcut-app -- [project.strandcut.json]
 Windows 上为系统对话框）、导入素材（ffprobe 探测后加入素材库并在首个
 非标题轨末尾生成片段，可撤销）、时间线片段按时长比例绘制与点击选中、
 播放头拖动 scrub（标尺/空白区；点片段只选中不动播放头）、播放/暂停
-（播放头按真实时间推进）、在播放头处分割、删除与**波纹删除**（同轨
-后续片段左移补齐，只关闭被删时长、保留原有空隙，一步撤销完整恢复；
-跨轨/联动波纹待片段链接模型，TODO）、撤销/重做、缩放/Fit、导出 MP4
+（播放头按真实时间推进）、在播放头处分割、统一删除（选中关键帧
+删关键帧，否则删片段并留空隙；波纹删除命令保留但默认无按钮/快捷键，
+可在设置 > 快捷键改绑）、撤销/重做、缩放/Fit、导出 MP4
 （后台线程，状态栏反馈；libav 构建有进度百分比与取消按钮，默认
 构建子进程导出为不确定状态）。快捷键：
-空格播放/暂停、S 分割、Delete 删除、Shift+Delete 波纹删除、
-Ctrl+Z/Y 撤销/重做、Ctrl+S 保存、Home/End 跳首尾、Esc 取消拖动、
-Ctrl+1..6 切换工作区（剪辑/组装/调色/效果/音频/字幕）；全部
+空格播放/暂停、S 分割、Delete/Backspace 删除、Ctrl+Z/Y 撤销/重做、
+Ctrl+S 保存、Home/End 跳首尾、Esc 取消拖动、Ctrl+0 首页、Ctrl+, 设置、
+Ctrl+1..6 切换工作区；全部
 快捷键可在设置 > 快捷键改绑（命令注册表同源，见
 docs/command-registry.md）。
 所有编辑走 core 命令层。
@@ -187,7 +188,7 @@ cue settings 忽略、NOTE/STYLE/REGION 块跳过；内联样式标签
 `<i>`/`<font>`/ASS `{\\an8}` 等**剥离不保留**，实体解码，
 多行保留；无法解析或与已有字幕重叠的 cue 跳过并在状态栏计数，
 不静默改时序）；导出 SRT/VTT 文件（按扩展名选格式）。字幕
-片段复用拖动/裁剪/分割/删除/波纹删除，选中后在检查器编辑
+片段复用拖动/裁剪/分割/删除，选中后在检查器编辑
 文本/字号/颜色/位置（与标题共用编辑行，标题切换为「字幕」），
 全部走命令可撤销（导入整批一步撤销；轨道创建本身仍非命令，
 同 Titles 轨已知限制）。导出视频时字幕模式可选**烧录 / 内嵌
@@ -328,8 +329,8 @@ ffmpeg，libav 构建标题预渲染也仍用 `ffmpeg` 子进程，故代理不�
 libav 编码。
 缓存目录为每用户缓存目录（Windows `%LOCALAPPDATA%\Strandcut\proxies`、
 macOS `~/Library/Caches/Strandcut/proxies`、Linux
-`$XDG_CACHE_HOME/strandcut/proxies`），与规格所述 Concat 的项目目录
-缓存不同：代理是可丢弃的本机缓存，不应随项目进 OneDrive 同步。
+`$XDG_CACHE_HOME/strandcut/proxies`）；代理是可丢弃的本机缓存，
+不应随项目进 OneDrive 同步。
 文件名含源文件指纹（规范路径+大小+mtime 的 FNV-1a 哈希），源文件
 变更自动失效重建，孤儿文件由 10GiB 上限的 LRU 清理回收（按 mtime，
 命中时 touch）；传输条有 Proxy 开/关与 Clear proxies 手动清理。
@@ -484,7 +485,7 @@ libsvtav1 preset 8 导出全程约 0.60 秒（约 1.7 倍实时，含合成/
 切换（下次 Play 生效）、片段边界处解码器重开可能短暂冻帧、软件
 解码（无硬件解码）、拖动到视口边缘不自动
 滚动（先滚动/缩放再拖）、素材库条目与 Titles 轨创建本身尚不是命令
-（撤销导入/加标题只删片段）、波纹删除仅同轨、
+（撤销导入/加标题只删片段）、默认无独立波纹删除入口（统一删除交互）、
 标题/字幕无字体选择与逐词样式（描边/底衬在模型中，GUI 未
 暴露编辑）、标题/字幕编辑为单行输入（多行文本可经导入/项目
 文件写入，导出与预览均支持换行）、字幕导入剥离内联样式、
@@ -651,6 +652,6 @@ ONNX Runtime）；AI 模型权重不随包，首次使用时确认下载。
 
 ## 许可证
 
-AGPL-3.0-or-later，见 [LICENSE](LICENSE)。参考与复用边界、Concat
-版权声明保留要求见 [NOTICE](NOTICE)。外部贡献采用 CLA 还是 DCO，
+AGPL-3.0-or-later，见 [LICENSE](LICENSE)。第三方许可与出处声明见
+[NOTICE](NOTICE)。外部贡献采用 CLA 还是 DCO，
 留待项目公开时决定。

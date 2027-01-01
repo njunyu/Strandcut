@@ -50,8 +50,8 @@ use strandcut_app::preview::{FrameCache, FrameKey, ScrubDebouncer};
 use strandcut_app::recent::{self, RecentEntry};
 use strandcut_app::scopes_worker::ScopesWorker;
 use strandcut_app::session::{
-    db_to_gain, display_track_order, ensure_mp4_extension, ensure_project_extension,
-    export_project_mp4_progress, gain_to_db, Session,
+    db_to_gain, display_track_order, ensure_project_extension, export_project_mp4_progress,
+    gain_to_db, Session,
 };
 use strandcut_app::timeline_media::{
     plan_clip_media, wave_band, wave_bar_geometry, JobId, MediaRef, TimelineMediaEvent,
@@ -242,6 +242,10 @@ struct AppState {
     shuttle: Shuttle,
     /// Marker selected in the marker panel / by navigation.
     selected_marker: Option<MarkerId>,
+    /// Selected keyframe diamond on the timeline track (pure UI state:
+    /// clip id + normalized fraction). Unified delete removes all
+    /// property keyframes at this point when set.
+    selected_keyframe: Option<(strandcut_core::ClipId, f64)>,
     last_tick: Instant,
     /// libav playback engine, created on first play (feature libav).
     #[cfg(feature = "libav")]
@@ -409,6 +413,25 @@ fn main() -> Result<(), slint::PlatformError> {
         &format!("strandcut-app {} starting", env!("CARGO_PKG_VERSION")),
     );
     let window = MainWindow::new()?;
+    // Push the shared 32-color quick-pick swatch model and rainbow hue bar once.
+    {
+        let hue_bytes = strandcut_app::palette::build_hue_bar_pixels(128);
+        window.set_palette_hue_image(rgba_image_from_pixels(128, 1, &hue_bytes));
+        let is_zh_init = i18n::load_language_preference().resolve() == Lang::Zh;
+        let swatches: Vec<SwatchView> = strandcut_app::palette::SWATCHES
+            .iter()
+            .map(|sw| {
+                let (r, g, b, _) =
+                    strandcut_app::palette::parse_hex_rgba(sw.hex).unwrap_or((255, 255, 255, 255));
+                SwatchView {
+                    hex: sw.hex.into(),
+                    color: slint::Color::from_rgb_u8(r, g, b),
+                    label: (if is_zh_init { sw.label_zh } else { sw.label_en }).into(),
+                }
+            })
+            .collect();
+        window.set_palette_swatches(ModelRc::new(VecModel::from(swatches)));
+    }
     if let Ok(family) = std::env::var("STRANDCUT_FONT_FAMILY") {
         if !family.trim().is_empty() {
             window.set_font_family(family.into());
@@ -503,6 +526,7 @@ fn main() -> Result<(), slint::PlatformError> {
         playing: false,
         shuttle: Shuttle::new(),
         selected_marker: None,
+        selected_keyframe: None,
         last_tick: Instant::now(),
         #[cfg(feature = "libav")]
         player: None,
@@ -831,8 +855,8 @@ fn tint_window_caption(window: &MainWindow) -> bool {
         return true;
     };
     let hwnd = win32.hwnd.get() as *mut std::ffi::c_void;
-    // COLORREF is 0x00BBGGRR.
-    let caption: u32 = 0x0019_1919;
+    // COLORREF is 0x00BBGGRR (obsidian #0a0a0a).
+    let caption: u32 = 0x000A_0A0A;
     let text: u32 = 0x00CC_CCCC;
     let dark: i32 = 1;
     // SAFETY: plain DWM attribute writes on our own window.
@@ -854,6 +878,135 @@ fn tint_window_caption(window: &MainWindow) -> bool {
         set(34, &caption as *const u32 as *const std::ffi::c_void, 4);
         result == 0
     }
+}
+
+#[cfg(windows)]
+fn window_hwnd(window: &MainWindow) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let adapter = window.window().window_handle();
+    let handle = adapter.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn drag_window(window: &MainWindow) {
+    if let Some(hwnd) = window_hwnd(window) {
+        unsafe {
+            extern "system" {
+                fn ReleaseCapture() -> i32;
+                fn SendMessageW(
+                    hwnd: *mut std::ffi::c_void,
+                    msg: u32,
+                    wparam: usize,
+                    lparam: isize,
+                ) -> isize;
+            }
+            const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+            const HTCAPTION: usize = 2;
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn drag_window(_window: &MainWindow) {}
+
+#[cfg(windows)]
+fn resize_window(window: &MainWindow, edge: i32) {
+    // Win32 HT* hit-test codes for native frameless edge/corner resize.
+    let ht = match edge {
+        0 => 10usize, // HTLEFT
+        1 => 11usize, // HTRIGHT
+        2 => 12usize, // HTTOP
+        3 => 13usize, // HTTOPLEFT
+        4 => 14usize, // HTTOPRIGHT
+        5 => 15usize, // HTBOTTOM
+        6 => 16usize, // HTBOTTOMLEFT
+        7 => 17usize, // HTBOTTOMRIGHT
+        _ => return,
+    };
+    if let Some(hwnd) = window_hwnd(window) {
+        unsafe {
+            extern "system" {
+                fn ReleaseCapture() -> i32;
+                fn SendMessageW(
+                    hwnd: *mut std::ffi::c_void,
+                    msg: u32,
+                    wparam: usize,
+                    lparam: isize,
+                ) -> isize;
+            }
+            const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, ht, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn resize_window(_window: &MainWindow, _edge: i32) {}
+
+#[cfg(windows)]
+fn minimize_window(window: &MainWindow) {
+    if let Some(hwnd) = window_hwnd(window) {
+        unsafe {
+            extern "system" {
+                fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+            }
+            ShowWindow(hwnd, 6); // SW_MINIMIZE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn minimize_window(window: &MainWindow) {
+    window.window().set_minimized(true);
+}
+
+#[cfg(windows)]
+fn toggle_maximize_window(window: &MainWindow) {
+    if let Some(hwnd) = window_hwnd(window) {
+        unsafe {
+            extern "system" {
+                fn IsZoomed(hwnd: *mut std::ffi::c_void) -> i32;
+                fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+            }
+            let cmd = if IsZoomed(hwnd) != 0 { 9 } else { 3 }; // SW_RESTORE / SW_MAXIMIZE
+            ShowWindow(hwnd, cmd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn toggle_maximize_window(window: &MainWindow) {
+    let zoomed = window.window().is_maximized();
+    window.window().set_maximized(!zoomed);
+}
+
+#[cfg(windows)]
+fn close_window(window: &MainWindow) {
+    if let Some(hwnd) = window_hwnd(window) {
+        unsafe {
+            extern "system" {
+                fn PostMessageW(
+                    hwnd: *mut std::ffi::c_void,
+                    msg: u32,
+                    wparam: usize,
+                    lparam: isize,
+                ) -> i32;
+            }
+            PostMessageW(hwnd, 0x0010, 0, 0); // WM_CLOSE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn close_window(window: &MainWindow) {
+    let _ = window.hide();
 }
 
 #[cfg(not(windows))]
@@ -979,13 +1132,7 @@ fn tick(window: &MainWindow, state: &Shared) {
                         extract_and_show(window, &mut st, key, &path);
                     }
                     MonitorKind::Source => {
-                        #[cfg(feature = "libav")]
-                        {
-                            let _ = &path;
-                            request_source_still_libav(&mut st);
-                        }
-                        #[cfg(not(feature = "libav"))]
-                        extract_and_show_source(window, &mut st, key, &path);
+                        let _ = (key, &path);
                     }
                 }
             }
@@ -999,8 +1146,7 @@ fn tick(window: &MainWindow, state: &Shared) {
     // on the tick, frames follow through the same debounced
     // prefetch-priority path as source scrubbing.
     if st.session.source.playing {
-        let still_playing = st.session.advance_source_playback(elapsed);
-        window.set_source_playing(still_playing);
+        let _still_playing = st.session.advance_source_playback(elapsed);
         refresh_source_monitor(window, &st);
         update_source_preview(window, &mut st);
     }
@@ -1426,18 +1572,20 @@ fn set_status(window: &MainWindow, message: impl Into<String>) {
 /// Settings > Appearance accent: brand blue / green / purple.
 /// Only Theme.primary changes (selected tools/clips/tabs).
 fn apply_accent(window: &MainWindow, accent: i32) {
-    let (r, g, b) = match accent {
-        1 => (0x2e, 0x8b, 0x57),
-        2 => (0x7a, 0x4a, 0x9e),
-        _ => (0x3a, 0x6e, 0xa5),
+    let ((r, g, b), on_primary) = match accent {
+        1 => ((0x2e, 0x8b, 0x57), (0xff, 0xff, 0xff)),
+        2 => ((0x7a, 0x4a, 0x9e), (0xff, 0xff, 0xff)),
+        _ => ((0x2c, 0x2c, 0x2c), (0xf4, 0xf4, 0xf5)),
     };
-    window
-        .global::<Theme>()
-        .set_primary(slint::Color::from_rgb_u8(r, g, b));
+    let theme = window.global::<Theme>();
+    theme.set_primary(slint::Color::from_rgb_u8(r, g, b));
+    theme.set_on_primary(slint::Color::from_rgb_u8(
+        on_primary.0,
+        on_primary.1,
+        on_primary.2,
+    ));
     // Selected model-card wash follows the accent.
-    window
-        .global::<Theme>()
-        .set_primary_wash(slint::Color::from_argb_u8(0x33, r, g, b));
+    theme.set_primary_wash(slint::Color::from_argb_u8(0x26, r, g, b));
 }
 
 /// Bilingual card description key per global model index
@@ -1981,11 +2129,8 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_dismiss(t(Key::Dismiss));
     window.set_t_play(t(Key::Play));
     window.set_t_pause(t(Key::Pause));
-    window.set_t_source_play(t(Key::SourcePlay));
-    window.set_t_source_pause(t(Key::SourcePause));
     window.set_t_split(t(Key::Split));
     window.set_t_delete(t(Key::Delete));
-    window.set_t_ripple_delete(t(Key::RippleDelete));
     window.set_t_clear_proxies(t(Key::ClearProxies));
     window.set_t_opacity(t(Key::Opacity));
     window.set_t_fit(t(Key::Fit));
@@ -2174,6 +2319,9 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_media_library(t(Key::MediaLibrary));
     window.set_t_resize_library(t(Key::ResizeLibraryPane));
     window.set_t_resize_inspector(t(Key::ResizeInspectorPane));
+    window.set_t_resize_timeline(t(Key::ResizeTimeline));
+    window.set_t_add_track(t(Key::AddTrack));
+    window.set_t_mix_tab(t(Key::MixTab));
     window.set_t_inspector(t(Key::Inspector));
     window.set_t_library_empty(t(Key::LibraryEmpty));
     window.set_t_library_hint(t(Key::LibraryHint));
@@ -2182,11 +2330,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_jump_end(t(Key::JumpEnd));
     window.set_t_markers(t(Key::Markers));
     window.set_t_add_marker(t(Key::AddMarker));
-    window.set_t_marker_name(t(Key::MarkerName));
-    window.set_t_marker_name_placeholder(t(Key::MarkerNamePlaceholder));
-    window.set_t_marker_time(t(Key::MarkerTime));
-    window.set_t_marker_duration(t(Key::MarkerDuration));
-    window.set_t_marker_color(t(Key::MarkerColor));
     window.set_t_apply_marker(t(Key::ApplyMarker));
     window.set_t_delete_marker(t(Key::DeleteMarker));
     window.set_t_prev_marker(t(Key::PrevMarker));
@@ -2230,7 +2373,6 @@ fn apply_language(window: &MainWindow, st: &AppState) {
     window.set_t_ws_effects(ws_label(3));
     window.set_t_ws_audio(ws_label(4));
     window.set_t_ws_subtitles(ws_label(5));
-    window.set_t_source_title(i18n::tr(lang, Key::SourceMonitor).into());
     window.set_t_program_title(i18n::tr(lang, Key::ProgramMonitor).into());
     refresh_command_tooltips(window, st);
     refresh_shortcut_rows(window, st);
@@ -2293,7 +2435,6 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
     window.set_t_redo(tip("edit.redo"));
     window.set_t_split(tip("edit.split"));
     window.set_t_delete(tip("edit.delete"));
-    window.set_t_ripple_delete(tip("edit.ripple_delete"));
     window.set_t_add_title_tip(tip("edit.add_title"));
     window.set_t_add_subtitle_tip(tip("edit.add_subtitle"));
     window.set_t_add_title(
@@ -2345,17 +2486,6 @@ fn refresh_command_tooltips(window: &MainWindow, st: &AppState) {
         .unwrap_or_default();
     window.set_t_play(format!("{}{play_keys}", i18n::tr(st.lang, Key::Play)).into());
     window.set_t_pause(format!("{}{play_keys}", i18n::tr(st.lang, Key::Pause)).into());
-    let source_play_keys = st
-        .keymap
-        .effective("source.play_pause")
-        .map(|shortcut| format!(" ({shortcut})"))
-        .unwrap_or_default();
-    window.set_t_source_play(
-        format!("{}{source_play_keys}", i18n::tr(st.lang, Key::SourcePlay)).into(),
-    );
-    window.set_t_source_pause(
-        format!("{}{source_play_keys}", i18n::tr(st.lang, Key::SourcePause)).into(),
-    );
 }
 
 /// Settings > Shortcuts rows from the registry + keymap.
@@ -2387,7 +2517,10 @@ fn persist_keymap(window: &MainWindow, st: &AppState) {
 }
 
 fn persist_layout(st: &AppState) {
-    let _ = i18n::save_pref_block(&["workspace=", "layout."], &st.layout.to_pref_lines());
+    let _ = i18n::save_pref_block(
+        &["workspace=", "layout.", "timeline_height="],
+        &st.layout.to_pref_lines(),
+    );
 }
 
 /// Push the active workspace layout into the window.
@@ -2396,9 +2529,9 @@ fn apply_layout(window: &MainWindow, st: &AppState) {
     window.set_workspace(st.layout.current as i32);
     window.set_left_pane_width(layout.left_width as f32);
     window.set_right_pane_width(layout.right_width as f32);
+    window.set_timeline_pane_height(st.layout.timeline_height as f32);
     window.set_library_category(layout.library_category);
     window.set_inspector_section(layout.inspector_section);
-    window.set_source_visible(layout.source_visible);
 }
 
 /// Remember the window's current side-pane arrangement into
@@ -2410,6 +2543,10 @@ fn sync_layout_from_window(window: &MainWindow, st: &mut AppState) {
     layout.library_category = window.get_library_category();
     layout.inspector_section = window.get_inspector_section();
     *layout = layout.clamped();
+    st.layout.timeline_height = (window.get_timeline_pane_height() as i32).clamp(
+        strandcut_app::layout::TIMELINE_HEIGHT_MIN,
+        strandcut_app::layout::TIMELINE_HEIGHT_MAX,
+    );
 }
 
 fn switch_workspace(window: &MainWindow, st: &mut AppState, index: usize) {
@@ -3038,9 +3175,16 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 for fraction in fractions {
                     let marker_time = start + fraction * duration;
                     if marker_time >= offset && marker_time <= visible_end {
+                        let is_selected = st
+                            .selected_keyframe
+                            .map(|(cid, f)| cid == clip.id && (f - fraction).abs() <= 0.005)
+                            .unwrap_or(false);
                         markers.push(MarkerView {
                             x: geometry::time_to_x(marker_time, st.px_per_sec, offset),
                             y: y + 30.0,
+                            clip_id: clip.id as i32,
+                            fraction: fraction as f32,
+                            selected: is_selected,
                         });
                     }
                 }
@@ -3328,48 +3472,6 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
         })
         .collect();
     window.set_seq_markers(ModelRc::new(VecModel::from(seq_markers)));
-    let marker_rows: Vec<ListRowView> = all_markers
-        .iter()
-        .map(|m| ListRowView {
-            label: if m.duration_secs > 0.0 {
-                format!(
-                    "{} · {:.2}s (+{:.2}s)",
-                    m.name, m.time_secs, m.duration_secs
-                )
-            } else {
-                format!("{} · {:.2}s", m.name, m.time_secs)
-            }
-            .into(),
-            state: if st.selected_marker == Some(m.id) {
-                2
-            } else {
-                1
-            },
-        })
-        .collect();
-    window.set_marker_rows(ModelRc::new(VecModel::from(marker_rows)));
-    // Marker edit fields follow the selection (not while the
-    // user is typing in them).
-    match all_markers
-        .iter()
-        .find(|m| Some(m.id) == st.selected_marker)
-    {
-        Some(marker) => {
-            window.set_marker_has_selection(true);
-            if !window.get_title_editing() {
-                window.set_marker_name(marker.name.clone().into());
-                window.set_marker_time_text(format!("{:.3}", marker.time_secs).into());
-                window.set_marker_duration_text(format!("{:.3}", marker.duration_secs).into());
-                window.set_marker_color_index(
-                    MARKER_COLORS
-                        .iter()
-                        .position(|c| c.eq_ignore_ascii_case(&marker.color))
-                        .unwrap_or(0) as i32,
-                );
-            }
-        }
-        None => window.set_marker_has_selection(false),
-    }
     // History rows only while the panel is open (the stack can
     // be long; rebuilding it every refresh would be waste).
     if window.get_history_panel_visible() {
@@ -3467,6 +3569,25 @@ fn refresh(window: &MainWindow, st: &mut AppState) {
                 TitleAnchor::Top => 0,
                 TitleAnchor::Center => 1,
                 TitleAnchor::Bottom => 2,
+            });
+            window.set_is_zh(st.lang == Lang::Zh);
+            sync_title_color_pickers(window, &style);
+            window.set_title_align_index(match style.align {
+                TextAlign::Left => 0,
+                TextAlign::Center => 1,
+                TextAlign::Right => 2,
+            });
+            window.set_title_outline_px(style.outline_px as f32);
+            window.set_title_bg_color_index(if !style.box_background {
+                0
+            } else {
+                match style.background_color.as_deref() {
+                    Some("#FFFFFFB0") => 2,
+                    Some("#FFCC00D0") => 3,
+                    Some("#FF4444D0") => 4,
+                    Some("#00D4FFD0") => 5,
+                    _ => 1,
+                }
             });
         }
         _ => {
@@ -3972,16 +4093,20 @@ fn refresh_playhead(window: &MainWindow, st: &AppState) {
 /// canvas pixels, scaled to the preview by canvas height
 /// (approximation; export burns at full canvas resolution).
 fn refresh_overlay(window: &MainWindow, st: &AppState) {
+    let (canvas_w, canvas_h, _) = st.session.canvas();
+    window.set_canvas_width(canvas_w.max(1) as f32);
+    window.set_canvas_height(canvas_h.max(1) as f32);
     match st.session.title_at(st.session.playhead_secs) {
         Some(clip) => {
             let style = clip.title_style();
-            let (_, canvas_h, _) = st.session.canvas();
-            let scale = 0.55 * 1080.0 / canvas_h.max(1) as f32;
+            let eval = clip.evaluated_at(st.session.playhead_secs);
             window.set_has_overlay(true);
             window.set_overlay_text(clip.text.clone().unwrap_or_default().into());
-            window.set_overlay_font_size((style.font_size_px as f32 * scale).max(12.0));
+            window.set_overlay_font_size_px(style.font_size_px as f32);
             window.set_overlay_color(parse_hex_color(&style.color));
-            window.set_overlay_opacity(clip.evaluated_at(st.session.playhead_secs).opacity as f32);
+            window.set_overlay_opacity(eval.opacity as f32);
+            window.set_overlay_offset_x(eval.offset_x as f32);
+            window.set_overlay_offset_y(eval.offset_y as f32);
             window.set_overlay_anchor(match style.anchor {
                 TitleAnchor::Top => 0,
                 TitleAnchor::Center => 1,
@@ -3992,21 +4117,90 @@ fn refresh_overlay(window: &MainWindow, st: &AppState) {
                 TextAlign::Center => 1,
                 TextAlign::Right => 2,
             });
+            window.set_overlay_has_bg(style.box_background);
+            window.set_overlay_bg_color(parse_hex_color_rgba(
+                style.background_color.as_deref().unwrap_or("#00000080"),
+            ));
         }
         None => window.set_has_overlay(false),
     }
-    // Subtitle cue overlay: bottom-centre with dark box in the
-    // view, matching the burn-in placement/style family.
+    // Subtitle cue overlay: full style, keyframes, and optional custom background
+    // matching the real video canvas rect 1:1 with export.
     match st.session.subtitle_at(st.session.playhead_secs) {
         Some(clip) => {
             let style = clip.title_style();
-            let (_, canvas_h, _) = st.session.canvas();
-            let scale = 0.55 * 1080.0 / canvas_h.max(1) as f32;
+            let eval = clip.evaluated_at(st.session.playhead_secs);
             window.set_has_subtitle_overlay(true);
             window.set_subtitle_overlay_text(clip.text.clone().unwrap_or_default().into());
-            window.set_subtitle_overlay_font_size((style.font_size_px as f32 * scale).max(12.0));
+            window.set_subtitle_overlay_font_size_px(style.font_size_px as f32);
+            window.set_subtitle_overlay_color(parse_hex_color(&style.color));
+            window.set_subtitle_overlay_opacity(eval.opacity as f32);
+            window.set_subtitle_overlay_offset_x(eval.offset_x as f32);
+            window.set_subtitle_overlay_offset_y(eval.offset_y as f32);
+            window.set_subtitle_overlay_anchor(match style.anchor {
+                TitleAnchor::Top => 0,
+                TitleAnchor::Center => 1,
+                TitleAnchor::Bottom => 2,
+            });
+            window.set_subtitle_overlay_align(match style.align {
+                TextAlign::Left => 0,
+                TextAlign::Center => 1,
+                TextAlign::Right => 2,
+            });
+            window.set_subtitle_overlay_has_bg(style.box_background);
+            window.set_subtitle_overlay_bg_color(parse_hex_color_rgba(
+                style.background_color.as_deref().unwrap_or("#00000080"),
+            ));
         }
         None => window.set_has_subtitle_overlay(false),
+    }
+}
+
+fn rgba_image_from_pixels(width: u32, height: u32, bytes: &[u8]) -> slint::Image {
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+    buffer.make_mut_bytes().copy_from_slice(bytes);
+    slint::Image::from_rgba8(buffer)
+}
+
+fn sync_title_color_pickers(window: &MainWindow, style: &TextStyle) {
+    // Text color picker
+    let (fr, fg, fb, _) =
+        strandcut_app::palette::parse_hex_rgba(&style.color).unwrap_or((255, 255, 255, 255));
+    let (fh, fs, fv) = strandcut_app::palette::rgb_to_hsv(fr, fg, fb);
+    window.set_title_fg_color(slint::Color::from_rgb_u8(fr, fg, fb));
+    window.set_title_fg_hex(strandcut_app::palette::format_hex_rgb(fr, fg, fb).into());
+    window.set_title_fg_hue(fh);
+    window.set_title_fg_sat(fs);
+    window.set_title_fg_val(fv);
+    let fg_sv = strandcut_app::palette::build_sv_square_pixels(fh, 48);
+    window.set_title_fg_sv_image(rgba_image_from_pixels(48, 48, &fg_sv));
+
+    // Background color picker
+    window.set_title_bg_enabled(style.box_background);
+    let bg_hex = style.background_color.as_deref().unwrap_or("#00000080");
+    let (br, bg, bb, ba) = strandcut_app::palette::parse_hex_rgba(bg_hex).unwrap_or((0, 0, 0, 128));
+    let (bh, bs, bv) = strandcut_app::palette::rgb_to_hsv(br, bg, bb);
+    window.set_title_bg_color(slint::Color::from_argb_u8(ba, br, bg, bb));
+    window.set_title_bg_hex(strandcut_app::palette::format_hex_rgba(br, bg, bb, ba).into());
+    window.set_title_bg_hue(bh);
+    window.set_title_bg_sat(bs);
+    window.set_title_bg_val(bv);
+    window.set_title_bg_alpha(f32::from(ba) / 255.0);
+    let bg_sv = strandcut_app::palette::build_sv_square_pixels(bh, 48);
+    window.set_title_bg_sv_image(rgba_image_from_pixels(48, 48, &bg_sv));
+}
+
+fn parse_hex_color_rgba(hex: &str) -> slint::Color {
+    let hex = hex.trim_start_matches('#');
+    if hex.len() == 8 {
+        let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
+        let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
+        let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0);
+        let a = u8::from_str_radix(&hex[6..8], 16).unwrap_or(128);
+        slint::Color::from_argb_u8(a, r, g, b)
+    } else {
+        let c = parse_hex_color(hex);
+        slint::Color::from_argb_u8(165, c.red(), c.green(), c.blue())
     }
 }
 
@@ -4036,241 +4230,22 @@ fn update_preview(window: &MainWindow, st: &mut AppState) {
     update_preview_subprocess(window, st);
 }
 
-/// Push Source-monitor state (labels, scrub fractions,
-/// patch targets, active flag) into the window. Called from
-/// refresh() and from source playback/scrub ticks.
+/// Push track-patch target labels and active tool index into the window.
+/// (The standalone Source monitor pane was removed in single-monitor mode.)
 fn refresh_source_monitor(window: &MainWindow, st: &AppState) {
     let session = &st.session;
-    window.set_source_active(session.source.source_active);
     window.set_tool_index(st.tool.index());
     let video_target = i18n::track_display_name(st.lang, &session.target_track_name(true));
     let audio_target = i18n::track_display_name(st.lang, &session.target_track_name(false));
     window.set_video_target_label(i18n::trf(st.lang, Key::PatchVideo, &[&video_target]).into());
     window.set_audio_target_label(i18n::trf(st.lang, Key::PatchAudio, &[&audio_target]).into());
-    match session.source_item() {
-        Some(item) => {
-            window.set_has_source(true);
-            let label = if item.kind == MediaKind::Audio {
-                format!(
-                    "{} · {}",
-                    item.name,
-                    i18n::tr(st.lang, Key::SourceAudioOnly)
-                )
-            } else {
-                item.name.clone()
-            };
-            window.set_source_label(label.into());
-            let duration = session.source_duration_secs().unwrap_or(0.0);
-            window.set_source_timecode(
-                geometry::format_timecode(session.source.position_secs, session.fps()).into(),
-            );
-            window.set_source_duration_label(geometry::format_clock(duration).into());
-            window.set_source_playing(session.source.playing);
-            if duration > 0.0 {
-                window.set_source_position_frac(
-                    (session.source.position_secs / duration).clamp(0.0, 1.0) as f32,
-                );
-                match session.source_range() {
-                    Ok((start, end)) => {
-                        window.set_source_has_range(true);
-                        window.set_source_range_start_frac((start / duration) as f32);
-                        window.set_source_range_end_frac((end / duration) as f32);
-                    }
-                    Err(_) => window.set_source_has_range(false),
-                }
-            } else {
-                window.set_source_position_frac(0.0);
-                window.set_source_has_range(false);
-            }
-            let mut range_label = match session.source_range() {
-                Ok((start, end)) => i18n::trf(
-                    st.lang,
-                    Key::SourceRange,
-                    &[&format!("{start:.2}"), &format!("{end:.2}")],
-                ),
-                Err(message) => i18n::localize_error(st.lang, &message),
-            };
-            if let Some((start, end)) = session.program_range() {
-                range_label.push_str(" · ");
-                range_label.push_str(&i18n::trf(
-                    st.lang,
-                    Key::ProgramRange,
-                    &[&format!("{start:.2}"), &format!("{end:.2}")],
-                ));
-            }
-            window.set_source_range_label(range_label.into());
-        }
-        None => {
-            window.set_has_source(false);
-            window.set_has_source_image(false);
-            window.set_source_label(i18n::tr(st.lang, Key::SourceEmpty).into());
-            window.set_source_timecode("00:00:00:00".into());
-            window.set_source_duration_label("0:00".into());
-            window.set_source_range_label("".into());
-            window.set_source_playing(false);
-            window.set_source_position_frac(0.0);
-            window.set_source_has_range(false);
-        }
-    }
 }
 
-/// Show the Source frame at the source position. Frame work
-/// is prefetch priority: it yields to Program screen frames
-/// and stamps the foreground gate so background thumbnail/
-/// waveform work yields to it (scheduler, study #8).
-fn update_source_preview(window: &MainWindow, st: &mut AppState) {
-    st.timeline_media.gate().note_foreground(Priority::Prefetch);
-    let Some(item) = st.session.source_item() else {
-        st.shown_source_frame = None;
-        window.set_has_source_image(false);
-        return;
-    };
-    if item.kind == MediaKind::Audio {
-        st.shown_source_frame = None;
-        window.set_has_source_image(false);
-        return;
-    }
-    let Some(path) = st.session.media_path(item.media_id) else {
-        window.set_has_source_image(false);
-        return;
-    };
-    let key = FrameKey::new(item.media_id, st.session.source.position_secs);
-    if st.shown_source_frame == Some(key) {
-        return;
-    }
-    #[cfg(not(feature = "libav"))]
-    {
-        if let Some(cached) = st.frame_cache.cached(key).map(|p| p.to_path_buf()) {
-            show_source_frame(window, st, key, &cached);
-            return;
-        }
-        let effective = st.proxies.effective_path(&path);
-        match st.source_debouncer.request(key, Instant::now()) {
-            Some(key) => extract_and_show_source(window, st, key, &effective),
-            None => st
-                .pending_frames
-                .push(MonitorKind::Source, (key, effective)),
-        }
-    }
-    #[cfg(feature = "libav")]
-    {
-        let effective = st.proxies.effective_path(&path);
-        match st.source_debouncer.request(key, Instant::now()) {
-            Some(_) => request_source_still_libav(st),
-            None => st
-                .pending_frames
-                .push(MonitorKind::Source, (key, effective)),
-        }
-    }
-}
-
-#[cfg_attr(feature = "libav", allow(dead_code))]
-fn extract_and_show_source(window: &MainWindow, st: &mut AppState, key: FrameKey, source: &Path) {
-    match st.frame_cache.get_or_extract(key, source) {
-        Ok(path) => show_source_frame(window, st, key, &path),
-        Err(message) => {
-            window.set_has_source_image(false);
-            set_status(window, i18n::localize_error(st.lang, &message));
-        }
-    }
-}
-
-#[cfg_attr(feature = "libav", allow(dead_code))]
-fn show_source_frame(window: &MainWindow, st: &mut AppState, key: FrameKey, path: &Path) {
-    match slint::Image::load_from_path(path) {
-        Ok(image) => {
-            window.set_source_image(image);
-            window.set_has_source_image(true);
-            st.shown_source_frame = Some(key);
-        }
-        Err(e) => {
-            window.set_has_source_image(false);
-            set_status(
-                window,
-                i18n::trf(st.lang, Key::PreviewLoadFailed, &[&e.to_string()]),
-            );
-        }
-    }
-}
-
-/// libav Source still: dedicated decode worker, prefetch
-/// priority (Program stills are screen priority on their
-/// own workers, so source scrubbing cannot delay them).
-#[cfg(feature = "libav")]
-fn request_source_still_libav(st: &mut AppState) {
-    let Some(item) = st.session.source_item() else {
-        return;
-    };
-    if item.kind == MediaKind::Audio {
-        return;
-    }
-    let Some(path) = st.session.media_path(item.media_id) else {
-        return;
-    };
-    let effective = st.proxies.effective_path(&path);
-    if st.source_thread.is_none() {
-        st.source_thread = Some(DecodeThread::spawn_with_gate(
-            st.timeline_media.gate().clone(),
-        ));
-    }
-    st.source_generation += 1;
-    let generation = st.source_generation;
-    let position = st.session.source.position_secs;
-    st.shown_source_frame = Some(FrameKey::new(item.media_id, position));
-    if let Some(thread) = &st.source_thread {
-        thread.request_still_prioritized(
-            generation,
-            0,
-            item.media_id,
-            effective,
-            position,
-            Priority::Prefetch,
-        );
-    }
-}
+/// No-op in single-monitor mode (Source monitor UI was removed).
+fn update_source_preview(_window: &MainWindow, _st: &mut AppState) {}
 
 #[cfg(feature = "libav")]
-fn poll_source_still_events(window: &MainWindow, st: &mut AppState) {
-    let Some(thread) = &st.source_thread else {
-        return;
-    };
-    let mut events = Vec::new();
-    while let Some(event) = thread.try_recv_event() {
-        events.push(event);
-    }
-    for event in events {
-        match event {
-            DecodeEvent::StillFrame {
-                generation, frame, ..
-            } => {
-                if generation != st.source_generation {
-                    continue; // stale source position
-                }
-                match frame {
-                    Some(frame) => {
-                        let buffer =
-                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                &frame.data,
-                                frame.width,
-                                frame.height,
-                            );
-                        window.set_source_image(slint::Image::from_rgba8(buffer));
-                        window.set_has_source_image(true);
-                    }
-                    None => window.set_has_source_image(false),
-                }
-            }
-            DecodeEvent::Error {
-                generation,
-                message,
-            } if generation == st.source_generation => {
-                window.set_has_source_image(false);
-                set_status(window, i18n::localize_error(st.lang, &message));
-            }
-            _ => {}
-        }
-    }
-}
+fn poll_source_still_events(_window: &MainWindow, _st: &mut AppState) {}
 
 #[cfg(not(feature = "libav"))]
 fn update_preview_subprocess(window: &MainWindow, st: &mut AppState) {
@@ -4550,6 +4525,10 @@ fn populate_export_panel(window: &MainWindow, st: &AppState) {
     window.set_export_encoder_index(encoder as i32);
     window.set_export_audio_index(audio as i32);
     window.set_export_codec_index(codec as i32);
+    window
+        .set_export_container_index(strandcut_app::settings::export_container_index(&prefs) as i32);
+    window.set_export_pix_fmt_index(strandcut_app::settings::export_pixel_format_index(&prefs) as i32);
+    window.set_is_zh(st.lang == Lang::Zh);
     window.set_export_subtitle_index(subtitles as i32);
     // Hardware encoders are a libav-build feature. In the
     // default build the choice is disabled and explained, never
@@ -4867,7 +4846,7 @@ fn enter_home(window: &MainWindow, st: &mut AppState) {
     window.set_export_panel_visible(false);
     window.set_ai_panel_visible(false);
     window.set_ai_tool_panel_visible(false);
-    window.set_marker_panel_visible(false);
+    // Marker panel removed; ruler flags remain selectable directly.
     window.set_history_panel_visible(false);
     // The title LineEdit is destroyed with the editor tree;
     // its editing flag must not stay stuck and block keys.
@@ -5184,15 +5163,31 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     });
 
     on!(on_import_media, |window: &MainWindow, st: &mut AppState| {
+        let all_exts = strandcut_media::formats::all_media_extensions();
+        let (lbl_all, lbl_vid, lbl_aud, lbl_img, lbl_any) = if st.lang == Lang::Zh {
+            (
+                "所有支持媒体",
+                "视频文件",
+                "音频文件",
+                "图片文件",
+                "所有文件",
+            )
+        } else {
+            (
+                "All supported media",
+                "Video files",
+                "Audio files",
+                "Image files",
+                "All files",
+            )
+        };
         let picked = rfd::FileDialog::new()
             .set_title(i18n::tr(st.lang, Key::DialogImport))
-            .add_filter(
-                i18n::tr(st.lang, Key::FilterMedia),
-                &[
-                    "mp4", "mov", "mkv", "webm", "avi", "mp3", "wav", "m4a", "flac", "png", "jpg",
-                    "jpeg",
-                ],
-            )
+            .add_filter(lbl_all, &all_exts)
+            .add_filter(lbl_vid, strandcut_media::formats::VIDEO_EXTENSIONS)
+            .add_filter(lbl_aud, strandcut_media::formats::AUDIO_EXTENSIONS)
+            .add_filter(lbl_img, strandcut_media::formats::IMAGE_EXTENSIONS)
+            .add_filter(lbl_any, &["*"])
             .pick_files();
         if let Some(paths) = picked {
             let mut last_error = None;
@@ -5230,13 +5225,14 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
 
     {
         // Library pane: click an asset to load it into the
-        // Source monitor (#2); insert/overwrite/append from
-        // there place it on the timeline.
+        // Click adds the media item straight to the timeline (auto-matching
+        // canvas dimensions on the first visual clip).
         let weak = window.as_weak();
-        let state = state.clone();
+        let state_add = state.clone();
+        let state_rm = state.clone();
         window.on_add_media_clip(move |index| {
             let Some(window) = weak.upgrade() else { return };
-            let mut st = state.borrow_mut();
+            let mut st = state_add.borrow_mut();
             let Some(item) = st
                 .session
                 .library_items()
@@ -5245,15 +5241,32 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             else {
                 return;
             };
-            match st.session.select_source_media(item.media_id) {
-                Ok(item) => {
-                    st.shown_source_frame = None;
+            match st.session.append_media_clip(item.media_id) {
+                Ok(_) => {
+                    after_edit(&window, &mut st);
+                    set_status(&window, &item.name);
+                }
+                Err(message) => {
+                    set_status(&window, i18n::localize_error(st.lang, &message));
+                }
+            }
+        });
+        let weak = window.as_weak();
+        window.on_remove_media_asset(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state_rm.borrow_mut();
+            let Some(item) = st
+                .session
+                .library_items()
+                .get(index.max(0) as usize)
+                .cloned()
+            else {
+                return;
+            };
+            match st.session.remove_media_asset(item.media_id) {
+                Ok(()) => {
                     refresh(&window, &mut st);
-                    update_source_preview(&window, &mut st);
-                    set_status(
-                        &window,
-                        i18n::trf(st.lang, Key::SourceLoaded, &[&item.name]),
-                    );
+                    set_status(&window, "");
                 }
                 Err(message) => {
                     set_status(&window, i18n::localize_error(st.lang, &message));
@@ -5273,13 +5286,17 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 set_status(&window, i18n::tr(st.lang, Key::ExportRunning));
                 return;
             }
+            let container = st.session.export_preferences().container;
+            let ext = container.extension();
+            let default_name = format!("export.{ext}");
+            let filter_label = container.label();
             let picked = rfd::FileDialog::new()
                 .set_title(i18n::tr(st.lang, Key::DialogExport))
-                .add_filter(i18n::tr(st.lang, Key::FilterMp4), &["mp4"])
-                .set_file_name("export.mp4")
+                .add_filter(filter_label, &[ext])
+                .set_file_name(&default_name)
                 .save_file();
             let Some(path) = picked else { return };
-            let output = ensure_mp4_extension(&path);
+            let output = strandcut_app::session::ensure_extension_for_container(&path, container);
             let project = st.session.project_clone();
             let media_base = st.session.media_base();
             let timeline_id = match st.session.timeline_id() {
@@ -5455,7 +5472,7 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
             move |resolution, fps, crf, encoder, audio, codec, subtitles| {
                 let Some(window) = weak.upgrade() else { return };
                 let mut st = state.borrow_mut();
-                let prefs = strandcut_app::settings::export_preferences_from_panel(
+                let mut prefs = strandcut_app::settings::export_preferences_from_panel(
                     resolution.max(0) as usize,
                     fps.max(0) as usize,
                     crf.round().clamp(12.0, 32.0) as u8,
@@ -5464,6 +5481,28 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                     codec.max(0) as usize,
                     subtitles.max(0) as usize,
                 );
+                let existing = st.session.export_preferences();
+                prefs.container = existing.container;
+                prefs.pixel_format = existing.pixel_format;
+                if !prefs.container.is_audio_only() && !prefs.container.supports_codec(prefs.codec)
+                {
+                    set_status(
+                        &window,
+                        if st.lang == Lang::Zh {
+                            format!(
+                                "{} 容器不支持 {} 编码，请切换封装格式或编码",
+                                prefs.container.label(),
+                                prefs.codec.label()
+                            )
+                        } else {
+                            format!(
+                                "{} container does not support {} codec",
+                                prefs.container.label(),
+                                prefs.codec.label()
+                            )
+                        },
+                    );
+                }
                 match st.session.set_export_preferences(prefs) {
                     Ok(_) => {
                         // Dirty marker + estimate follow the panel.
@@ -5474,6 +5513,39 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
                 }
             },
         );
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_export_format_changed(move |container_idx, pix_fmt_idx| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let mut prefs = st.session.export_preferences();
+            let containers = strandcut_app::settings::EXPORT_CONTAINERS;
+            let pix_fmts = strandcut_app::settings::EXPORT_PIXEL_FORMATS;
+            prefs.container = containers
+                .get(container_idx.max(0) as usize)
+                .copied()
+                .unwrap_or_default();
+            prefs.pixel_format = pix_fmts
+                .get(pix_fmt_idx.max(0) as usize)
+                .copied()
+                .unwrap_or_default();
+            if !prefs.container.is_audio_only() && !prefs.container.supports_codec(prefs.codec) {
+                if let Some(first_ok) = strandcut_app::settings::EXPORT_CODECS
+                    .iter()
+                    .copied()
+                    .find(|c| prefs.container.supports_codec(*c))
+                {
+                    prefs.codec = first_ok;
+                }
+            }
+            if st.session.set_export_preferences(prefs).is_ok() {
+                populate_export_panel(&window, &st);
+                refresh(&window, &mut st);
+            }
+        });
     }
 
     {
@@ -6055,94 +6127,12 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         nudge(window, st, 1);
     });
 
-    // ---- Dual monitors / three-point editing / trim tools ----
-    on!(
-        on_source_activate,
-        |window: &MainWindow, st: &mut AppState| {
-            st.session.source.source_active = true;
-            refresh_source_monitor(window, st);
-        }
-    );
+    // ---- Three-point editing / trim tools ----
     on!(
         on_program_activate,
         |window: &MainWindow, st: &mut AppState| {
             st.session.source.source_active = false;
             refresh_source_monitor(window, st);
-        }
-    );
-    on!(
-        on_source_play_pause,
-        |window: &MainWindow, st: &mut AppState| {
-            if st.session.source.media_id.is_none() {
-                set_status(window, i18n::tr(st.lang, Key::ErrNoSource));
-                return;
-            }
-            st.session.source.source_active = true;
-            st.session.source.playing = !st.session.source.playing;
-            if st.session.source.playing {
-                // Restart from the in point when parked at the end.
-                let end = st
-                    .session
-                    .source
-                    .out_secs
-                    .or_else(|| st.session.source_duration_secs());
-                if let Some(end) = end {
-                    if st.session.source.position_secs >= end - 1e-9 {
-                        st.session.source.position_secs = st.session.source.in_secs.unwrap_or(0.0);
-                    }
-                }
-            }
-            refresh_source_monitor(window, st);
-            update_source_preview(window, st);
-        }
-    );
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        window.on_source_scrub(move |fraction| {
-            let Some(window) = weak.upgrade() else { return };
-            let mut st = state.borrow_mut();
-            if let Some(duration) = st.session.source_duration_secs() {
-                st.session.source.playing = false;
-                st.session
-                    .set_source_position(fraction.clamp(0.0, 1.0) as f64 * duration);
-                refresh_source_monitor(&window, &st);
-                update_source_preview(&window, &mut st);
-            }
-        });
-    }
-    on!(
-        on_source_mark_in,
-        |window: &MainWindow, st: &mut AppState| {
-            match st.session.mark_source_in() {
-                Ok(()) => {
-                    refresh_source_monitor(window, st);
-                    let at = format!("{:.2}", st.session.source.position_secs);
-                    set_status(window, i18n::trf(st.lang, Key::MarkedIn, &[&at]));
-                }
-                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
-            }
-        }
-    );
-    on!(
-        on_source_mark_out,
-        |window: &MainWindow, st: &mut AppState| {
-            match st.session.mark_source_out() {
-                Ok(()) => {
-                    refresh_source_monitor(window, st);
-                    let at = format!("{:.2}", st.session.source.position_secs);
-                    set_status(window, i18n::trf(st.lang, Key::MarkedOut, &[&at]));
-                }
-                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
-            }
-        }
-    );
-    on!(
-        on_source_clear_marks,
-        |window: &MainWindow, st: &mut AppState| {
-            st.session.clear_source_marks();
-            refresh_source_monitor(window, st);
-            set_status(window, i18n::tr(st.lang, Key::MarksCleared));
         }
     );
     on!(
@@ -6310,10 +6300,12 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     on!(on_next_marker, |window: &MainWindow, st: &mut AppState| {
         jump_to_marker(window, st, true);
     });
-    on!(on_open_markers, |window: &MainWindow, st: &mut AppState| {
-        window.set_marker_panel_visible(true);
-        refresh(window, st);
-    });
+    on!(
+        on_open_markers,
+        |_window: &MainWindow, _st: &mut AppState| {
+            // Marker popup removed; keep callback as a no-op for keymap compatibility.
+        }
+    );
     on!(on_open_history, |window: &MainWindow, st: &mut AppState| {
         window.set_history_panel_visible(true);
         refresh(window, st);
@@ -6335,6 +6327,46 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         }
     );
 
+    on!(on_drag_window, |window: &MainWindow, _st: &mut AppState| {
+        drag_window(window);
+    });
+    on!(
+        on_minimize_window,
+        |window: &MainWindow, _st: &mut AppState| {
+            minimize_window(window);
+        }
+    );
+    on!(
+        on_toggle_maximize_window,
+        |window: &MainWindow, _st: &mut AppState| {
+            toggle_maximize_window(window);
+        }
+    );
+    on!(
+        on_close_window,
+        |window: &MainWindow, _st: &mut AppState| {
+            close_window(window);
+        }
+    );
+    {
+        let weak = window.as_weak();
+        window.on_resize_window(move |edge| {
+            if let Some(window) = weak.upgrade() {
+                resize_window(&window, edge);
+            }
+        });
+    }
+
+    on!(on_add_track, |window: &MainWindow, st: &mut AppState| {
+        match st.session.add_track() {
+            Ok(_) => {
+                after_edit(window, st);
+                set_status(window, i18n::tr(st.lang, Key::AddTrack));
+            }
+            Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+        }
+    });
+
     on!(on_split_clip, |window: &MainWindow, st: &mut AppState| {
         match st.session.split_at_playhead() {
             Ok(_) => {
@@ -6346,6 +6378,31 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     });
 
     on!(on_delete_clip, |window: &MainWindow, st: &mut AppState| {
+        // Unified delete: if a timeline keyframe diamond is selected,
+        // delete all property keyframes at that timestamp (Option A).
+        if let Some((clip_id, fraction)) = st.selected_keyframe.take() {
+            match st.session.delete_keyframes_at(clip_id, fraction) {
+                Ok(true) => {
+                    after_edit(window, st);
+                    set_status(
+                        window,
+                        if st.lang == Lang::Zh {
+                            "已删除关键帧"
+                        } else {
+                            "Keyframe deleted"
+                        },
+                    );
+                    return;
+                }
+                Ok(false) => {
+                    // Keyframe no longer present; fall through to clip delete.
+                }
+                Err(message) => {
+                    set_status(window, i18n::localize_error(st.lang, &message));
+                    return;
+                }
+            }
+        }
         match st.session.delete_selected() {
             Ok(()) => {
                 after_edit(window, st);
@@ -6355,18 +6412,128 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         }
     });
 
-    on!(
-        on_ripple_delete_clip,
-        |window: &MainWindow, st: &mut AppState| {
-            match st.session.ripple_delete_selected() {
-                Ok(()) => {
-                    after_edit(window, st);
-                    set_status(window, i18n::tr(st.lang, Key::RippleDeleted));
-                }
-                Err(message) => set_status(window, i18n::localize_error(st.lang, &message)),
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_select_keyframe(move |clip_id, fraction| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let cid: strandcut_core::ClipId = clip_id as u64;
+            let frac = (fraction as f64).clamp(0.0, 1.0);
+            if let Some((start, duration)) = st.session.select_clip_by_id(cid) {
+                st.selected_keyframe = Some((cid, frac));
+                st.session.playhead_secs = start + frac * duration;
+                window.set_inspector_section(2);
+                st.layout.active_mut().inspector_section = 2;
+                refresh(&window, &mut st);
             }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_move_keyframe(move |clip_id, old_frac, delta_px| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let cid: strandcut_core::ClipId = clip_id as u64;
+            let old = (old_frac as f64).clamp(0.0, 1.0);
+            if let Some((start, duration)) = st.session.select_clip_by_id(cid) {
+                if duration > 1e-6 && st.px_per_sec > 0.0 {
+                    let delta_secs = (delta_px as f64) / (st.px_per_sec as f64);
+                    let mut new_frac = (old + delta_secs / duration).clamp(0.0, 1.0);
+                    // Snap dragged keyframe to the playhead within 8px when snapping is on.
+                    if st.snap_enabled {
+                        let playhead_frac =
+                            ((st.session.playhead_secs - start) / duration).clamp(0.0, 1.0);
+                        let snap_tol = (8.0 / st.px_per_sec as f64) / duration;
+                        if (new_frac - playhead_frac).abs() <= snap_tol {
+                            new_frac = playhead_frac;
+                        }
+                    }
+                    if let Ok(true) = st.session.move_keyframes_at(cid, old, new_frac) {
+                        st.selected_keyframe = Some((cid, new_frac));
+                        st.session.playhead_secs = start + new_frac * duration;
+                        after_edit(&window, &mut st);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_step_keyframe(move |dir| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some((_, clip)) = st.session.selected_clip() else {
+                return;
+            };
+            let current = st
+                .selected_keyframe
+                .filter(|(cid, _)| *cid == clip.id)
+                .map(|(_, f)| f)
+                .unwrap_or_else(|| {
+                    if clip.duration_secs > 1e-6 {
+                        ((st.session.playhead_secs - clip.start_secs) / clip.duration_secs)
+                            .clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                });
+            if let Some((start, duration, target)) = st.session.step_keyframe(clip.id, current, dir)
+            {
+                st.selected_keyframe = Some((clip.id, target));
+                st.session.playhead_secs = start + target * duration;
+                window.set_inspector_section(2);
+                st.layout.active_mut().inspector_section = 2;
+                refresh(&window, &mut st);
+            }
+        });
+    }
+    on!(
+        on_clear_selection,
+        |window: &MainWindow, st: &mut AppState| {
+            if st.selected_keyframe.is_some() {
+                st.selected_keyframe = None;
+            } else {
+                st.session.clear_selection();
+            }
+            refresh(window, st);
         }
     );
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_drag_overlay(move |dx_frac, dy_frac| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let (mut ox, mut oy) = if dx_frac == 0.0 && dy_frac == 0.0 {
+                (0.0, 0.0)
+            } else if let Some((_, clip)) = st.session.selected_clip() {
+                let eval = clip.evaluated_at(st.session.playhead_secs);
+                (
+                    (eval.offset_x + dx_frac as f64).clamp(-0.5, 0.5),
+                    (eval.offset_y + dy_frac as f64).clamp(-0.5, 0.5),
+                )
+            } else {
+                return;
+            };
+            // Magnetic center-axis snap when dragging near the middle of the canvas.
+            if ox.abs() < 0.025 {
+                ox = 0.0;
+            }
+            if oy.abs() < 0.025 {
+                oy = 0.0;
+            }
+            let _ = st
+                .session
+                .set_selected_property(KeyframeProperty::OffsetX, ox);
+            let _ = st
+                .session
+                .set_selected_property(KeyframeProperty::OffsetY, oy);
+            after_edit(&window, &mut st);
+        });
+    }
 
     on!(on_add_title, |window: &MainWindow, st: &mut AppState| {
         match st
@@ -7128,55 +7295,208 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     {
         let weak = window.as_weak();
         let state = state.clone();
-        window.on_apply_title(move |text, font_size, color_index, anchor_index| {
+        window.on_apply_title(
+            move |text, font_size, _color_index, anchor_index, _bg_index| {
+                let Some(window) = weak.upgrade() else { return };
+                let mut st = state.borrow_mut();
+                let (existing_style, is_subtitle) = st
+                    .session
+                    .selected_clip()
+                    .map(|(_, clip)| (clip.title_style(), clip.kind == ClipKind::Subtitle))
+                    .unwrap_or_default();
+                let style = TextStyle {
+                    font_size_px: f64::from(font_size),
+                    anchor: match anchor_index {
+                        0 => TitleAnchor::Top,
+                        1 => TitleAnchor::Center,
+                        _ => TitleAnchor::Bottom,
+                    },
+                    ..existing_style
+                };
+                match st.session.update_selected_title(text.to_string(), style) {
+                    Ok(()) => {
+                        after_edit(&window, &mut st);
+                        set_status(
+                            &window,
+                            i18n::tr(
+                                st.lang,
+                                if is_subtitle {
+                                    Key::SubtitleUpdated
+                                } else {
+                                    Key::TitleUpdated
+                                },
+                            ),
+                        );
+                    }
+                    Err(message) => set_status(&window, i18n::localize_error(st.lang, &message)),
+                }
+            },
+        );
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_title_color_hsv(move |is_bg, h, s, v, a| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            // Preserve alignment/outline/box (not exposed in
-            // the editor row; subtitle defaults keep them).
-            let (align, outline_px, box_background, is_subtitle) = st
-                .session
-                .selected_clip()
-                .map(|(_, clip)| {
-                    let style = clip.title_style();
-                    (
-                        style.align,
-                        style.outline_px,
-                        style.box_background,
-                        clip.kind == ClipKind::Subtitle,
-                    )
-                })
-                .unwrap_or_default();
-            let style = TextStyle {
-                font_size_px: f64::from(font_size),
-                color: TITLE_COLORS
-                    .get(color_index.max(0) as usize)
-                    .unwrap_or(&TITLE_COLORS[0])
-                    .to_string(),
-                align,
-                anchor: match anchor_index {
-                    0 => TitleAnchor::Top,
-                    1 => TitleAnchor::Center,
-                    _ => TitleAnchor::Bottom,
-                },
-                outline_px,
-                box_background,
+            let Some((text, mut style)) = st.session.selected_clip().and_then(|(_, clip)| {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    Some((clip.text.clone().unwrap_or_default(), clip.title_style()))
+                } else {
+                    None
+                }
+            }) else {
+                return;
             };
-            match st.session.update_selected_title(text.to_string(), style) {
-                Ok(()) => {
-                    after_edit(&window, &mut st);
+            let (r, g, b) = strandcut_app::palette::hsv_to_rgb(h, s, v);
+            if is_bg {
+                let alpha = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+                style.box_background = alpha > 0;
+                style.background_color = if alpha > 0 {
+                    Some(strandcut_app::palette::format_hex_rgba(r, g, b, alpha))
+                } else {
+                    None
+                };
+            } else {
+                style.color = strandcut_app::palette::format_hex_rgb(r, g, b);
+            }
+            if st.session.update_selected_title(text, style).is_ok() {
+                after_edit(&window, &mut st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_title_color_hex(move |is_bg, hex| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some((text, mut style)) = st.session.selected_clip().and_then(|(_, clip)| {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    Some((clip.text.clone().unwrap_or_default(), clip.title_style()))
+                } else {
+                    None
+                }
+            }) else {
+                return;
+            };
+            if is_bg {
+                let current_alpha = style
+                    .background_color
+                    .as_deref()
+                    .and_then(strandcut_app::palette::parse_hex_rgba)
+                    .map(|(_, _, _, a)| a)
+                    .unwrap_or(180);
+                let parsed = strandcut_app::palette::parse_hex_rgba(hex.as_str());
+                let Some((r, g, b, a)) = parsed else {
                     set_status(
                         &window,
-                        i18n::tr(
-                            st.lang,
-                            if is_subtitle {
-                                Key::SubtitleUpdated
-                            } else {
-                                Key::TitleUpdated
-                            },
-                        ),
+                        if st.lang == Lang::Zh {
+                            "无效颜色值（格式 #RRGGBB 或 #RRGGBBAA）"
+                        } else {
+                            "Invalid hex color (#RRGGBB or #RRGGBBAA)"
+                        },
                     );
+                    return;
+                };
+                let hex_str = hex.trim().trim_start_matches('#');
+                let out_a = if hex_str.len() == 8 { a } else { current_alpha };
+                style.box_background = out_a > 0;
+                style.background_color = if out_a > 0 {
+                    Some(strandcut_app::palette::format_hex_rgba(r, g, b, out_a))
+                } else {
+                    None
+                };
+            } else {
+                let Some(norm) = strandcut_app::palette::normalize_hex(hex.as_str(), Some(255))
+                else {
+                    set_status(
+                        &window,
+                        if st.lang == Lang::Zh {
+                            "无效颜色值（格式 #RRGGBB）"
+                        } else {
+                            "Invalid hex color (#RRGGBB)"
+                        },
+                    );
+                    return;
+                };
+                style.color = norm;
+            }
+            if st.session.update_selected_title(text, style).is_ok() {
+                after_edit(&window, &mut st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_toggle_title_bg_none(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some((text, mut style)) = st.session.selected_clip().and_then(|(_, clip)| {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    Some((clip.text.clone().unwrap_or_default(), clip.title_style()))
+                } else {
+                    None
                 }
-                Err(message) => set_status(&window, i18n::localize_error(st.lang, &message)),
+            }) else {
+                return;
+            };
+            style.box_background = false;
+            style.background_color = None;
+            if st.session.update_selected_title(text, style).is_ok() {
+                after_edit(&window, &mut st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_title_align(move |align_index| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some((text, mut style)) = st.session.selected_clip().and_then(|(_, clip)| {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    Some((clip.text.clone().unwrap_or_default(), clip.title_style()))
+                } else {
+                    None
+                }
+            }) else {
+                return;
+            };
+            style.align = match align_index {
+                0 => TextAlign::Left,
+                2 => TextAlign::Right,
+                _ => TextAlign::Center,
+            };
+            if st.session.update_selected_title(text, style).is_ok() {
+                after_edit(&window, &mut st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_set_title_outline(move |outline_px| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            let Some((text, mut style)) = st.session.selected_clip().and_then(|(_, clip)| {
+                if clip.kind == ClipKind::Text || clip.kind == ClipKind::Subtitle {
+                    Some((clip.text.clone().unwrap_or_default(), clip.title_style()))
+                } else {
+                    None
+                }
+            }) else {
+                return;
+            };
+            style.outline_px = f64::from(outline_px.clamp(0.0, 10.0));
+            if st.session.update_selected_title(text, style).is_ok() {
+                after_edit(&window, &mut st);
             }
         });
     }
@@ -7867,19 +8187,6 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
     {
         let weak = window.as_weak();
         let state = state.clone();
-        window.on_toggle_source_visible(move || {
-            let Some(window) = weak.upgrade() else { return };
-            let mut st = state.borrow_mut();
-            let layout = st.layout.active_mut();
-            layout.source_visible = !layout.source_visible;
-            let visible = layout.source_visible;
-            window.set_source_visible(visible);
-            persist_layout(&st);
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
         window.on_layout_resized(move || {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
@@ -7904,8 +8211,8 @@ fn wire_callbacks(window: &MainWindow, state: &Shared) {
         window.on_select_section(move |section| {
             let Some(window) = weak.upgrade() else { return };
             let mut st = state.borrow_mut();
-            window.set_inspector_section(section.clamp(0, 5));
-            st.layout.active_mut().inspector_section = section.clamp(0, 5);
+            window.set_inspector_section(section.clamp(-1, 5));
+            st.layout.active_mut().inspector_section = section.clamp(-1, 5);
             persist_layout(&st);
             refresh(&window, &mut st);
         });
@@ -8076,7 +8383,7 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "edit.redo" => window.invoke_redo(),
         "edit.split" => window.invoke_split_clip(),
         "edit.delete" => window.invoke_delete_clip(),
-        "edit.ripple_delete" => window.invoke_ripple_delete_clip(),
+        "edit.ripple_delete" => window.invoke_delete_clip(),
         "edit.add_title" => window.invoke_add_title(),
         "edit.add_subtitle" => window.invoke_add_subtitle(),
         "edit.import_subtitles" => window.invoke_import_subtitles(),
@@ -8093,10 +8400,10 @@ fn dispatch_command(window: &MainWindow, id: &str) {
         "edit.mark_in" => window.invoke_program_mark_in(),
         "edit.mark_out" => window.invoke_program_mark_out(),
         "edit.clear_marks" => window.invoke_program_clear_marks(),
-        "source.mark_in" => window.invoke_source_mark_in(),
-        "source.mark_out" => window.invoke_source_mark_out(),
-        "source.clear_marks" => window.invoke_source_clear_marks(),
-        "source.play_pause" => window.invoke_source_play_pause(),
+        "source.mark_in" => window.invoke_program_mark_in(),
+        "source.mark_out" => window.invoke_program_mark_out(),
+        "source.clear_marks" => window.invoke_program_clear_marks(),
+        "source.play_pause" => window.invoke_play_pause(),
         "tool.selection" => window.invoke_select_tool(0),
         "tool.roll" => window.invoke_select_tool(1),
         "tool.slip" => window.invoke_select_tool(2),

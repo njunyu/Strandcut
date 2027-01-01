@@ -9,6 +9,65 @@
 > `0.1.1` 同日为首个正式版本，`0.1.0` 为未单独发布的
 > 开发里程碑，条目按 git 历史回填，开发始于 2026-12-27）。
 
+## [Unreleased] - 2027-01-01
+
+### 新增（Added）
+
+- 组件工程 2.0（docs/component-engineering-plan.md，执行记录
+  docs/component-engineering.md §8）：
+  - Token 管线：`ui/tokens.json` 成为唯一数据源（54 色 + 17
+    尺寸，带 role/usage/对比度配对），`ui/theme.slint` 与
+    `docs/design-tokens.md` 由 `tests/ui_contract.rs` 严格生成；
+    对比度门禁内建 `cargo test`（text 4.5:1 × 5 表面，graphic
+    3:1，63 对）。
+  - 组件契约：`ui/components/manifest.json`、生成文档
+    `docs/components.md`、API 快照
+    `ui/components/component-api.snapshot`，manifest ↔ 源码
+    双向校验。
+  - 组件行为测试：`tests/component_behavior.rs`（7 项，headless
+    Slint 测试后端 + `ui/test-harness.slint`）。
+  - 状态画廊：dev-only `strandcut-ui-gallery`（`--features
+    ui-gallery`，不进发布包）+ `ui/gallery.slint`，覆盖全部 11
+    个基础件；`scripts/gallery-regression.sh` 基线比对脚本。
+  - 画廊像素基线（2027-01-02）：`ui/gallery-snapshot.slint`
+    960×600 ASCII 状态板 + `tests/gallery_snapshots.rs`（Slint 软件
+    渲染器离屏渲染、内置 Bitstream Vera 字体固定字形，rest /
+    hover / pressed / focus 四张基线 `docs/gallery-baseline/
+    gallery-*.png.b64`）；无需 Xvfb/ffmpeg/Python，CI 新增
+    `gallery` 作业。
+- 无障碍：`ColorPalettePicker` 无背景开关补
+  `accessible-action-default`。
+
+### 修复（Fixed）
+
+- `tests/coverage_app.rs`：`ExportPreferences` 构造补
+  `..Default::default()`（缺 container / pixel_format 字段导致
+  `cargo test --workspace` 编译失败）；codec 越界钳制断言从旧表尾
+  Av1 改为当前表尾 Mpeg4。
+- `cargo fmt --all --check` 全仓恢复通过（layout.rs / main.rs /
+  palette.rs / session.rs / strandcut-core / strandcut-export
+  既有未格式化文件统一 rustfmt；本批新增文件均已格式化）。
+- `scripts/check-ui-tokens.sh` 在 Windows 上修复路径分隔符比较
+  （theme.slint 被误报为外部颜色字面量）。
+
+### 变更（Changed）
+
+- 文字 token 抬升至 WCAG AA（bg-window/bg-pane/bg-panel/bg-row/
+  bg-button 全部 ≥ 4.5:1）：`text-dim` #8a8a8a→#9c9c9c、
+  `text-muted` #7a7a7a→#949494、`text-faint` #6b6b6b→#8c8c8c
+  （原先在 bg-pane 上 4.36:1 / 3.52:1 不达标，手工审计表已过期）。
+- `docs/accessibility.md` 手工对比度表移除，改指生成的
+  `docs/design-tokens.md`。
+- `component_guard` 文档覆盖改查 `docs/components.md`；扫描根
+  增加 `gallery.slint` / `gallery-snapshot.slint` /
+  `test-harness.slint`（同步到 `scripts/check-ui-tokens.sh`）。
+
+### 待办（已知缺口，如实记录）
+
+- 视觉基线 16 场景需在 Linux 重录（本批执行环境为 Windows）。
+- 中文全量画廊页面无像素基线（跨平台确定性状态板为 ASCII 英文，
+  中文界面靠人工/局部复测）。
+
 ## [0.1.11] - 2026-12-29
 
 ### 新增（Added）
@@ -287,8 +346,8 @@
   亮度/对比度/饱和度/模糊特效链；默认构建遇 P1 效果明确报错。
 - **中英文界面切换**：跟随系统默认、手动切换即时生效并持久化，
   文案表双语同行 + 完整性单测。
-- **UI 布局结构对齐 Concat 工作区**：素材库/预览/属性三栏 +
-  时间线工具条，保留 Strandcut 品牌，图标换开源 Lucide。
+- **UI 布局结构重排**：素材库/预览/属性三栏 +
+  时间线工具条，保留 Strandcut 品牌，图标用开源 Lucide。
 - **字幕轨、变速、HEVC/AV1 导出**：SRT/WebVTT 导入导出
   （容错解析、样式剥离、重叠跳过计数）、烧录/内嵌 mov_text/
   两者/不包含；恒定变速 0.25x–4x + 速度曲线、保调时间伸缩；

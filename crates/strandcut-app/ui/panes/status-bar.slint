@@ -1,22 +1,27 @@
-// Status bar: selection / status message. The project name
-// appears once, in the window title (top-bar fusion).
+// Status bar: proxy badge leading, status message trailing.
+// The selected clip name lives in the inspector header.
 import { Theme } from "../theme.slint";
 
 export component StatusBar inherits HorizontalLayout {
     in-out property <string> status;
-    in-out property <string> selected-label;
-    padding: 6px;
+    in-out property <string> proxy-label;
+    padding-left: Theme.space-m;
+    padding-right: Theme.space-m;
+    padding-top: Theme.space-xs;
+    padding-bottom: Theme.space-xs;
     spacing: 12px;
     Text {
-        text: root.selected-label;
-        color: Theme.text-dim;
-        font-size: Theme.font-small;
+        text: root.proxy-label;
+        color: Theme.text-faint;
+        font-size: Theme.font-caption;
+        vertical-alignment: center;
     }
     Rectangle { horizontal-stretch: 1; }
     Text {
         text: root.status;
         color: Theme.text-status;
-        font-size: Theme.font-small;
+        font-size: Theme.font-caption;
+        vertical-alignment: center;
         overflow: elide;
     }
 }

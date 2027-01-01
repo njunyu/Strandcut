@@ -14,6 +14,14 @@ license.workspace = true
 name = "strandcut-app"
 path = "src/main.rs"
 
+# Component states gallery (component engineering batch C). Dev-only,
+# feature-gated, never part of a shipped package; see
+# docs/component-engineering.md.
+[[bin]]
+name = "strandcut-ui-gallery"
+path = "src/bin/ui_gallery.rs"
+required-features = ["ui-gallery"]
+
 [features]
 # Linked libav preview + audio playback (see strandcut-media).
 # Adds cpal for cross-platform audio output (WASAPI on Windows,
@@ -21,6 +29,10 @@ path = "src/main.rs"
 # embedded automation server (strandcut-mcp HTTP) follows the
 # same build flavour, so its export matches the GUI's.
 libav = ["strandcut-media/libav", "strandcut-export/libav", "strandcut-mcp/libav", "dep:cpal"]
+# Dev-only component states gallery binary (crates/strandcut-app/
+# src/bin/ui_gallery.rs + ui/gallery.slint). Off by default so the
+# shipped build carries no gallery code or second Slint compilation.
+ui-gallery = []
 
 [dependencies]
 # Recent-projects JSON (src/recent.rs); same workspace-pinned
@@ -46,6 +58,23 @@ cpal = { version = "0.18.2", optional = true }
 
 [build-dependencies]
 slint-build = "1.19"
+
+[dev-dependencies]
+# Component behaviour tests (tests/component_behavior.rs): headless
+# Slint testing backend + accessibility tree queries. Same tri-license
+# as slint (GPL-3.0-only option, see NOTICE); dev-only. Only the
+# default feature set: `internal` does not build from the published
+# crate (it embeds test fonts outside the package). Pointer/keyboard
+# events are dispatched through slint::Window::dispatch_event.
+# `renderer-software` lets tests/gallery_snapshots.rs render the
+# component gallery offscreen (Window::take_snapshot) on any OS.
+i-slint-backend-testing = { version = "1.19", features = ["renderer-software"] }
+# PNG encode/decode for the gallery pixel baseline test (png is
+# already in the workspace lock via rfd/slint; dev-only).
+png = "0.18"
+# Runtime font registration for the deterministic gallery baseline
+# renderer (same version as Slint's internal fontique, no new crate).
+slint = { version = "1.19", features = ["unstable-fontique-012"] }
 
 
 [target.'cfg(windows)'.dependencies]

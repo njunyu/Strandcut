@@ -6,6 +6,13 @@
 矩阵/无障碍/视觉基线/文档与示例/守卫测试）逐项核查，
 缺口已补齐，剩余缺口如实列在 §6。**
 
+2027-01-01 组件工程 2.0（审阅通过的三项拍板：对比度统一
+4.5:1 并重录基线、tokens.json 严格生成 theme.slint、
+独立 ui-gallery 二进制 + feature 门控）已执行：token 管线、
+组件契约 manifest/API 快照/生成文档、组件行为测试、状态画廊、
+治理文档落地；详见 §8，剩余缺口（视觉基线重录、画廊像素
+基线录制、屏幕阅读器真机）仍如实列在 §6。
+
 方案背景见 docs/component-library-plan.md（批 1 官方
 std-widgets 补齐已于同日落地）；组件约定见
 docs/ui-components.md；无障碍细则见 docs/accessibility.md。
@@ -129,21 +136,31 @@ ChannelChip 四份 pane 内复制实现合并为共享
 （图标在上）/CategoryRow（图标+行）形态不同保留
 本地，但补齐状态矩阵。
 
-## 4. 基础组件目录（文档与示例）
+## 4. 基础组件目录（契约 + 生成文档）
 
 接口约定：属性进、回调出；颜色/尺寸只用 Theme
 token；文案走 i18n 表（t-* 属性）。
 
-| 组件 | 用途 | 关键属性 | 回调 |
-|---|---|---|---|
-| `IconButton` | 图标（+可选文字）按钮 | icon/label/tooltip/enabled/primary/checked/toggle/btn-width | clicked |
-| `ToolButton` | 纯图标工具按钮（IconButton 特化） | icon/tooltip/checked/toggle | clicked |
-| `TabButton` | 文字页签/芯片（工作区/分区/类目/通道） | label/selected/enabled/font-size/font-weight/rest-background/text-color/radius | clicked |
-| `Panel` | pane 表面 | — | — |
-| `Separator` | 分组分隔线 | vertical | — |
-| `SliderRow` | 标签+官方 Slider 行 | label/value-label/minimum/maximum/value | changed(float) |
-| `Dropdown` | 官方 ComboBox 薄包装 | model/current-index（std） | picked(int) |
-| `Splitter` | 可拖拽 pane 分隔条 | target-width/min-target/max-target/invert/label | resized |
+- **机器可读契约**：`crates/strandcut-app/ui/components/manifest.json`
+  登记 `ui/components/*.slint` 的全部导出件：属性（类型/方向/
+  默认值）、回调及参数类型、状态清单、无障碍角色与属性、
+  stability；`tests/ui_contract.rs` 做 manifest ↔ 源码双向校验
+  （源码多声明 prop/callback、manifest 漏登记或类型不符即红）。
+- **生成 API 文档**：[docs/components.md](components.md)（逐件
+  props/callbacks 表、状态、无障碍），由 manifest 生成，
+  守卫逐字节校验；本节不再手工维护表格。
+- **API 快照**：`ui/components/component-api.snapshot`，由
+  manifest 生成；快照 diff 即 API 变更，破坏性变更须显式
+  重新生成并在 `CHANGELOG.md` 记录（流程见 docs/ui-components.md）。
+- **生成命令**：`STRANDCUT_UPDATE_UI_CONTRACT=1 cargo test
+  -p strandcut-app --test ui_contract` 同时重写
+  `theme.slint`、`docs/design-tokens.md`、`docs/components.md`
+  与 API 快照。
+
+组件清单（详情与示例见 [docs/components.md](components.md)）：
+`IconButton`、`ToolButton`、`TabButton`、`Panel`、`Separator`、
+`SliderRow`、`Dropdown`、`Splitter`、`HSplitter`、`KeyframeToggle`、
+`ColorPalettePicker`。
 
 示例（与真实调用同形）：
 
@@ -174,9 +191,26 @@ TabButton {
 
 ### Token
 
-Theme 共 70 个 token（颜色/间距/圆角/字号/图标/
-控件尺寸）。颜色字面量禁令原由
-scripts/check-ui-tokens.sh 守卫；本批补齐字号/圆角：
+**单一数据源**：`crates/strandcut-app/ui/tokens.json`（54 色 +
+17 个尺寸 token），`ui/theme.slint` 与
+[docs/design-tokens.md](design-tokens.md) 由 `tests/ui_contract.rs`
+严格生成/逐字节校验（禁止手改）。每个颜色 token 带 role
+（surface/accent/border/text/graphic/domain）与 usage；`text`
+role 自动对 `text_surfaces`（bg-window/bg-pane/bg-panel/bg-row/
+bg-button）全部做对比度审计，`graphic` role 对声明的 `on` 表面
+审计，阈值存于同文件（文字 4.5:1、图形 3:1），任一不达标测试
+直接失败。`scripts/check-ui-tokens.sh` 继续守「颜色字面量只在
+theme.slint」，扫描根含 app.slint、gallery.slint、test-harness.slint。
+
+2027-01-01 对比度修复：obsidian 深色调色板落地后手工审计表与
+token 已漂移，实测 `text-muted`(#7a7a7a)/`text-faint`(#6b6b6b)
+在 bg-pane 上仅 4.36:1 / 3.52:1（bg-button 上 3.71 / 2.99），
+未达 WCAG AA 小字标准。text ramp 抬升为 text-dim #9c9c9c /
+text-muted #949494 / text-faint #8c8c8c（层次不变），所有 text
+token 在全部 5 个表面 ≥ 4.5:1（最低 text-faint on bg-button
+4.73:1）。旧手工表移除，改为生成到 docs/design-tokens.md。
+
+颜色字面量禁令原由 `scripts/check-ui-tokens.sh` 守卫；本批补齐字号/圆角：
 68 处与 token 等值的硬编码（font-size 11/12/13/17px、
 border-radius 4/6/8px）全部换 token；残留 17 处为
 无 token 的展示/微几何值（时间码 14/16px、首页
@@ -204,6 +238,9 @@ ProjectCard、ShortcutRow、素材/特效/历史/标记行
 | LinkRow/ProjectCard | ✓ | ✓（本批） | LinkRow ✓；卡片仅 pressed | 缺失文件灰显（卡片） | — |
 | 列表行（素材/特效/历史/标记） | ✓ | ✓（本批） | 未做（§6） | — | 历史/标记当前行主色 |
 | Splitter | ✓ | ✓ | 指针拖拽；无障碍增减步进 | — | — |
+| `HSplitter` | ✓ | ✓ | 指针拖拽；无障碍增减步进 | — | — |
+| `KeyframeToggle` | ✓ | ✓ | ✓ 焦点环 | — | ✓ active 高亮 |
+| `ColorPalettePicker` | ✓ | ✓ | ✓ 按钮/滑块无障碍语义 | — | ✓ expanded/is-none |
 | SliderRow/Dropdown/std 件 | 官方件自带全状态 | | | | |
 
 键盘 focus 设计（编辑器约束）：FocusScope 宽度 0
@@ -234,29 +271,54 @@ Tab 可达，Space/Return 激活，其余按键 reject
 
 ## 6. 视觉基线与剩余缺口
 
-视觉基线：14 场景（编辑器/首页/设置五类目 × zh/en，
-1280×800，0.5% 容差）为组件级回归网；本批改动
-（页签共享件、状态补齐、token 等值替换、空态
-布局保持）以不改变静息外观为约束，基线对比结果
-见 §7。组件状态画廊（storybook 式全状态场景）未建：
-状态靠守卫测试查源码齐备 + 基线查静息外观，
-hover/pressed/focus 态无像素基线——列为缺口，
-建画廊需新增 QA 场景入口，收益与维护成本待拍板。
+视觉基线：16 场景（编辑器/首页/设置五类目/人声分离面板 × zh/en，
+1280×800，0.5% 容差，存于 `docs/visual-baseline/`）为组件级
+回归网；本批改动（页签共享件、状态补齐、token 等值替换、空态
+布局保持）以不改变静息外观为约束，基线对比结果见 §7。
+
+组件状态画廊（2027-01-01 落地，见 §8）：独立开发版二进制
+`strandcut-ui-gallery`（`--features ui-gallery`，不进发布包）
++ `ui/gallery.slint`，覆盖 manifest 全部基础件的 resting/
+disabled/selected/expanded 静态矩阵（zh/en 双语），守卫要求
+每个 base 组件必须被实例化。
+
+画廊像素基线（2027-01-02 补齐）：`ui/gallery-snapshot.slint` 是
+960×600、仅 ASCII 的确定性状态板（覆盖全部 11 个基础件）；
+`tests/gallery_snapshots.rs`（feature `ui-gallery`）用 Slint 软件
+渲染器离屏渲染（`Window::take_snapshot`），文本固定为内置的
+Bitstream Vera（`ui/fonts/Vera.ttf.b64`，经 fontique 在平台初始化
+前设为唯一字体，ASCII 场景由它覆盖），依次驱动并比对 4 个状态：
+rest / hover / pressed / focus（Tab 聚焦首个 IconButton；点击不抢
+焦）。基线存 `docs/gallery-baseline/gallery-*.png.b64`（每像素
+通道阈值 2、容差 0.5%，与视觉回归同容差但更严阈值——pressed
+底色 #161616 与窗口底 #0a0a0a 仅差 12）；同一软件栅格器 + 同一
+字体字节使 Windows/Linux 结果一致，无需 Xvfb/ffmpeg/Python。
+`scripts/gallery-regression.sh` 只是该测试的薄包装（`--update`
+录制），已接入 CI `gallery` 作业。
 
 剩余缺口（按优先级）：
 
-1. settings-page 1215 行按分类拆分（棘轮已锁上限）。
-2. 列表行键盘导航（素材/历史/标记行 focus 与方向键；
+1. 对比度 token 抬升后重录视觉基线 16 场景（16 份 `.b64`）
+   （Linux Xvfb，`scripts/visual-regression.sh --update`）。
+   本次只改了三枚弱文字色（对大面积控件影响小），但按门禁
+   必须重录后才算通过。
+2. 画廊全量 zh/en 页面没有像素基线（状态板 ASCII 化是为了跨平台
+   字体确定性；中文界面仍靠人工/局部复测）；状态板仅用
+   IconButton 作为 hover/pressed/focus 代表件，其余组件的
+   状态由行为测试覆盖。
+3. settings-page 1215 行按分类拆分（棘轮已锁上限；当前已降到
+   562 行，本批未再动）。
+4. 列表行键盘导航（素材/历史/标记行 focus 与方向键；
    ListView 的 accessible delegate 需配合模型索引设计）。
-3. Tab 焦点顺序全 pane 设计与实测（accessibility.md
-   既有缺口；本批只保证单件可达与焦点环可见）。
-4. 历史/标记列表虚拟化（行数有界，痛时再做；
+5. Tab 焦点顺序全 pane 设计与实测（accessibility.md
+   既有缺口；本批只保证单件可达与焦点环可见；
+   行为测试已验证 Tab→Space/Return 激活单件）。
+6. 历史/标记列表虚拟化（行数有界，痛时再做；
    做法同批 2）。
-5. 组件状态画廊视觉基线（见上）。
-6. 屏幕阅读器真机验证、高对比度/浅色主题、
+7. 屏幕阅读器真机验证（Narrator/NVDA）、高对比度/浅色主题、
    动效减弱（accessibility.md 既有清单）。
-7. Windows 真机复测本批交互（ListView 滚动、
-   焦点环、Splitter 无障碍步进）。
+8. Windows 真机复测本批交互（ListView 滚动、焦点环、
+   Splitter 无障碍步进）与画廊窗口实机观感。
 
 ## 7. 守卫测试与本批验证
 
@@ -275,7 +337,146 @@ hover/pressed/focus 态无像素基线——列为缺口，
 622 测试、libav 构建 635 测试全过（新增
 component_guard 7 项）；clippy -D warnings 双构建
 零警告；cargo fmt --check 通过；token/单入口/分层
-脚本守卫通过；视觉基线 14 场景全过（编辑器 zh/en
+脚本守卫通过；视觉基线当时 14 场景全过（编辑器 zh/en
 差异 0.032%/0.034%，其余 0%，容差 0.5%，未重录
-基线）；行覆盖率 95.58%（门禁 95%）。CI 结果见
+基线；后续新增 ai-separate 两场景，现行为 16 场景）；
+行覆盖率 95.58%（门禁 95%）。CI 结果见
 提交后流水线。
+
+（§7 的「目录文档覆盖（本文件 §4）」自 2027-01-01 起改为
+校验生成文档 `docs/components.md`，见 §8。）
+
+## 8. 组件工程 2.0 落地（2027-01-01）
+
+审阅拍板：对比度统一 4.5:1 并接受观感变化 + 重录基线；
+`tokens.json` 严格生成 `theme.slint`；状态画廊做成独立
+`ui-gallery` 二进制 + feature 门控、不进发布包。方案原文
+`docs/component-engineering-plan.md`。
+
+### 8.1 批 A：Token 管线与对比度门禁
+
+- `ui/tokens.json` 成为唯一数据源（54 色 + 17 尺寸，每枚带
+  role/usage/对比度配对），`tests/ui_contract.rs` 严格生成
+  `ui/theme.slint` 与 `docs/design-tokens.md` 并逐字节校验。
+- 对比度门禁在 `cargo test` 内计算（WCAG 相对亮度）：`text`
+  role 跑 5 个文字表面，`graphic` role 跑声明的 `on` 表面；
+  阈值 4.5 / 3.0 写在 tokens.json，共 63 对（全 pass）。不依赖
+  Python/外部工具，Windows 与 Linux 行为一致。
+- 修复实测不达标：text-dim/muted/faint 改为 #9c9c9c / #949494
+  / #8c8c8c（见 §5）；`docs/accessibility.md` 的手工对比度表
+  删除并指向生成文档。
+- 生成命令：`STRANDCUT_UPDATE_UI_CONTRACT=1 cargo test
+  -p strandcut-app --test ui_contract`。
+
+### 8.2 批 B：组件契约与文档、API 快照
+
+- `ui/components/manifest.json`：11 个导出基础件，prop 类型/
+  方向/默认值、callback 参数、状态清单、无障碍角色/属性、
+  stability；`component_manifest_matches_source` 与源码双向
+  比对（多声明/漏登记/类型不符均失败）。
+- `docs/components.md` 生成 API 参考；`component_guard` 的
+  文档覆盖检查改指该文件。
+- `ui/components/component-api.snapshot`：API 变更快照；
+  diff 必须有意重生成，破坏性变更写 CHANGELOG（流程见
+  docs/ui-components.md）。
+- `ColorPalettePicker` 的无背景开关补
+  `accessible-action-default`（行为测试发现其缺少默认动作）。
+
+### 8.3 批 C：行为测试与状态画廊
+
+- `tests/component_behavior.rs`（7 项）：headless Slint 测试
+  后端（`i-slint-backend-testing` 默认 feature，dev-only）+
+  `ui/test-harness.slint` 包装件（build.rs 编译到 OUT_DIR，
+  单独开启 debug info 供无障碍树查询，不进 app 二进制）。
+  覆盖：IconButton 语义/默认动作/禁用忽略点击与动作/指针点击/
+  Tab→Space/Return 键盘激活且点击不抢焦；TabButton
+  tab 角色 + item-selected；KeyframeToggle checkable/checked；
+  Splitter 无障碍 slider 值/范围/步进 + 指针拖拽夹紧与 resized；
+  ColorPalettePicker 头部展开切换、无背景开关与 hex 文案。
+- 状态画廊：`ui/gallery.slint` + `src/bin/ui_gallery.rs`，
+  `[[bin]] strandcut-ui-gallery` 由 `--features ui-gallery`
+  门控；build.rs 仅在启用 feature 时编译 gallery（先于
+  app.slint，保持 `SLINT_INCLUDE_GENERATED` 仍指向 app）。
+  静态覆盖 11 个基础件的 resting/disabled/selected/expanded
+  与 zh/en；`gallery_covers_base_components` 守卫要求 manifest
+  每个 base 组件都被实例化。`cargo run -p strandcut-app
+  --features ui-gallery --bin strandcut-ui-gallery`，
+  `STRANDCUT_GALLERY_LANG=en` 切英文。
+- 画廊像素基线（2027-01-02 补齐）：`ui/gallery-snapshot.slint`
+  （960×600 ASCII 状态板）+ `tests/gallery_snapshots.rs`
+  （feature `ui-gallery`）用 Slint 软件渲染器 + `i-slint-backend-testing`
+  离屏 `take_snapshot`，字体经 `slint::fontique_012` 固定为内置
+  Bitstream Vera（`ui/fonts/Vera.ttf.b64`，文本形式；许可
+  `ui/fonts/LICENSE-Vera.txt`，NOTICE 已登记）。4 张基线
+  `docs/gallery-baseline/gallery-{rest,hover,pressed,focus}.png.b64`：
+  rest 板含 disabled/selected/expanded 全组件矩阵，hover/pressed
+  指针作用于首个 IconButton（固定坐标 (107,87)），focus 用 Tab
+  聚焦首个 FocusScope（点击不抢焦点）。每像素通道阈值 2、容差
+  0.5%，并自检“状态画面必须与 rest 有像素差”。测试同时输出
+  `target/gallery-snapshots/*.png` 便于人工复核。
+  `scripts/gallery-regression.sh` / `--update` 是它的薄包装；
+  CI 新增 `gallery` 作业（ubuntu，构建画廊 bin + 运行基线测试）。
+  相比原 Xvfb 方案无需 Xvfb/ffmpeg/Python，Windows 与 Linux 共用
+  同一路径；中文全量画廊页面仍无像素基线（见 §6）。
+
+### 8.4 批 D：治理
+
+- 新增组件决策树 / stability / 弃用 / 破坏性变更流程写入
+  docs/ui-components.md；AGENTS.md §4 与验证门禁表更新。
+- 守卫清单新增：`tests/ui_contract.rs`（5 项）、
+  `tests/component_behavior.rs`（7 项）；component_guard 扫描根
+  扩到 gallery.slint / test-harness.slint；check-ui-tokens.sh
+  同步扩大扫描根。
+- CI：supply-chain 作业跑 check-ui-tokens.sh（扫描根含 gallery /
+  gallery-snapshot / test-harness）；visual-regression 作业保留
+  `cargo check --features ui-gallery --bin strandcut-ui-gallery`
+  编译检查；新增 `gallery` 作业（ubuntu）构建画廊 bin 并运行
+  `scripts/gallery-regression.sh`（软件渲染器像素基线，无 Xvfb）。
+- 既有问题清理（2027-01-02）：`cargo fmt --all --check` 全仓恢复
+  通过（layout.rs / main.rs / palette.rs / session.rs /
+  strandcut-core lib.rs / strandcut-export lib.rs 由 rustfmt 统一）；
+  `tests/coverage_app.rs` 的 `ExportPreferences` 构造补
+  `..Default::default()`（缺 container/pixel_format 字段导致编译
+  失败），并把 codec 越界钳制断言从旧尾项 Av1 改为当前尾项
+  Mpeg4（表尾新增了 Mpeg4 之后测试未同步）；`cargo test
+  --workspace` 恢复可编译可运行。
+
+### 8.5 本批验证结果（2027-01-01 初验，2027-01-02 补齐复验）
+
+- `cargo test -p strandcut-app --test ui_contract`：5 项通过
+  （token 同步、63 对对比度全部 pass、manifest 双向、快照、
+  文档、画廊覆盖两文件）。
+- `cargo test -p strandcut-app --test component_behavior`：7 项通过。
+- `cargo test -p strandcut-app --test component_guard`（7 项）、
+  `--test single_entry_guard`（3 项）、`cargo test -p strandcut-app
+  --lib`（132 项）通过。
+- 画廊像素基线（2027-01-02）：`cargo test -p strandcut-app
+  --features ui-gallery --test gallery_snapshots` 通过；4 张基线
+  已录制（`docs/gallery-baseline/gallery-{rest,hover,pressed,focus}.png.b64`，
+  共约 200KB），自检确认 hover/pressed/focus 与 rest 分别有
+  4376 / 4317 / 372 个像素差（阈值 2）；`scripts/gallery-regression.sh`
+  比对通过；CI 新增 `gallery` 作业（ubuntu，构建画廊 bin + 运行
+  该测试）。
+- `cargo check -p strandcut-app --features ui-gallery
+  --bin strandcut-ui-gallery` 通过；`cargo clippy` 对默认全目标
+  与画廊/快照目标均零警告。
+- `cargo test --workspace` **全绿**（修复 3 处既有陈旧测试后）：
+  `tests/coverage_app.rs` 的 `ExportPreferences` 缺
+  container/pixel_format 字段（补 `..Default::default()`）与被测
+  表尾改为 Mpeg4 后的 codec 钳制断言；`crates/strandcut-export/
+  tests/coverage_edges.rs` 的 `ExportTitle` 缺 offset_x/offset_y
+  字段，以及字幕默认无背景后的 `box_background` 断言（改为
+  `!box_background`，对齐 AGENTS §6）。
+- `cargo fmt --all --check` 全仓通过（2027-01-02 将既有未格式化
+  文件 layout.rs / main.rs / palette.rs / session.rs /
+  strandcut-core lib.rs / strandcut-export lib.rs 统一 rustfmt）。
+- `scripts/check-ui-tokens.sh`（含 gallery / gallery-snapshot /
+  test-harness 扫描根）通过；该脚本的 Windows 路径分隔符比较已
+  修复（`os.path.normpath`）。
+- `cargo check -p strandcut-app --features libav --bin
+  strandcut-app` 复验通过（注入 FFmpeg/LLVM 环境后；`main.rs`
+  `source_thread` dead_code 为既有 libav 构建警告，非本批引入）。
+- 未完成（如实记录）：视觉基线 16 场景未重录（Windows 无 Xvfb，
+  需 Linux 运行 `scripts/visual-regression.sh --update`）；中文
+  全量画廊页面无像素基线（跨平台确定性状态板为 ASCII 英文）；
+  Narrator/NVDA 真机未复测。

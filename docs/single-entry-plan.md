@@ -10,7 +10,9 @@ docs/command-registry.md）。「不算重复、只改标签」
 一项随批4 落地：节目播放 (Space) / 源播放
 (Shift+Space) 各带生效快捷键、片段音量 vs 轨道
 增益标签固定、导出面板「跟随画布」注明关系。
-下文为审计时方案原文，行号以审计时为准。
+下文为审计时方案原文，行号以审计时为准；文中出现的旧模块
+（`source-monitor`、`marker-panel`、`settings-panel` 等）已被后续
+基线移除，当前布局与交互见 [ui-layout.md](ui-layout.md)。
 
 ## 原则（参考大厂）
 

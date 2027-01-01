@@ -602,9 +602,12 @@ string_table! {
     MediaLibrary => "Media library", "素材库";
     ResizeLibraryPane => "Resize library pane", "调整素材库面板宽度";
     ResizeInspectorPane => "Resize inspector pane", "调整属性面板宽度";
+    ResizeTimeline => "Resize timeline", "调整时间轴高度";
+    AddTrack => "Add track", "添加轨道";
+    MixTab => "Mix", "调音";
     Inspector => "Inspector", "属性";
     LibraryEmpty => "No media yet. Import a file to start.", "暂无素材，导入文件开始剪辑。";
-    LibraryHint => "Click an item to load it in the Source monitor.", "点击素材将其载入源监视器。";
+    LibraryHint => "Click an item to add it to the timeline.", "点击素材添加到时间轴。";
     InspectorEmpty => "Select a clip to edit its properties.", "选中片段后在此编辑属性。";
     JumpStart => "Go to start", "跳到开头";
     CatMedia => "Media", "媒体";
@@ -663,7 +666,7 @@ string_table! {
     SetAutosaveVersions => "Autosave versions kept", "保留的自动保存版本数";
     SetAutosaveNote => "Snapshots go to the crash journal in your user data folder; if the app dies, the newest is offered for recovery on next start.", "快照写入用户数据目录的崩溃 journal；应用异常退出后，下次启动会提示恢复最新一份。";
     SetAccent => "Accent color", "强调色";
-    SetAccentBlue => "Blue", "蓝";
+    SetAccentBlue => "Monochrome", "极简白";
     SetAccentGreen => "Green", "绿";
     SetAccentPurple => "Purple", "紫";
     SetThemeNote => "Theme: dark (the only theme for now). Accent applies to selected tools and clips.", "主题：深色（目前唯一主题）。强调色作用于选中工具与片段。";
@@ -812,7 +815,7 @@ string_table! {
     SoftwareEncoderAv1 => "Software (libsvtav1)", "软件编码 (libsvtav1)";
     AudioBitrate => "Audio bitrate", "音频码率";
     Close => "Close", "关闭";
-    Export => "Export…", "导出…";
+    Export => "Export", "导出";
     Exporting => "Exporting…", "导出中…";
     ExportEstimate => "Output {0}×{1} @ {2}fps · rough size estimate ≈ {3} (CRF is a quality target; actual size depends on content)",
         "输出 {0}×{1} @ {2}fps · 文件大小粗估 ≈ {3}（CRF 是质量目标，实际大小取决于内容）";

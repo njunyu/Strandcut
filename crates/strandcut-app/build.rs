@@ -22,10 +22,40 @@ fn main() {
     // Bundled translations carry only the std-widgets' own
     // strings (StandardButton kinds) in zh; the app's UI
     // strings live in src/i18n.rs.
-    let config = slint_build::CompilerConfiguration::new()
-        .with_style("fluent-dark".into())
-        .with_bundled_translations("translations");
-    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compilation failed");
+    // Debug info (element type names / accessibility introspection) is
+    // only needed for the test-harness compile that component behaviour
+    // tests query through i-slint-backend-testing; the shipped app and
+    // the gallery compile without it.
+    let style_config = |debug_info: bool| {
+        let config = slint_build::CompilerConfiguration::new()
+            .with_style("fluent-dark".into())
+            .with_bundled_translations("translations");
+        if debug_info {
+            config.with_debug_info(true)
+        } else {
+            config
+        }
+    };
+    // Component states gallery (component engineering batch C,
+    // feature `ui-gallery`): a dev-only binary, never shipped.
+    // Compiled before app.slint so `SLINT_INCLUDE_GENERATED`
+    // still points at app.slint for `slint::include_modules!()`;
+    // the gallery bin includes `gallery.rs` from OUT_DIR by name.
+    if std::env::var_os("CARGO_FEATURE_UI_GALLERY").is_some() {
+        slint_build::compile_with_config("ui/gallery.slint", style_config(false))
+            .expect("Slint gallery compilation failed");
+        // Deterministic ASCII state board for the gallery pixel baseline
+        // test (offscreen software renderer + pinned font).
+        slint_build::compile_with_config("ui/gallery-snapshot.slint", style_config(false))
+            .expect("Slint gallery snapshot compilation failed");
+    }
+    // Test-only component wrappers for tests/component_behavior.rs.
+    // Compiled into OUT_DIR/test-harness.rs; not reachable from
+    // app.slint, never included in the app binary.
+    slint_build::compile_with_config("ui/test-harness.slint", style_config(true))
+        .expect("Slint test-harness compilation failed");
+    slint_build::compile_with_config("ui/app.slint", style_config(false))
+        .expect("Slint UI compilation failed");
     // Embed the app icon into the Windows exe (Explorer/taskbar).
     // The .ico is stored base64-encoded so the repo snapshot
     // tooling (text-only) can carry it; decode to OUT_DIR here.

@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "source_of_truth": "docs/components.md and ui/components/component-api.snapshot are GENERATED from this manifest by tests/ui_contract.rs; every entry is verified against its .slint source.",
+  "components": [
+    {
+      "name": "IconButton",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Icon (plus optional text) button; icon-only when label is empty.",
+      "props": [
+        { "name": "icon", "type": "image", "io": "in" },
+        { "name": "label", "type": "string", "io": "in" },
+        { "name": "tooltip", "type": "string", "io": "in", "default": "root.label" },
+        { "name": "enabled", "type": "bool", "io": "in", "default": "true" },
+        { "name": "primary", "type": "bool", "io": "in", "default": "false" },
+        { "name": "checked", "type": "bool", "io": "in", "default": "false" },
+        { "name": "toggle", "type": "bool", "io": "in", "default": "false" },
+        { "name": "btn-width", "type": "length", "io": "in", "default": "0px" }
+      ],
+      "callbacks": [
+        { "name": "clicked", "args": [] }
+      ],
+      "states": ["hover", "pressed", "focus", "disabled", "selected"],
+      "a11y": {
+        "role": "button",
+        "attributes": [
+          "accessible-label",
+          "accessible-enabled",
+          "accessible-checkable",
+          "accessible-checked",
+          "accessible-action-default"
+        ]
+      }
+    },
+    {
+      "name": "ToolButton",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "IconButton",
+      "summary": "Pure-icon tool button (IconButton with an empty label).",
+      "props": [],
+      "callbacks": [],
+      "states": ["hover", "pressed", "focus", "disabled", "selected"],
+      "a11y": {
+        "role": "button",
+        "attributes": [
+          "accessible-label",
+          "accessible-enabled",
+          "accessible-checkable",
+          "accessible-checked",
+          "accessible-action-default"
+        ]
+      }
+    },
+    {
+      "name": "TabButton",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Shared text tab/chip (workspace tabs, inspector sections, category chips, channel chips).",
+      "props": [
+        { "name": "label", "type": "string", "io": "in" },
+        { "name": "selected", "type": "bool", "io": "in", "default": "false" },
+        { "name": "enabled", "type": "bool", "io": "in", "default": "true" },
+        { "name": "font-size", "type": "length", "io": "in", "default": "Theme.font-body" },
+        { "name": "font-weight", "type": "int", "io": "in", "default": "400" },
+        { "name": "rest-background", "type": "color", "io": "in", "default": "transparent" },
+        { "name": "text-color", "type": "color", "io": "in", "default": "Theme.text-secondary" },
+        { "name": "padding-inline", "type": "length", "io": "in", "default": "10px" },
+        { "name": "radius", "type": "length", "io": "in", "default": "Theme.radius-m" }
+      ],
+      "callbacks": [
+        { "name": "clicked", "args": [] }
+      ],
+      "states": ["hover", "pressed", "focus", "disabled", "selected"],
+      "a11y": {
+        "role": "tab",
+        "attributes": [
+          "accessible-label",
+          "accessible-enabled",
+          "accessible-item-selected",
+          "accessible-action-default"
+        ]
+      }
+    },
+    {
+      "name": "Panel",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Pane surface (library / inspector columns).",
+      "props": [],
+      "callbacks": [],
+      "states": [],
+      "a11y": { "role": null, "attributes": [] }
+    },
+    {
+      "name": "Separator",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Group separator; vertical by default, horizontal when vertical is false.",
+      "props": [
+        { "name": "vertical", "type": "bool", "io": "in", "default": "true" }
+      ],
+      "callbacks": [],
+      "states": [],
+      "a11y": { "role": null, "attributes": [] }
+    },
+    {
+      "name": "SliderRow",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "VerticalLayout",
+      "summary": "Label + value label + std Slider row (inspector properties).",
+      "props": [
+        { "name": "label", "type": "string", "io": "in" },
+        { "name": "value-label", "type": "string", "io": "in" },
+        { "name": "minimum", "type": "float", "io": "in", "default": "0" },
+        { "name": "maximum", "type": "float", "io": "in", "default": "1" },
+        { "name": "value", "type": "float", "io": "in-out" }
+      ],
+      "callbacks": [
+        { "name": "changed", "args": ["float"] }
+      ],
+      "states": ["delegated"],
+      "a11y": { "role": null, "attributes": ["accessible-label"] }
+    },
+    {
+      "name": "Dropdown",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "ComboBox",
+      "summary": "String-list dropdown (std ComboBox behind the picked(index) interface).",
+      "props": [],
+      "callbacks": [
+        { "name": "picked", "args": ["int"] }
+      ],
+      "states": ["delegated"],
+      "a11y": { "role": null, "attributes": [] }
+    },
+    {
+      "name": "Splitter",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Vertical draggable pane splitter (drags target-width within [min-target, max-target]).",
+      "props": [
+        { "name": "target-width", "type": "length", "io": "in-out" },
+        { "name": "min-target", "type": "length", "io": "in", "default": "180px" },
+        { "name": "max-target", "type": "length", "io": "in", "default": "560px" },
+        { "name": "invert", "type": "bool", "io": "in", "default": "false" },
+        { "name": "label", "type": "string", "io": "in" }
+      ],
+      "callbacks": [
+        { "name": "resized", "args": [] }
+      ],
+      "states": ["hover", "pressed", "dragged"],
+      "a11y": {
+        "role": "slider",
+        "attributes": [
+          "accessible-label",
+          "accessible-value",
+          "accessible-value-minimum",
+          "accessible-value-maximum",
+          "accessible-value-step",
+          "accessible-action-increment",
+          "accessible-action-decrement"
+        ]
+      }
+    },
+    {
+      "name": "HSplitter",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Horizontal draggable pane splitter (drags target-height, invert for bottom panes).",
+      "props": [
+        { "name": "target-height", "type": "length", "io": "in-out" },
+        { "name": "min-target", "type": "length", "io": "in", "default": "140px" },
+        { "name": "max-target", "type": "length", "io": "in", "default": "480px" },
+        { "name": "invert", "type": "bool", "io": "in", "default": "true" },
+        { "name": "label", "type": "string", "io": "in" }
+      ],
+      "callbacks": [
+        { "name": "resized", "args": [] }
+      ],
+      "states": ["hover", "pressed", "dragged"],
+      "a11y": {
+        "role": "slider",
+        "attributes": [
+          "accessible-label",
+          "accessible-value",
+          "accessible-value-minimum",
+          "accessible-value-maximum",
+          "accessible-value-step",
+          "accessible-action-increment",
+          "accessible-action-decrement"
+        ]
+      }
+    },
+    {
+      "name": "KeyframeToggle",
+      "category": "base",
+      "file": "components/widgets.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Compact filled-diamond keyframe trigger beside inspector sliders.",
+      "props": [
+        { "name": "label", "type": "string", "io": "in", "default": "\"Keyframe\"" },
+        { "name": "active", "type": "bool", "io": "in", "default": "false" }
+      ],
+      "callbacks": [
+        { "name": "clicked", "args": [] }
+      ],
+      "states": ["hover", "pressed", "focus", "selected"],
+      "a11y": {
+        "role": "button",
+        "attributes": [
+          "accessible-label",
+          "accessible-checkable",
+          "accessible-checked",
+          "accessible-action-default"
+        ]
+      }
+    },
+    {
+      "name": "ColorPalettePicker",
+      "category": "base",
+      "file": "components/color-picker.slint",
+      "stability": "stable",
+      "inherits": "Rectangle",
+      "summary": "Custom HSV colour picker with 32-swatch grid, alpha and None toggle.",
+      "props": [
+        { "name": "label", "type": "string", "io": "in" },
+        { "name": "is-zh", "type": "bool", "io": "in", "default": "true" },
+        { "name": "allow-none", "type": "bool", "io": "in", "default": "false" },
+        { "name": "is-none", "type": "bool", "io": "in", "default": "false" },
+        { "name": "current-color", "type": "color", "io": "in" },
+        { "name": "hex-text", "type": "string", "io": "in-out" },
+        { "name": "hue", "type": "float", "io": "in", "default": "0" },
+        { "name": "sat", "type": "float", "io": "in", "default": "0" },
+        { "name": "val", "type": "float", "io": "in", "default": "1" },
+        { "name": "alpha", "type": "float", "io": "in", "default": "1" },
+        { "name": "sv-image", "type": "image", "io": "in" },
+        { "name": "hue-image", "type": "image", "io": "in" },
+        { "name": "swatches", "type": "[SwatchView]", "io": "in" },
+        { "name": "expanded", "type": "bool", "io": "in-out", "default": "false" }
+      ],
+      "callbacks": [
+        { "name": "toggle-none", "args": [] },
+        { "name": "pick-swatch", "args": ["string"] },
+        { "name": "set-sv", "args": ["float", "float"] },
+        { "name": "set-hue", "args": ["float"] },
+        { "name": "set-alpha", "args": ["float"] },
+        { "name": "commit-hex", "args": ["string"] }
+      ],
+      "states": ["hover", "pressed", "expanded"],
+      "a11y": { "role": null, "attributes": [] }
+    }
+  ]
+}

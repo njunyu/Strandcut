@@ -208,7 +208,8 @@ fn flatten_text_and_cues_unknown_empty_and_subtitle_default_style() {
     assert_eq!(burn.len(), 1, "{burn:?}");
     assert_eq!(burn[0].text, "你好");
     assert_eq!(burn[0].style, TextStyle::subtitle_default());
-    assert!(burn[0].style.box_background);
+    // Subtitles default to no box background (AGENTS §6).
+    assert!(!burn[0].style.box_background);
 
     let cues = flatten_subtitle_cues(&project, tl, &segments);
     assert_eq!(cues.len(), 1);
@@ -277,6 +278,8 @@ fn drawtext_align_anchor_variants() {
             ..Default::default()
         },
         text_file: Some(PathBuf::from("/tmp/t.txt")),
+        offset_x: 0.0,
+        offset_y: 0.0,
     };
     let font = Path::new("/fonts/test.ttf");
     let filter = drawtext_filter(&title(TextAlign::Left, TitleAnchor::Top), font);

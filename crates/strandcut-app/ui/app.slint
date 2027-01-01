@@ -1,18 +1,15 @@
-// Strandcut main window: assembly only. Layout structure
-// aligned with Concat's workspace, own branding (see
-// docs/layout-alignment.md); component conventions in
-// docs/ui-components.md. The window is a pure view: state is
+// Strandcut main window: assembly only. Component conventions
+// live in docs/ui-components.md. The window is a pure view: state is
 // pushed in as properties/models from Rust, events go out as
 // callbacks; panes receive properties in / callbacks out.
 import { Theme } from "theme.slint";
-import { Palette } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 export { Theme }
 import { TitleBar } from "panes/title-bar.slint";
 import { HomePane } from "panes/home-pane.slint";
 import { RecoveryBanner } from "panes/recovery-banner.slint";
 import { LibraryPane } from "panes/library-pane.slint";
 import { PreviewPane } from "panes/preview-pane.slint";
-import { SourceMonitor } from "panes/source-monitor.slint";
 import { InspectorPane } from "panes/inspector-pane.slint";
 import { TimelineTray } from "panes/timeline-tray.slint";
 import { TimelinePane } from "panes/timeline-pane.slint";
@@ -22,17 +19,17 @@ import { ExportPanel } from "panes/export-panel.slint";
 import { AiCaptionsPanel } from "panes/ai-captions-panel.slint";
 import { AiToolPanel } from "panes/ai-tool-panel.slint";
 import { SettingsPage } from "panes/settings-page.slint";
-import { MarkerPanel } from "panes/marker-panel.slint";
 import { HistoryPanel } from "panes/history-panel.slint";
 import { MetersPane } from "panes/meters-pane.slint";
 import { ScopesPane } from "panes/scopes-pane.slint";
 import { ColorPane } from "panes/color-pane.slint";
 import { MixerPane } from "panes/mixer-pane.slint";
-import { Splitter } from "components/widgets.slint";
-import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView } from "types.slint";
-export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView } from "types.slint";
+import { Splitter, HSplitter } from "components/widgets.slint";
+import { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView, SwatchView } from "types.slint";
+export { ClipView, MarkerView, SeqMarkerView, ListRowView, EffectRowView, BrowserRowView, ColorRowView, CurvePointView, MixerStripView, ThumbView, TrackView, AssetView, TickView, ModelCardView, WaveView, ShortcutRowView, ProjectCardView, SystemInfoRowView, SwatchView } from "types.slint";
 
 export component MainWindow inherits Window {
+    no-frame: true;
     title: root.window-title;
     in-out property <string> window-title: "Strandcut";
     preferred-width: 1280px;
@@ -58,14 +55,7 @@ export component MainWindow inherits Window {
     in-out property <[AssetView]> audio-assets;
     in-out property <[MarkerView]> keyframe-markers;
     in-out property <[SeqMarkerView]> seq-markers;
-    // Marker panel (study #3) + history panel (study #7).
-    in-out property <bool> marker-panel-visible: false;
-    in-out property <[ListRowView]> marker-rows;
-    in-out property <string> marker-name: "";
-    in-out property <string> marker-time-text: "0";
-    in-out property <string> marker-duration-text: "0";
-    in-out property <int> marker-color-index: 0;
-    in-out property <bool> marker-has-selection: false;
+    // History panel (study #7).
     in-out property <bool> history-panel-visible: false;
     in-out property <[ListRowView]> history-rows;
     in-out property <[EffectRowView]> effect-rows;
@@ -100,6 +90,7 @@ export component MainWindow inherits Window {
     in-out property <[TickView]> ticks;
     in-out property <length> playhead-x: 140px;
     in-out property <length> timeline-height: 140px;
+    in-out property <length> timeline-pane-height: 240px;
     in-out property <string> timecode: "00:00:00:00";
     in-out property <string> duration-label: "0:00";
     in-out property <string> status: "Ready";
@@ -188,7 +179,13 @@ export component MainWindow inherits Window {
     // slightly between preview and export, P0 transitional).
     in-out property <bool> has-overlay: false;
     in-out property <string> overlay-text: "";
-    in-out property <length> overlay-font-size: 28px;
+    in-out property <float> canvas-width: 1920;
+    in-out property <float> canvas-height: 1080;
+    in-out property <float> overlay-font-size-px: 48;
+    in-out property <float> overlay-offset-x: 0;
+    in-out property <float> overlay-offset-y: 0;
+    in-out property <bool> overlay-has-bg: false;
+    in-out property <color> overlay-bg-color: transparent;
     in-out property <color> overlay-color: Theme.text-primary;
     // 0 = top, 1 = center, 2 = bottom.
     in-out property <int> overlay-anchor: 2;
@@ -198,7 +195,15 @@ export component MainWindow inherits Window {
     // matching the export burn-in style (outline + box).
     in-out property <bool> has-subtitle-overlay: false;
     in-out property <string> subtitle-overlay-text: "";
-    in-out property <length> subtitle-overlay-font-size: 22px;
+    in-out property <float> subtitle-overlay-font-size-px: 40;
+    in-out property <color> subtitle-overlay-color: Theme.text-primary;
+    in-out property <int> subtitle-overlay-anchor: 2;
+    in-out property <int> subtitle-overlay-align: 1;
+    in-out property <float> subtitle-overlay-opacity: 1;
+    in-out property <float> subtitle-overlay-offset-x: 0;
+    in-out property <float> subtitle-overlay-offset-y: 0;
+    in-out property <bool> subtitle-overlay-has-bg: false;
+    in-out property <color> subtitle-overlay-bg-color: transparent;
     // Title editor row (visible when a title clip is selected).
     in-out property <bool> title-editor-visible: false;
     // The same editor edits subtitle cues (heading switches).
@@ -207,6 +212,27 @@ export component MainWindow inherits Window {
     in-out property <int> title-font-size: 48;
     in-out property <int> title-color-index: 0;
     in-out property <int> title-anchor-index: 2;
+    in-out property <int> title-align-index: 1;
+    in-out property <float> title-outline-px: 2;
+    in-out property <int> title-bg-color-index: 0;
+    // Custom HSV color pickers (text + background).
+    in-out property <[SwatchView]> palette-swatches;
+    in-out property <image> palette-hue-image;
+    in-out property <color> title-fg-color;
+    in-out property <string> title-fg-hex: "";
+    in-out property <float> title-fg-hue: 0;
+    in-out property <float> title-fg-sat: 0;
+    in-out property <float> title-fg-val: 1;
+    in-out property <image> title-fg-sv-image;
+    in-out property <bool> title-bg-enabled: false;
+    in-out property <color> title-bg-color;
+    in-out property <string> title-bg-hex: "";
+    in-out property <float> title-bg-hue: 0;
+    in-out property <float> title-bg-sat: 0;
+    in-out property <float> title-bg-val: 0;
+    in-out property <float> title-bg-alpha: 0.5;
+    in-out property <image> title-bg-sv-image;
+    in-out property <bool> is-zh: true;
     // True while the title LineEdit has focus: global shortcuts
     // (space/S/Delete) must not fire while typing.
     in-out property <bool> title-editing: false;
@@ -269,6 +295,8 @@ export component MainWindow inherits Window {
     // Codec: 0 H.264, 1 HEVC, 2 AV1. Subtitles: 0 burn,
     // 1 embed mov_text, 2 both, 3 none.
     in-out property <int> export-codec-index: 0;
+    in-out property <int> export-container-index: 0;
+    in-out property <int> export-pix-fmt-index: 0;
     in-out property <int> export-subtitle-index: 0;
     // Hardware encoders only work in the libav build; the panel
     // disables the choice (with a note) in the default build.
@@ -385,11 +413,8 @@ export component MainWindow inherits Window {
     in-out property <string> t-dismiss: "Dismiss";
     in-out property <string> t-play: "Play program";
     in-out property <string> t-pause: "Pause program";
-    in-out property <string> t-source-play: "Play source";
-    in-out property <string> t-source-pause: "Pause source";
     in-out property <string> t-split: "Split (S)";
     in-out property <string> t-delete: "Delete";
-    in-out property <string> t-ripple-delete: "Ripple delete";
     in-out property <string> t-clear-proxies: "Clear proxies";
     in-out property <string> t-opacity: "Opacity";
     in-out property <string> t-fit: "Fit";
@@ -505,6 +530,9 @@ export component MainWindow inherits Window {
     in-out property <string> t-media-library: "Media library";
     in-out property <string> t-resize-library: "Resize library pane";
     in-out property <string> t-resize-inspector: "Resize inspector pane";
+    in-out property <string> t-resize-timeline: "Resize timeline";
+    in-out property <string> t-add-track: "Add track";
+    in-out property <string> t-mix-tab: "Mix";
     in-out property <string> t-inspector: "Inspector";
     in-out property <string> t-library-empty: "No media yet. Import a file to start.";
     in-out property <string> t-library-hint: "Click an item to append it to the timeline.";
@@ -601,11 +629,6 @@ export component MainWindow inherits Window {
     in-out property <string> t-add-subtitle-tip: "Add subtitle";
     in-out property <string> t-markers: "Markers";
     in-out property <string> t-add-marker: "Add marker at playhead";
-    in-out property <string> t-marker-name: "Name";
-    in-out property <string> t-marker-name-placeholder: "Marker name";
-    in-out property <string> t-marker-time: "Time (s)";
-    in-out property <string> t-marker-duration: "Duration (s)";
-    in-out property <string> t-marker-color: "Color";
     in-out property <string> t-apply-marker: "Apply marker";
     in-out property <string> t-delete-marker: "Delete marker";
     in-out property <string> t-prev-marker: "Previous marker";
@@ -616,26 +639,9 @@ export component MainWindow inherits Window {
     in-out property <string> t-history: "History";
     in-out property <string> t-history-empty: "No edits yet.";
     // Dual monitors (adaptation #2): Source state pushed
-    // from Rust; Program reuses preview-* above. Dual in
-    // editing/assembly/effects, Program-only elsewhere.
-    in-out property <bool> source-active: false;
-    in-out property <bool> source-visible: true;
-    in-out property <bool> has-source: false;
-    in-out property <image> source-image;
-    in-out property <bool> has-source-image: false;
-    in-out property <string> source-label: "";
-    in-out property <string> source-timecode: "00:00:00:00";
-    in-out property <string> source-duration-label: "0:00";
-    in-out property <string> source-range-label: "";
-    in-out property <bool> source-playing: false;
-    in-out property <float> source-position-frac: 0;
-    in-out property <bool> source-has-range: false;
-    in-out property <float> source-range-start-frac: 0;
-    in-out property <float> source-range-end-frac: 1;
     in-out property <string> video-target-label: "";
     in-out property <string> audio-target-label: "";
     in-out property <int> tool-index: 0;
-    in-out property <string> t-source-title: "Source";
     in-out property <string> t-program-title: "Program";
     in-out property <string> t-track-lock: "Lock / unlock track";
     in-out property <string> t-track-sync-lock: "Sync-lock track";
@@ -672,6 +678,12 @@ export component MainWindow inherits Window {
     callback set-property(int, float);
     callback add-keyframe(int);
     callback delete-keyframe(int);
+    callback select-keyframe(int, float);
+    callback move-keyframe(int, float, length);
+    callback step-keyframe(int);
+    callback clear-selection();
+    callback drag-overlay(float, float);
+    callback resize-window(int);
     // transition-index: 0 none, 1 crossfade, 2 dip-to-black; duration secs
     callback set-transition(int, float);
     // Effects browser + generated chain rows.
@@ -710,13 +722,13 @@ export component MainWindow inherits Window {
     callback open-export-settings();
     // resolution, fps, crf, encoder, audio, codec, subtitle-mode
     callback export-settings-changed(int, int, float, int, int, int, int);
+    callback export-format-changed(int, int);
     callback set-speed(float);
     callback undo();
     callback redo();
     callback play-pause();
     callback split-clip();
     callback delete-clip();
-    callback ripple-delete-clip();
     callback shuttle-j();
     callback shuttle-k();
     callback shuttle-l();
@@ -750,7 +762,12 @@ export component MainWindow inherits Window {
     callback ai-tool-open-model-settings();
     callback ai-separate-tier-changed();
     callback clear-proxies();
-    callback apply-title(string, int, int, int);
+    callback apply-title(string, int, int, int, int);
+    callback set-title-color-hsv(bool, float, float, float, float);
+    callback set-title-color-hex(bool, string);
+    callback toggle-title-bg-none();
+    callback set-title-align(int);
+    callback set-title-outline(float);
     callback recover-autosave();
     callback dismiss-recovery();
     callback zoom-in();
@@ -777,14 +794,13 @@ export component MainWindow inherits Window {
     callback cancel-drag();
     callback toggle-snap();
     callback toggle-track-visible(int);
-    callback source-activate();
-    callback toggle-source-visible();
+    callback add-track();
+    callback remove-media-asset(int);
+    callback drag-window();
+    callback minimize-window();
+    callback toggle-maximize-window();
+    callback close-window();
     callback program-activate();
-    callback source-play-pause();
-    callback source-scrub(float);
-    callback source-mark-in();
-    callback source-mark-out();
-    callback source-clear-marks();
     callback insert-edit();
     callback overwrite-edit();
     callback append-source();
@@ -885,17 +901,28 @@ export component MainWindow inherits Window {
             if (event.text == Key.Escape
                 && (root.canvas-panel-visible || root.export-panel-visible
                     || root.ai-panel-visible || root.ai-tool-panel-visible
-                    || root.marker-panel-visible || root.history-panel-visible)) {
+                    || root.history-panel-visible)) {
                 root.canvas-panel-visible = false;
                 root.export-panel-visible = false;
                 root.ai-panel-visible = false;
                 root.ai-tool-panel-visible = false;
-                root.marker-panel-visible = false;
                 root.history-panel-visible = false;
                 return accept;
             }
             if (root.title-editing) {
                 return reject;
+            }
+            if (event.text == "[") {
+                root.step-keyframe(-1);
+                return accept;
+            }
+            if (event.text == "]") {
+                root.step-keyframe(1);
+                return accept;
+            }
+            if (event.text == Key.Escape && root.page == 1) {
+                root.clear-selection();
+                return accept;
             }
             // All other keys dispatch through the command
             // registry keymap (user-rebindable).
@@ -939,21 +966,13 @@ export component MainWindow inherits Window {
         }
         if root.page == 1: VerticalLayout {
                 TitleBar {
-                    workspace <=> root.workspace;
-                    t-ws-editing <=> root.t-ws-editing;
-                    t-ws-assembly <=> root.t-ws-assembly;
-                    t-ws-color <=> root.t-ws-color;
-                    t-ws-effects <=> root.t-ws-effects;
-                    t-ws-audio <=> root.t-ws-audio;
-                    t-ws-subtitles <=> root.t-ws-subtitles;
-                    set-workspace(a) => { root.set-workspace(a); }
-                    canvas-label <=> root.canvas-label;
+                    window-title <=> root.window-title;
                     exporting <=> root.exporting;
                     t-new <=> root.t-new;
                     t-open <=> root.t-open;
                     t-save <=> root.t-save;
-                    t-canvas <=> root.t-canvas;
                     t-export-mp4 <=> root.t-export-mp4;
+                    t-export <=> root.t-export;
                     t-cancel-export <=> root.t-cancel-export;
                     t-settings <=> root.t-settings;
                     t-home <=> root.t-home;
@@ -961,10 +980,13 @@ export component MainWindow inherits Window {
                     new-project => { root.new-project(); }
                     open-project => { root.open-project(); }
                     save-project => { root.save-project(); }
-                    open-canvas-settings => { root.open-canvas-settings(); }
                     open-export-settings => { root.open-export-settings(); }
                     cancel-export => { root.cancel-export(); }
                     open-settings => { root.toggle-settings(); }
+                    drag-window => { root.drag-window(); }
+                    minimize-window => { root.minimize-window(); }
+                    toggle-maximize-window => { root.toggle-maximize-window(); }
+                    close-window => { root.close-window(); }
                 }
                 if root.has-recovery: RecoveryBanner {
                     recovery-label <=> root.recovery-label;
@@ -975,99 +997,211 @@ export component MainWindow inherits Window {
                 }
                 HorizontalLayout {
                     vertical-stretch: 1;
-                    spacing: 2px;
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    // Left pane by workspace: Color = scopes,
-                    // Audio = mixer, everything else = library
-                    // (Effects workspace library = browser).
-                    if root.workspace == 2: ScopesPane {
+                    spacing: 4px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    // Unified left pane card with single horizontal scrollable
+                    // navigation strip (媒体 / 音频 / 文字 / 效果 / 调色 / 调音).
+                    Rectangle {
                         width: root.left-pane-width;
-                        histogram-image <=> root.scopes-histogram-image;
-                        waveform-image <=> root.scopes-waveform-image;
-                        has-scopes <=> root.has-scopes;
-                        sampled-label <=> root.scopes-sampled-label;
-                        t-scopes-title <=> root.t-scopes-title;
-                        t-scopes-histogram <=> root.t-scopes-histogram;
-                        t-scopes-waveform <=> root.t-scopes-waveform;
-                        t-scopes-note <=> root.t-scopes-note;
-                    }
-                    if root.workspace == 4: MixerPane {
-                        width: root.left-pane-width;
-                        strips <=> root.mixer-strips;
-                        loudness-momentary <=> root.loudness-momentary;
-                        loudness-integrated <=> root.loudness-integrated;
-                        loudness-true-peak <=> root.loudness-true-peak;
-                        t-mixer-title <=> root.t-mixer-title;
-                        t-mixer-note <=> root.t-mixer-note;
-                        t-mixer-mute <=> root.t-mixer-mute;
-                        t-mixer-solo <=> root.t-mixer-solo;
-                        t-mixer-pan <=> root.t-mixer-pan;
-                        t-mixer-gain <=> root.t-mixer-gain;
-                        t-loudness-title <=> root.t-loudness-title;
-                        t-loudness-momentary <=> root.t-loudness-momentary;
-                        t-loudness-integrated <=> root.t-loudness-integrated;
-                        t-loudness-true-peak <=> root.t-loudness-true-peak;
-                        t-loudness-note <=> root.t-loudness-note;
-                        mixer-set-gain-db(a, b) => { root.mixer-set-gain-db(a, b); }
-                        mixer-set-pan(a, b) => { root.mixer-set-pan(a, b); }
-                        mixer-toggle-mute(a) => { root.mixer-toggle-mute(a); }
-                        mixer-toggle-solo(a) => { root.mixer-toggle-solo(a); }
-                    }
-                    if root.workspace != 2 && root.workspace != 4: LibraryPane {
-                        width: root.left-pane-width;
-                        category <=> root.library-category;
-                        category-changed(a) => { root.library-category-changed(a); }
-                        assets <=> root.assets;
-                        audio-assets <=> root.audio-assets;
-                        proxy-label <=> root.proxy-label;
-                        t-import-media <=> root.t-import-media;
-                        t-import-media-tip <=> root.t-import-media-tip;
-                        t-add-title <=> root.t-add-title;
-                        t-add-title-tip <=> root.t-add-title-tip;
-                        t-add-subtitle <=> root.t-add-subtitle;
-                        t-add-subtitle-tip <=> root.t-add-subtitle-tip;
-                        t-import-subtitles <=> root.t-import-subtitles;
-                        t-export-subtitles <=> root.t-export-subtitles;
-                        t-ai-captions <=> root.t-ai-captions;
-                        t-ai-tts <=> root.t-ai-tts;
-                        t-ai-denoise <=> root.t-ai-denoise;
-                        t-ai-separate <=> root.t-ai-separate;
-                        t-ai-matte <=> root.t-ai-matte;
-                        t-ai-upscale <=> root.t-ai-upscale;
-                        t-ai-stabilize <=> root.t-ai-stabilize;
-                        t-export <=> root.t-export;
-                        t-media-library <=> root.t-media-library;
-                        t-library-empty <=> root.t-library-empty;
-                        t-library-hint <=> root.t-library-hint;
-                        t-cat-media <=> root.t-cat-media;
-                        t-cat-audio <=> root.t-cat-audio;
-                        t-cat-text <=> root.t-cat-text;
-                        t-cat-subtitles <=> root.t-cat-subtitles;
-                        t-cat-effects <=> root.t-cat-effects;
-                        t-audio-empty <=> root.t-audio-empty;
-                        t-text-hint <=> root.t-text-hint;
-                        t-effects-hint <=> root.t-effects-hint;
-                        browser-rows <=> root.browser-rows;
-                        effect-query <=> root.effect-query;
-                        effect-category-index <=> root.effect-category-index;
-                        t-effect-search-hint <=> root.t-effect-search-hint;
-                        t-effect-cat-all <=> root.t-effect-cat-all;
-                        t-effect-cat-creative <=> root.t-effect-cat-creative;
-                        t-effect-cat-blur <=> root.t-effect-cat-blur;
-                        t-effect-browser-empty <=> root.t-effect-browser-empty;
-                        effect-search(a) => { root.effect-search(a); }
-                        effect-category(a) => { root.effect-category(a); }
-                        browser-apply(a) => { root.browser-apply(a); }
-                        import-media => { root.import-media(); }
-                        add-media-clip(a) => { root.add-media-clip(a); }
-                        add-title => { root.add-title(); }
-                        add-subtitle => { root.add-subtitle(); }
-                        import-subtitles => { root.import-subtitles(); }
-                        export-subtitles => { root.export-subtitles(); }
-                        open-ai-captions => { root.open-ai-captions(); }
-                        open-ai-tool(a) => { root.open-ai-tool(a); }
-                        select-section(a) => { root.select-section(a); }
+                        background: Theme.bg-pane;
+                        border-radius: Theme.radius-l;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        VerticalLayout {
+                            HorizontalLayout {
+                                height: 48px;
+                                padding-left: Theme.space-xs;
+                                padding-right: Theme.space-xs;
+                                spacing: 2px;
+                                nav-scroll := ScrollView {
+                                    horizontal-stretch: 1;
+                                    vertical-scrollbar-policy: always-off;
+                                    horizontal-scrollbar-policy: always-off;
+                                    content-width: nav-row.preferred-width;
+                                    content-height: self.visible-height;
+                                    nav-row := HorizontalLayout {
+                                        height: 48px;
+                                        spacing: 2px;
+                                        for item in [
+                                            { icon: @image-url("icons/film.svg"), label: root.t-cat-media, active: root.workspace != 2 && root.workspace != 4 && root.library-category == 0, ws: 0, cat: 0 },
+                                            { icon: @image-url("icons/music.svg"), label: root.t-cat-audio, active: root.workspace != 2 && root.workspace != 4 && root.library-category == 1, ws: 0, cat: 1 },
+                                            { icon: @image-url("icons/type.svg"), label: root.t-cat-text, active: root.workspace != 2 && root.workspace != 4 && (root.library-category == 2 || root.library-category == 3), ws: 0, cat: 2 },
+                                            { icon: @image-url("icons/sparkles.svg"), label: root.t-cat-effects, active: root.workspace != 2 && root.workspace != 4 && root.library-category == 4, ws: 0, cat: 4 },
+                                            { icon: @image-url("icons/sliders-horizontal.svg"), label: root.t-ws-color, active: root.workspace == 2, ws: 2, cat: -1 },
+                                            { icon: @image-url("icons/audio-lines.svg"), label: root.t-mix-tab, active: root.workspace == 4, ws: 4, cat: -1 },
+                                        ]: Rectangle {
+                                            width: 48px;
+                                            height: 42px;
+                                            border-radius: Theme.radius-m;
+                                            border-width: item.active ? 1px : 0px;
+                                            border-color: Theme.border-strong;
+                                            background: item.active ? Theme.bg-hover-strong
+                                                : nav-touch.pressed ? Theme.bg-pressed
+                                                : nav-touch.has-hover ? Theme.bg-hover : transparent;
+                                            accessible-role: tab;
+                                            accessible-label: item.label;
+                                            accessible-item-selected: item.active;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    Image {
+                                                        source: item.icon;
+                                                        width: Theme.icon-m;
+                                                        height: Theme.icon-m;
+                                                        colorize: item.active ? Theme.text-primary : Theme.text-secondary;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: item.label;
+                                                    color: item.active ? Theme.text-primary : Theme.text-secondary;
+                                                    font-size: Theme.font-caption;
+                                                    horizontal-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                            nav-touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    if (item.ws == 0) {
+                                                        root.set-workspace(0);
+                                                        root.library-category = item.cat;
+                                                        root.library-category-changed(item.cat);
+                                                    } else {
+                                                        root.set-workspace(item.ws);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 22px;
+                                        height: 36px;
+                                        border-radius: Theme.radius-s;
+                                        background: nav-next-touch.has-hover ? Theme.bg-hover : transparent;
+                                        accessible-role: button;
+                                        accessible-label: ">";
+                                        Image {
+                                            width: Theme.icon-m;
+                                            height: Theme.icon-m;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            source: @image-url("icons/chevron-right.svg");
+                                            colorize: Theme.text-secondary;
+                                        }
+                                        nav-next-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if (nav-scroll.content-x > -(nav-row.preferred-width - nav-scroll.visible-width) + 1px) {
+                                                    nav-scroll.content-x = max(-(nav-row.preferred-width - nav-scroll.visible-width), nav-scroll.content-x - 96px);
+                                                } else {
+                                                    nav-scroll.content-x = 0px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border; }
+                            if root.workspace == 2: ScopesPane {
+                                vertical-stretch: 1;
+                                border-width: 0px;
+                                histogram-image <=> root.scopes-histogram-image;
+                                waveform-image <=> root.scopes-waveform-image;
+                                has-scopes <=> root.has-scopes;
+                                sampled-label <=> root.scopes-sampled-label;
+                                t-scopes-title <=> root.t-scopes-title;
+                                t-scopes-histogram <=> root.t-scopes-histogram;
+                                t-scopes-waveform <=> root.t-scopes-waveform;
+                                t-scopes-note <=> root.t-scopes-note;
+                            }
+                            if root.workspace == 4: MixerPane {
+                                vertical-stretch: 1;
+                                border-width: 0px;
+                                strips <=> root.mixer-strips;
+                                loudness-momentary <=> root.loudness-momentary;
+                                loudness-integrated <=> root.loudness-integrated;
+                                loudness-true-peak <=> root.loudness-true-peak;
+                                t-mixer-title <=> root.t-mixer-title;
+                                t-mixer-note <=> root.t-mixer-note;
+                                t-mixer-mute <=> root.t-mixer-mute;
+                                t-mixer-solo <=> root.t-mixer-solo;
+                                t-mixer-pan <=> root.t-mixer-pan;
+                                t-mixer-gain <=> root.t-mixer-gain;
+                                t-loudness-title <=> root.t-loudness-title;
+                                t-loudness-momentary <=> root.t-loudness-momentary;
+                                t-loudness-integrated <=> root.t-loudness-integrated;
+                                t-loudness-true-peak <=> root.t-loudness-true-peak;
+                                t-loudness-note <=> root.t-loudness-note;
+                                mixer-set-gain-db(a, b) => { root.mixer-set-gain-db(a, b); }
+                                mixer-set-pan(a, b) => { root.mixer-set-pan(a, b); }
+                                mixer-toggle-mute(a) => { root.mixer-toggle-mute(a); }
+                                mixer-toggle-solo(a) => { root.mixer-toggle-solo(a); }
+                            }
+                            if root.workspace != 2 && root.workspace != 4: LibraryPane {
+                                vertical-stretch: 1;
+                                border-width: 0px;
+                                category <=> root.library-category;
+                                category-changed(a) => { root.library-category-changed(a); }
+                                assets <=> root.assets;
+                                audio-assets <=> root.audio-assets;
+                                proxy-label <=> root.proxy-label;
+                                t-import-media <=> root.t-import-media;
+                                t-import-media-tip <=> root.t-import-media-tip;
+                                t-add-title <=> root.t-add-title;
+                                t-add-title-tip <=> root.t-add-title-tip;
+                                t-add-subtitle <=> root.t-add-subtitle;
+                                t-add-subtitle-tip <=> root.t-add-subtitle-tip;
+                                t-import-subtitles <=> root.t-import-subtitles;
+                                t-export-subtitles <=> root.t-export-subtitles;
+                                t-ai-captions <=> root.t-ai-captions;
+                                t-ai-tts <=> root.t-ai-tts;
+                                t-ai-denoise <=> root.t-ai-denoise;
+                                t-ai-separate <=> root.t-ai-separate;
+                                t-ai-matte <=> root.t-ai-matte;
+                                t-ai-upscale <=> root.t-ai-upscale;
+                                t-ai-stabilize <=> root.t-ai-stabilize;
+                                t-export <=> root.t-export;
+                                t-media-library <=> root.t-media-library;
+                                t-library-empty <=> root.t-library-empty;
+                                t-library-hint <=> root.t-library-hint;
+                                t-cat-media <=> root.t-cat-media;
+                                t-cat-audio <=> root.t-cat-audio;
+                                t-cat-text <=> root.t-cat-text;
+                                t-cat-subtitles <=> root.t-cat-subtitles;
+                                t-cat-effects <=> root.t-cat-effects;
+                                t-audio-empty <=> root.t-audio-empty;
+                                t-text-hint <=> root.t-text-hint;
+                                t-effects-hint <=> root.t-effects-hint;
+                                browser-rows <=> root.browser-rows;
+                                effect-query <=> root.effect-query;
+                                effect-category-index <=> root.effect-category-index;
+                                t-effect-search-hint <=> root.t-effect-search-hint;
+                                t-effect-cat-all <=> root.t-effect-cat-all;
+                                t-effect-cat-creative <=> root.t-effect-cat-creative;
+                                t-effect-cat-blur <=> root.t-effect-cat-blur;
+                                t-effect-browser-empty <=> root.t-effect-browser-empty;
+                                effect-search(a) => { root.effect-search(a); }
+                                effect-category(a) => { root.effect-category(a); }
+                                browser-apply(a) => { root.browser-apply(a); }
+                                import-media => { root.import-media(); }
+                                add-media-clip(a) => { root.add-media-clip(a); }
+                                remove-media-asset(a) => { root.remove-media-asset(a); }
+                                add-title => { root.add-title(); }
+                                add-subtitle => { root.add-subtitle(); }
+                                import-subtitles => { root.import-subtitles(); }
+                                export-subtitles => { root.export-subtitles(); }
+                                open-ai-captions => { root.open-ai-captions(); }
+                                open-ai-tool(a) => { root.open-ai-tool(a); }
+                                select-section(a) => { root.select-section(a); }
+                            }
+                        }
                     }
                     Splitter {
                         label: root.t-resize-library;
@@ -1076,54 +1210,11 @@ export component MainWindow inherits Window {
                         max-target: 560px;
                         resized => { root.layout-resized(); }
                     }
-                    HorizontalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 6px;
-                        if root.source-visible: SourceMonitor {
-                            title <=> root.t-source-title;
-                            active <=> root.source-active;
-                            has-source <=> root.has-source;
-                            source-image <=> root.source-image;
-                            has-image <=> root.has-source-image;
-                            source-label <=> root.source-label;
-                            timecode <=> root.source-timecode;
-                            duration-label <=> root.source-duration-label;
-                            range-label <=> root.source-range-label;
-                            playing <=> root.source-playing;
-                            position-frac <=> root.source-position-frac;
-                            has-range <=> root.source-has-range;
-                            range-start-frac <=> root.source-range-start-frac;
-                            range-end-frac <=> root.source-range-end-frac;
-                            video-target-label <=> root.video-target-label;
-                            audio-target-label <=> root.audio-target-label;
-                            t-play <=> root.t-source-play;
-                            t-pause <=> root.t-source-pause;
-                            t-mark-in <=> root.t-mark-in;
-                            t-mark-out <=> root.t-mark-out;
-                            t-clear-marks <=> root.t-clear-marks;
-                            t-insert <=> root.t-insert-edit;
-                            t-overwrite <=> root.t-overwrite-edit;
-                            t-append <=> root.t-append-source;
-                            t-patch-video <=> root.t-patch-video;
-                            t-patch-audio <=> root.t-patch-audio;
-                            activate => { root.source-activate(); }
-                            play-pause => { root.source-play-pause(); }
-                            scrub(a) => { root.source-scrub(a); }
-                            mark-in => { root.source-mark-in(); }
-                            mark-out => { root.source-mark-out(); }
-                            clear-marks => { root.source-clear-marks(); }
-                            insert-edit => { root.insert-edit(); }
-                            overwrite-edit => { root.overwrite-edit(); }
-                            append-edit => { root.append-source(); }
-                            cycle-video-target => { root.cycle-video-target(); }
-                            cycle-audio-target => { root.cycle-audio-target(); }
-                        }
                     PreviewPane {
                         title <=> root.t-program-title;
-                        source-visible <=> root.source-visible;
-                        t-toggle-source <=> root.t-source-title;
-                        toggle-source => { root.toggle-source-visible(); }
-                        active: !root.source-active;
+                        canvas-label <=> root.canvas-label;
+                        active: true;
+                        open-canvas-settings => { root.open-canvas-settings(); }
                         timecode <=> root.timecode;
                         duration-label <=> root.duration-label;
                         playing <=> root.playing;
@@ -1132,14 +1223,28 @@ export component MainWindow inherits Window {
                         preview-label <=> root.preview-label;
                         has-overlay <=> root.has-overlay;
                         overlay-text <=> root.overlay-text;
-                        overlay-font-size <=> root.overlay-font-size;
+                        canvas-width <=> root.canvas-width;
+                        canvas-height <=> root.canvas-height;
+                        overlay-font-size-px <=> root.overlay-font-size-px;
                         overlay-color <=> root.overlay-color;
                         overlay-anchor <=> root.overlay-anchor;
                         overlay-align <=> root.overlay-align;
                         overlay-opacity <=> root.overlay-opacity;
+                        overlay-offset-x <=> root.overlay-offset-x;
+                        overlay-offset-y <=> root.overlay-offset-y;
+                        overlay-has-bg <=> root.overlay-has-bg;
+                        overlay-bg-color <=> root.overlay-bg-color;
                         has-subtitle-overlay <=> root.has-subtitle-overlay;
                         subtitle-overlay-text <=> root.subtitle-overlay-text;
-                        subtitle-overlay-font-size <=> root.subtitle-overlay-font-size;
+                        subtitle-overlay-font-size-px <=> root.subtitle-overlay-font-size-px;
+                        subtitle-overlay-color <=> root.subtitle-overlay-color;
+                        subtitle-overlay-anchor <=> root.subtitle-overlay-anchor;
+                        subtitle-overlay-align <=> root.subtitle-overlay-align;
+                        subtitle-overlay-opacity <=> root.subtitle-overlay-opacity;
+                        subtitle-overlay-offset-x <=> root.subtitle-overlay-offset-x;
+                        subtitle-overlay-offset-y <=> root.subtitle-overlay-offset-y;
+                        subtitle-overlay-has-bg <=> root.subtitle-overlay-has-bg;
+                        subtitle-overlay-bg-color <=> root.subtitle-overlay-bg-color;
                         t-play <=> root.t-play;
                         t-pause <=> root.t-pause;
                         t-jump-start <=> root.t-jump-start;
@@ -1148,7 +1253,7 @@ export component MainWindow inherits Window {
                         jump-to-start => { root.jump-to-start(); }
                         jump-to-end => { root.jump-to-end(); }
                         activate => { root.program-activate(); }
-                    }
+                        drag-overlay(dx, dy) => { root.drag-overlay(dx, dy); }
                     }
                     Splitter {
                         label: root.t-resize-inspector;
@@ -1213,6 +1318,26 @@ export component MainWindow inherits Window {
                         title-font-size <=> root.title-font-size;
                         title-color-index <=> root.title-color-index;
                         title-anchor-index <=> root.title-anchor-index;
+                        title-align-index <=> root.title-align-index;
+                        title-outline-px <=> root.title-outline-px;
+                        title-bg-color-index <=> root.title-bg-color-index;
+                        palette-swatches <=> root.palette-swatches;
+                        palette-hue-image <=> root.palette-hue-image;
+                        title-fg-color <=> root.title-fg-color;
+                        title-fg-hex <=> root.title-fg-hex;
+                        title-fg-hue <=> root.title-fg-hue;
+                        title-fg-sat <=> root.title-fg-sat;
+                        title-fg-val <=> root.title-fg-val;
+                        title-fg-sv-image <=> root.title-fg-sv-image;
+                        title-bg-enabled <=> root.title-bg-enabled;
+                        title-bg-color <=> root.title-bg-color;
+                        title-bg-hex <=> root.title-bg-hex;
+                        title-bg-hue <=> root.title-bg-hue;
+                        title-bg-sat <=> root.title-bg-sat;
+                        title-bg-val <=> root.title-bg-val;
+                        title-bg-alpha <=> root.title-bg-alpha;
+                        title-bg-sv-image <=> root.title-bg-sv-image;
+                        is-zh <=> root.is-zh;
                         title-editing <=> root.title-editing;
                         opacity-visible <=> root.opacity-visible;
                         opacity-value <=> root.opacity-value;
@@ -1286,93 +1411,147 @@ export component MainWindow inherits Window {
                         set-easing(a) => { root.set-easing(a); }
                         bezier-move(a, b, c) => { root.bezier-move(a, b, c); }
                         set-speed(a) => { root.set-speed(a); }
-                        apply-title(a, b, c, d) => { root.apply-title(a, b, c, d); }
+                        apply-title(a, b, c, d, e) => { root.apply-title(a, b, c, d, e); }
+                        set-title-color-hsv(a, b, c, d, e) => { root.set-title-color-hsv(a, b, c, d, e); }
+                        set-title-color-hex(a, b) => { root.set-title-color-hex(a, b); }
+                        toggle-title-bg-none() => { root.toggle-title-bg-none(); }
+                        set-title-align(a) => { root.set-title-align(a); }
+                        set-title-outline(a) => { root.set-title-outline(a); }
                     }
                 }
-                TimelineTray {
-                    can-undo <=> root.can-undo;
-                    can-redo <=> root.can-redo;
-                    snap-enabled <=> root.snap-enabled;
-                    timecode <=> root.timecode;
-                    duration-label <=> root.duration-label;
-                    t-undo <=> root.t-undo;
-                    t-redo <=> root.t-redo;
-                    t-split <=> root.t-split;
-                    t-delete <=> root.t-delete;
-                    t-ripple-delete <=> root.t-ripple-delete;
-                    t-markers <=> root.t-markers;
-                    t-history <=> root.t-history;
-                    t-snap <=> root.t-snap;
-                    t-zoom-in <=> root.t-zoom-in;
-                    t-zoom-out <=> root.t-zoom-out;
-                    t-fit <=> root.t-fit;
-                    tool-index <=> root.tool-index;
-                    t-tool-selection <=> root.t-tool-selection;
-                    t-tool-roll <=> root.t-tool-roll;
-                    t-tool-slip <=> root.t-tool-slip;
-                    t-tool-slide <=> root.t-tool-slide;
-                    t-tool-rate-stretch <=> root.t-tool-rate-stretch;
-                    select-tool(a) => { root.select-tool(a); }
-                    timeline-width: root.timeline-width;
-                    undo => { root.undo(); }
-                    redo => { root.redo(); }
-                    split-clip => { root.split-clip(); }
-                    delete-clip => { root.delete-clip(); }
-                    ripple-delete-clip => { root.ripple-delete-clip(); }
-                    open-markers => { root.open-markers(); }
-                    open-history => { root.open-history(); }
-                    toggle-snap => { root.toggle-snap(); }
-                    zoom-in => { root.zoom-in(); }
-                    zoom-out => { root.zoom-out(); }
-                    fit-zoom(a) => { root.fit-zoom(a); }
+                HSplitter {
+                    label: root.t-resize-timeline;
+                    target-height <=> root.timeline-pane-height;
+                    min-target: 140px;
+                    max-target: 480px;
+                    resized => { root.layout-resized(); }
                 }
                 HorizontalLayout {
-                    spacing: 2px;
-                    padding-left: 6px;
-                    padding-right: 6px;
-                TimelinePane {
-                    horizontal-stretch: 1;
-                    clips <=> root.clips;
-                    thumbs <=> root.thumbs;
-                    waves <=> root.waves;
-                    keyframe-markers <=> root.keyframe-markers;
-                    seq-markers <=> root.seq-markers;
-                    tracks <=> root.tracks;
-                    ticks <=> root.ticks;
-                    playhead-x <=> root.playhead-x;
-                    timeline-height <=> root.timeline-height;
-                    has-scrollbar <=> root.has-scrollbar;
-                    scrollbar-thumb-x <=> root.scrollbar-thumb-x;
-                    scrollbar-thumb-width <=> root.scrollbar-thumb-width;
-                    has-snap-line <=> root.has-snap-line;
-                    snap-line-x <=> root.snap-line-x;
-                    timeline-cursor <=> root.timeline-cursor;
-                    t-track-visible <=> root.t-track-visible;
-                    t-track-muted <=> root.t-track-muted;
-                    t-track-lock <=> root.t-track-lock;
-                    t-track-sync-lock <=> root.t-track-sync-lock;
-                    toggle-track-lock(a) => { root.toggle-track-lock(a); }
-                    toggle-track-sync-lock(a) => { root.toggle-track-sync-lock(a); }
-                    timeline-pointer-down(a, b, c) => { root.timeline-pointer-down(a, b, c); }
-                    timeline-pointer-move(a, b, c) => { root.timeline-pointer-move(a, b, c); }
-                    timeline-pointer-up(a, b, c) => { root.timeline-pointer-up(a, b, c); }
-                    timeline-pointer-cancel => { root.timeline-pointer-cancel(); }
-                    timeline-scroll(a, b, c, d) => { root.timeline-scroll(a, b, c, d); }
-                    timeline-resized(a) => { root.timeline-width = a; root.timeline-resized(a); }
-                    toggle-track-visible(a) => { root.toggle-track-visible(a); }
-                }
-                MetersPane {
-                    height: root.timeline-height;
-                    level-left <=> root.meter-left;
-                    level-right <=> root.meter-right;
-                    has-signal <=> root.meter-has-signal;
-                    t-meters-title <=> root.t-meters-title;
-                    t-meters-no-signal <=> root.t-meters-no-signal;
-                }
+                    spacing: 6px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    // Unified timeline card: tray + divider + scrollable tracks.
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: root.timeline-pane-height + 42px;
+                        background: Theme.bg-pane;
+                        border-radius: Theme.radius-l;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        VerticalLayout {
+                            TimelineTray {
+                                height: 41px;
+                                can-undo <=> root.can-undo;
+                                can-redo <=> root.can-redo;
+                                snap-enabled <=> root.snap-enabled;
+                                t-undo <=> root.t-undo;
+                                t-redo <=> root.t-redo;
+                                t-split <=> root.t-split;
+                                t-delete <=> root.t-delete;
+                                t-history <=> root.t-history;
+                                t-snap <=> root.t-snap;
+                                t-zoom-in <=> root.t-zoom-in;
+                                t-zoom-out <=> root.t-zoom-out;
+                                t-fit <=> root.t-fit;
+                                t-add-track <=> root.t-add-track;
+                                t-speed <=> root.t-speed;
+                                t-keyframes <=> root.t-keyframes;
+                                t-ai-tts <=> root.t-ai-tts;
+                                t-ai-denoise <=> root.t-ai-denoise;
+                                t-ai-separate <=> root.t-ai-separate;
+                                tool-index <=> root.tool-index;
+                                t-tool-selection <=> root.t-tool-selection;
+                                t-tool-roll <=> root.t-tool-roll;
+                                t-tool-slip <=> root.t-tool-slip;
+                                t-tool-slide <=> root.t-tool-slide;
+                                t-tool-rate-stretch <=> root.t-tool-rate-stretch;
+                                select-tool(a) => { root.select-tool(a); }
+                                add-track => { root.add-track(); }
+                                open-ai-tool(a) => { root.open-ai-tool(a); }
+                                select-section(a) => { root.select-section(a); }
+                                timeline-width: root.timeline-width;
+                                undo => { root.undo(); }
+                                redo => { root.redo(); }
+                                split-clip => { root.split-clip(); }
+                                delete-clip => { root.delete-clip(); }
+                                add-keyframe-at-playhead => {
+                                    root.add-keyframe(root.keyframe-property-index);
+                                    root.select-section(2);
+                                }
+                                open-history => { root.open-history(); }
+                                toggle-snap => { root.toggle-snap(); }
+                                zoom-in => { root.zoom-in(); }
+                                zoom-out => { root.zoom-out(); }
+                                fit-zoom(a) => { root.fit-zoom(a); }
+                            }
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                content-width: self.visible-width;
+                                content-height: max(root.timeline-height, root.timeline-pane-height);
+                                TimelinePane {
+                                    width: parent.content-width;
+                                    clips <=> root.clips;
+                                    thumbs <=> root.thumbs;
+                                    waves <=> root.waves;
+                                    keyframe-markers <=> root.keyframe-markers;
+                                    seq-markers <=> root.seq-markers;
+                                    tracks <=> root.tracks;
+                                    ticks <=> root.ticks;
+                                    playhead-x <=> root.playhead-x;
+                                    timeline-height: max(root.timeline-height, root.timeline-pane-height);
+                                    has-scrollbar <=> root.has-scrollbar;
+                                    scrollbar-thumb-x <=> root.scrollbar-thumb-x;
+                                    scrollbar-thumb-width <=> root.scrollbar-thumb-width;
+                                    has-snap-line <=> root.has-snap-line;
+                                    snap-line-x <=> root.snap-line-x;
+                                    timeline-cursor <=> root.timeline-cursor;
+                                    t-track-visible <=> root.t-track-visible;
+                                    t-track-muted <=> root.t-track-muted;
+                                    t-track-lock <=> root.t-track-lock;
+                                    t-track-sync-lock <=> root.t-track-sync-lock;
+                                    t-split <=> root.t-split;
+                                    t-speed <=> root.t-speed;
+                                    t-keyframes <=> root.t-keyframes;
+                                    t-delete <=> root.t-delete;
+                                    toggle-track-lock(a) => { root.toggle-track-lock(a); }
+                                    toggle-track-sync-lock(a) => { root.toggle-track-sync-lock(a); }
+                                    timeline-pointer-down(a, b, c) => { root.timeline-pointer-down(a, b, c); }
+                                    timeline-pointer-move(a, b, c) => { root.timeline-pointer-move(a, b, c); }
+                                    timeline-pointer-up(a, b, c) => { root.timeline-pointer-up(a, b, c); }
+                                    timeline-pointer-cancel => { root.timeline-pointer-cancel(); }
+                                    timeline-scroll(a, b, c, d) => { root.timeline-scroll(a, b, c, d); }
+                                    timeline-resized(a) => { root.timeline-width = a; root.timeline-resized(a); }
+                                    toggle-track-visible(a) => { root.toggle-track-visible(a); }
+                                    select-keyframe(a, b) => { root.select-keyframe(a, b); }
+                                    move-keyframe(a, b, c) => { root.move-keyframe(a, b, c); }
+                                    split-clip => { root.split-clip(); }
+                                    delete-clip => { root.delete-clip(); }
+                                    select-section(a) => { root.select-section(a); }
+                                    add-keyframe-at-playhead => {
+                                        root.add-keyframe(root.keyframe-property-index);
+                                        root.select-section(2);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    MetersPane {
+                        height: root.timeline-pane-height + 42px;
+                        level-left <=> root.meter-left;
+                        level-right <=> root.meter-right;
+                        has-signal <=> root.meter-has-signal;
+                        t-meters-title <=> root.t-meters-title;
+                        t-meters-no-signal <=> root.t-meters-no-signal;
+                    }
                 }
                 StatusBar {
                     status <=> root.status;
-                    selected-label <=> root.selected-label;
+                    proxy-label <=> root.proxy-label;
                 }
         }
         if root.page == 1 && root.canvas-panel-visible: CanvasPanel {
@@ -1408,6 +1587,9 @@ export component MainWindow inherits Window {
             export-encoder-index <=> root.export-encoder-index;
             export-audio-index <=> root.export-audio-index;
             export-codec-index <=> root.export-codec-index;
+            export-container-index <=> root.export-container-index;
+            export-pix-fmt-index <=> root.export-pix-fmt-index;
+            is-zh <=> root.is-zh;
             export-subtitle-index <=> root.export-subtitle-index;
             export-encoder-enabled <=> root.export-encoder-enabled;
             export-note <=> root.export-note;
@@ -1436,6 +1618,7 @@ export component MainWindow inherits Window {
             t-exporting <=> root.t-exporting;
             export-mp4 => { root.export-mp4(); }
             export-settings-changed(a, b, c, d, e, f, g) => { root.export-settings-changed(a, b, c, d, e, f, g); }
+            export-format-changed(a, b) => { root.export-format-changed(a, b); }
         }
         if root.page == 1 && root.ai-panel-visible: AiCaptionsPanel {
             ai-panel-visible <=> root.ai-panel-visible;
@@ -1650,40 +1833,6 @@ export component MainWindow inherits Window {
             unbind-shortcut(a) => { root.unbind-shortcut(a); }
             reset-shortcuts => { root.reset-shortcuts(); }
         }
-        if root.page == 1 && root.marker-panel-visible: MarkerPanel {
-            title-editing <=> root.title-editing;
-            marker-panel-visible <=> root.marker-panel-visible;
-            marker-rows <=> root.marker-rows;
-            marker-name <=> root.marker-name;
-            marker-time-text <=> root.marker-time-text;
-            marker-duration-text <=> root.marker-duration-text;
-            marker-color-index <=> root.marker-color-index;
-            marker-has-selection <=> root.marker-has-selection;
-            t-markers <=> root.t-markers;
-            t-add-marker <=> root.t-add-marker;
-            t-marker-name <=> root.t-marker-name;
-            t-marker-name-placeholder <=> root.t-marker-name-placeholder;
-            t-marker-time <=> root.t-marker-time;
-            t-marker-duration <=> root.t-marker-duration;
-            t-marker-color <=> root.t-marker-color;
-            t-apply-marker <=> root.t-apply-marker;
-            t-delete-marker <=> root.t-delete-marker;
-            t-prev-marker <=> root.t-prev-marker;
-            t-next-marker <=> root.t-next-marker;
-            t-markers-empty <=> root.t-markers-empty;
-            t-color-yellow <=> root.t-color-yellow;
-            t-color-red <=> root.t-color-red;
-            t-color-cyan <=> root.t-color-cyan;
-            t-color-green <=> root.t-color-green;
-            t-color-purple <=> root.t-color-purple;
-            t-color-white <=> root.t-color-white;
-            select-marker(a) => { root.select-marker(a); }
-            apply-marker(a, b, c, d) => { root.apply-marker(a, b, c, d); }
-            delete-marker => { root.delete-marker(); }
-            add-marker => { root.add-marker(); }
-            prev-marker => { root.prev-marker(); }
-            next-marker => { root.next-marker(); }
-        }
         if root.page == 1 && root.history-panel-visible: HistoryPanel {
             history-panel-visible <=> root.history-panel-visible;
             history-rows <=> root.history-rows;
@@ -1691,5 +1840,14 @@ export component MainWindow inherits Window {
             t-history-empty <=> root.t-history-empty;
             history-jump(a) => { root.history-jump(a); }
         }
+        // Native frameless window edge/corner resize grips (Win32 HT*).
+        TouchArea { x: 0px; y: 6px; width: 4px; height: max(0px, parent.height - 12px); mouse-cursor: ew-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(0); } } }
+        TouchArea { x: parent.width - 4px; y: 6px; width: 4px; height: max(0px, parent.height - 12px); mouse-cursor: ew-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(1); } } }
+        TouchArea { x: 6px; y: 0px; width: max(0px, parent.width - 12px); height: 4px; mouse-cursor: ns-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(2); } } }
+        TouchArea { x: 6px; y: parent.height - 4px; width: max(0px, parent.width - 12px); height: 4px; mouse-cursor: ns-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(5); } } }
+        TouchArea { x: 0px; y: 0px; width: 6px; height: 6px; mouse-cursor: nwse-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(3); } } }
+        TouchArea { x: parent.width - 6px; y: 0px; width: 6px; height: 6px; mouse-cursor: nesw-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(4); } } }
+        TouchArea { x: 0px; y: parent.height - 6px; width: 6px; height: 6px; mouse-cursor: nesw-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(6); } } }
+        TouchArea { x: parent.width - 6px; y: parent.height - 6px; width: 6px; height: 6px; mouse-cursor: nwse-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.resize-window(7); } } }
     }
 }

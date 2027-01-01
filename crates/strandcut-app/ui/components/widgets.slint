@@ -46,11 +46,15 @@ export component IconButton inherits Rectangle {
         : root.label == "" ? Theme.tool-button-size
         : content.preferred-width;
     border-radius: Theme.radius-m;
-    border-width: focus.has-focus && root.enabled ? 1px : 0px;
-    border-color: Theme.accent-light;
-    background: root.primary || root.checked
+    border-width: focus.has-focus && root.enabled ? 1px
+        : (root.primary || root.checked) ? 1px : 0px;
+    border-color: focus.has-focus && root.enabled ? Theme.accent-light : Theme.border-strong;
+    background: root.primary
         ? (touch.pressed ? Theme.primary-pressed
             : touch.has-hover ? Theme.primary-hover : Theme.primary)
+        : root.checked
+            ? (touch.pressed ? Theme.bg-pressed
+                : touch.has-hover ? Theme.border-strong : Theme.bg-hover-strong)
         : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? Theme.bg-hover
         : transparent;
@@ -73,13 +77,14 @@ export component IconButton inherits Rectangle {
                 source: root.icon;
                 width: root.label == "" ? Theme.icon-l : Theme.icon-m;
                 height: root.label == "" ? Theme.icon-l : Theme.icon-m;
-                colorize: Theme.text-primary;
+                colorize: root.primary ? Theme.on-primary : Theme.text-primary;
             }
         }
         if root.label != "": Text {
             text: root.label;
-            color: Theme.text-primary;
+            color: root.primary ? Theme.on-primary : Theme.text-primary;
             font-size: Theme.font-body;
+            font-weight: root.primary ? 600 : 400;
             vertical-alignment: center;
         }
     }
@@ -159,8 +164,8 @@ export component TabButton inherits Rectangle {
     border-width: focus.has-focus && root.enabled ? 1px : 0px;
     border-color: Theme.accent-light;
     background: root.selected
-        ? (touch.pressed ? Theme.primary-pressed
-            : touch.has-hover ? Theme.primary-hover : Theme.primary)
+        ? (touch.pressed ? Theme.bg-pressed
+            : touch.has-hover ? Theme.border-strong : Theme.bg-hover-strong)
         : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? Theme.bg-hover
         : root.rest-background;
@@ -201,7 +206,10 @@ export component TabButton inherits Rectangle {
 // Pane surface (library / inspector columns).
 export component Panel inherits Rectangle {
     background: Theme.bg-pane;
-    border-radius: Theme.radius-m;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
 }
 
 // Group separator: vertical by default (toolbars),
@@ -304,6 +312,102 @@ export component Splitter inherits Rectangle {
                 self.start-width + (root.invert ? -1 : 1)
                     * (self.absolute-position.x + self.mouse-x
                         - self.start-pointer-x)));
+        }
+    }
+}
+
+// Horizontal draggable splitter: drags `target-height`
+// within [min-target, max-target]. `invert: true` for the
+// bottom timeline pane (dragging up = taller).
+export component HSplitter inherits Rectangle {
+    in-out property <length> target-height;
+    in property <length> min-target: 140px;
+    in property <length> max-target: 480px;
+    in property <bool> invert: true;
+    in property <string> label;
+    callback resized();
+    height: 6px;
+    horizontal-stretch: 1;
+    background: touch.pressed ? Theme.primary
+        : touch.has-hover ? Theme.bg-hover-strong : transparent;
+    border-radius: Theme.radius-s;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: "\{round(root.target-height / 1px)}";
+    accessible-value-minimum: root.min-target / 1px;
+    accessible-value-maximum: root.max-target / 1px;
+    accessible-value-step: 8;
+    accessible-action-increment => {
+        root.target-height = min(root.max-target, root.target-height + 8px);
+        root.resized();
+    }
+    accessible-action-decrement => {
+        root.target-height = max(root.min-target, root.target-height - 8px);
+        root.resized();
+    }
+    touch := TouchArea {
+        mouse-cursor: ns-resize;
+        property <length> start-height;
+        property <length> start-pointer-y;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.start-height = root.target-height;
+                self.start-pointer-y = self.absolute-position.y + self.mouse-y;
+            }
+            if (event.kind == PointerEventKind.up) {
+                root.resized();
+            }
+        }
+        moved => {
+            root.target-height = max(root.min-target, min(root.max-target,
+                self.start-height + (root.invert ? -1 : 1)
+                    * (self.absolute-position.y + self.mouse-y
+                        - self.start-pointer-y)));
+        }
+    }
+}
+
+// Compact filled-diamond keyframe trigger beside inspector sliders.
+// Hover/pressed/focus state matrix matches ToolButton.
+export component KeyframeToggle inherits Rectangle {
+    in property <string> label: "Keyframe";
+    in property <bool> active: false;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    border-radius: Theme.radius-s;
+    background: touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-hover : transparent;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.accent-light;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        x: 4px;
+        y: 4px;
+        width: 14px;
+        height: 14px;
+        source: @image-url("../icons/diamond.svg");
+        colorize: root.active ? Theme.accent-warn : Theme.text-faint;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    // Non-click-focus pattern matching IconButton so clicking a
+    // keyframe diamond never steals the Space=play shortcut.
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
         }
     }
 }

@@ -487,6 +487,9 @@ fn prerender_title(
             clip.title_style()
         },
         text_file: Some(text_file),
+        // Compositor applies evaluated.offset_x/offset_y per frame.
+        offset_x: 0.0,
+        offset_y: 0.0,
     };
     // drawtext enable window covers t=0; font size is already in
     // canvas pixels (TextStyle::font_size_px is timeline-res).

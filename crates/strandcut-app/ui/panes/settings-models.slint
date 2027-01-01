@@ -1,0 +1,199 @@
+// Settings AI model categories (3 transcriber / 4 voice /
+// 5 enhance): engine banner, progress bar, model cards,
+// and local disk summary footer.
+import { ProgressIndicator } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ModelCardView } from "../types.slint";
+import { ModelCard, ModelCardContent } from "settings-cards.slint";
+
+export component SettingsModelsPane inherits VerticalLayout {
+    in property <int> category;
+    in property <[ModelCardView]> transcriber-cards;
+    in property <[ModelCardView]> voice-cards;
+    in property <[ModelCardView]> enhance-cards;
+    in property <int> model-busy-index;
+    in property <string> model-engine-note;
+    in property <string> model-progress;
+    in property <float> model-progress-frac;
+    in property <string> model-summary;
+    in property <string> model-vidstab-note;
+    in property <string> t-models-note;
+    in property <string> t-download;
+    in property <string> t-downloading;
+    in property <string> t-delete-model;
+    in property <string> t-model-ready;
+    in property <string> t-model-missing;
+    in property <string> t-model-corrupt;
+    in property <string> t-model-in-use;
+    in property <string> t-model-speed;
+    in property <string> t-model-local;
+    callback select-caption-model(int);
+    callback download-model(int);
+    callback delete-model(int);
+    callback cancel-model-download();
+
+    spacing: 8px;
+    Text {
+        text: root.t-models-note;
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+    }
+    if root.model-engine-note != "": Rectangle {
+        border-radius: Theme.radius-m;
+        background: Theme.banner-bg;
+        HorizontalLayout {
+            padding: 10px;
+            Text {
+                text: root.model-engine-note;
+                color: Theme.accent-warn;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if root.model-progress != "": VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.model-progress;
+            color: Theme.accent-light;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+        ProgressIndicator {
+            indeterminate: root.model-progress-frac < 0;
+            progress: max(0, root.model-progress-frac);
+        }
+    }
+    if root.category == 3: VerticalLayout {
+        spacing: 8px;
+        for card[index] in root.transcriber-cards: Rectangle {
+            height: 88px;
+            border-radius: Theme.radius-l;
+            border-width: card.selected ? 1.5px : 1px;
+            border-color: card.selected ? Theme.primary : Theme.border;
+            background: card.selected && card.state == 1
+                ? Theme.primary-wash
+                : card-touch.has-hover ? Theme.bg-hover : Theme.bg-panel;
+            accessible-role: radio-button;
+            accessible-label: card.name;
+            accessible-checked: card.selected;
+            card-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.select-caption-model(index); }
+            }
+            Rectangle {
+                x: 16px;
+                y: (parent.height - self.height) / 2;
+                width: 18px;
+                height: 18px;
+                border-radius: self.width / 2;
+                border-width: card.selected ? 2px : 1.5px;
+                border-color: card.selected ? Theme.primary : Theme.border-strong;
+                background: transparent;
+                if card.selected: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: self.width / 2;
+                    background: Theme.primary;
+                }
+            }
+            ModelCardContent {
+                width: 100%;
+                height: 100%;
+                card: card;
+                busy: root.model-busy-index == card.index;
+                any-busy: root.model-busy-index >= 0;
+                selectable: true;
+                t-download: root.t-download;
+                t-downloading: root.t-downloading;
+                t-delete-model: root.t-delete-model;
+                t-model-ready: root.t-model-ready;
+                t-model-missing: root.t-model-missing;
+                t-model-corrupt: root.t-model-corrupt;
+                t-model-in-use: root.t-model-in-use;
+                t-model-speed: root.t-model-speed;
+                download => { root.download-model(card.index); }
+                delete-model => { root.delete-model(card.index); }
+                cancel-download => { root.cancel-model-download(); }
+            }
+        }
+    }
+    if root.category == 4: VerticalLayout {
+        spacing: 8px;
+        for card in root.voice-cards: ModelCard {
+            card: card;
+            busy: root.model-busy-index == card.index;
+            any-busy: root.model-busy-index >= 0;
+            t-download: root.t-download;
+            t-downloading: root.t-downloading;
+            t-delete-model: root.t-delete-model;
+            t-model-ready: root.t-model-ready;
+            t-model-missing: root.t-model-missing;
+            t-model-corrupt: root.t-model-corrupt;
+            t-model-in-use: root.t-model-in-use;
+            t-model-speed: root.t-model-speed;
+            download => { root.download-model(card.index); }
+            delete-model => { root.delete-model(card.index); }
+            cancel-download => { root.cancel-model-download(); }
+        }
+    }
+    if root.category == 5: VerticalLayout {
+        spacing: 8px;
+        for card in root.enhance-cards: ModelCard {
+            card: card;
+            busy: root.model-busy-index == card.index;
+            any-busy: root.model-busy-index >= 0;
+            t-download: root.t-download;
+            t-downloading: root.t-downloading;
+            t-delete-model: root.t-delete-model;
+            t-model-ready: root.t-model-ready;
+            t-model-missing: root.t-model-missing;
+            t-model-corrupt: root.t-model-corrupt;
+            t-model-in-use: root.t-model-in-use;
+            t-model-speed: root.t-model-speed;
+            download => { root.download-model(card.index); }
+            delete-model => { root.delete-model(card.index); }
+            cancel-download => { root.cancel-model-download(); }
+        }
+        Text {
+            text: root.model-vidstab-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: root.model-summary;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "·";
+            color: Theme.text-dim;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../icons/check.svg");
+                width: Theme.icon-m;
+                height: Theme.icon-m;
+                colorize: Theme.meter-ok;
+            }
+        }
+        Text {
+            text: root.t-model-local;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+    }
+}

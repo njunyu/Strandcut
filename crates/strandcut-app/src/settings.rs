@@ -94,8 +94,22 @@ pub const EXPORT_ENCODERS: [ExportEncoder; 4] = [
 pub const EXPORT_AUDIO_KBPS: [u32; 5] = [96, 128, 160, 192, 320];
 
 /// Export codec combo entries, in panel order.
-pub const EXPORT_CODECS: [ExportCodec; 3] =
-    [ExportCodec::H264, ExportCodec::Hevc, ExportCodec::Av1];
+pub const EXPORT_CODECS: [ExportCodec; 6] = [
+    ExportCodec::H264,
+    ExportCodec::Hevc,
+    ExportCodec::Av1,
+    ExportCodec::Vp9,
+    ExportCodec::ProRes,
+    ExportCodec::Mpeg4,
+];
+
+/// Export container combo entries, in panel order.
+pub const EXPORT_CONTAINERS: [strandcut_core::ExportContainer; 8] =
+    strandcut_core::ExportContainer::ALL;
+
+/// Export pixel-format combo entries, in panel order.
+pub const EXPORT_PIXEL_FORMATS: [strandcut_core::ExportPixelFormat; 3] =
+    strandcut_core::ExportPixelFormat::ALL;
 
 /// Export subtitle-mode combo entries, in panel order
 /// (burn-in first: the default that never drops subtitles).
@@ -127,6 +141,14 @@ pub fn export_combo_indices(
     )
 }
 
+pub fn export_container_index(prefs: &ExportPreferences) -> usize {
+    index_of(&EXPORT_CONTAINERS, &prefs.container)
+}
+
+pub fn export_pixel_format_index(prefs: &ExportPreferences) -> usize {
+    index_of(&EXPORT_PIXEL_FORMATS, &prefs.pixel_format)
+}
+
 /// Build preferences from panel combo indices + CRF slider.
 /// Out-of-range indices clamp to the first entry (Slint should
 /// never produce them; this is belt-and-braces, not a path).
@@ -148,6 +170,8 @@ pub fn export_preferences_from_panel(
         encoder: EXPORT_ENCODERS[pick(encoder_index, EXPORT_ENCODERS.len())],
         audio_bitrate_kbps: EXPORT_AUDIO_KBPS[pick(audio_index, EXPORT_AUDIO_KBPS.len())],
         codec: EXPORT_CODECS[pick(codec_index, EXPORT_CODECS.len())],
+        container: strandcut_core::ExportContainer::Mp4,
+        pixel_format: strandcut_core::ExportPixelFormat::Yuv420p,
         subtitles: EXPORT_SUBTITLE_MODES[pick(subtitle_index, EXPORT_SUBTITLE_MODES.len())],
     }
 }
@@ -755,6 +779,8 @@ mod tests {
             encoder: ExportEncoder::QuickSync,
             audio_bitrate_kbps: 192,
             codec: ExportCodec::Av1,
+            container: strandcut_core::ExportContainer::Mp4,
+            pixel_format: strandcut_core::ExportPixelFormat::Yuv420p,
             subtitles: SubtitleExportMode::Both,
         };
         let (r, f, e, a, c, sub) = export_combo_indices(&prefs);

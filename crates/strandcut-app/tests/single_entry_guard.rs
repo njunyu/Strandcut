@@ -95,11 +95,10 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
     };
     BTreeMap::from([
         (
-            "activate",
+            "begin-capture",
             entry(
-                &["panes/preview-pane.slint", "panes/source-monitor.slint"],
-                "pane-local name, different objects (program vs source); \
-                 app.slint forwards to program-activate / source-activate",
+                &["panes/settings-cards.slint", "panes/settings-page.slint"],
+                "settings-page forwards ShortcutRow extracted to settings-cards.slint",
             ),
         ),
         (
@@ -110,9 +109,104 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
                     "panes/home-pane.slint",
                     "panes/library-pane.slint",
                     "panes/mixer-pane.slint",
-                    "panes/settings-page.slint",
+                    "panes/settings-cards.slint",
                 ],
                 "generic sub-component callback (buttons/rows), not one action",
+            ),
+        ),
+        (
+            "cancel-model-download",
+            entry(
+                &["panes/settings-models.slint", "panes/settings-page.slint"],
+                "settings-page forwards SettingsModelsPane extracted to settings-models.slint",
+            ),
+        ),
+        (
+            "delete-model",
+            entry(
+                &[
+                    "panes/settings-cards.slint",
+                    "panes/settings-models.slint",
+                    "panes/settings-page.slint",
+                ],
+                "settings-page forwards SettingsModelsPane and ModelCard",
+            ),
+        ),
+        (
+            "download-model",
+            entry(
+                &["panes/settings-models.slint", "panes/settings-page.slint"],
+                "settings-page forwards SettingsModelsPane extracted to settings-models.slint",
+            ),
+        ),
+        (
+            "select-caption-model",
+            entry(
+                &["panes/settings-models.slint", "panes/settings-page.slint"],
+                "settings-page forwards SettingsModelsPane extracted to settings-models.slint",
+            ),
+        ),
+        (
+            "set-mcp-enabled",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "apply-mcp-port",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "mcp-token-copied",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "regenerate-mcp-token",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "check-updates",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "open-download-page",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "system-info-copied",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "open-about-link",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
+            ),
+        ),
+        (
+            "open-about-folder",
+            entry(
+                &["panes/settings-page.slint", "panes/settings-system.slint"],
+                "settings-page forwards SettingsSystemPane extracted to settings-system.slint",
             ),
         ),
         (
@@ -139,21 +233,6 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
             ),
         ),
         (
-            "open-settings",
-            entry(
-                &["panes/home-pane.slint", "panes/title-bar.slint"],
-                "different pages: home left rail vs editor title bar",
-            ),
-        ),
-        (
-            "play-pause",
-            entry(
-                &["panes/preview-pane.slint", "panes/source-monitor.slint"],
-                "pane-local name, different objects (program vs source); \
-                 app.slint forwards to play-pause / source-play-pause",
-            ),
-        ),
-        (
             "recover-autosave",
             entry(
                 &["panes/home-pane.slint", "panes/recovery-banner.slint"],
@@ -163,10 +242,48 @@ fn whitelist() -> BTreeMap<&'static str, (BTreeSet<&'static str>, &'static str)>
         (
             "select-section",
             entry(
-                &["panes/inspector-pane.slint", "panes/library-pane.slint"],
-                "manual switching lives only in the inspector section tabs; \
-                 library add-title/add-subtitle/browser-apply preset the \
-                 section as navigation after adding, not a second switcher",
+                &[
+                    "panes/library-pane.slint",
+                    "panes/timeline-pane.slint",
+                    "panes/timeline-tray.slint",
+                ],
+                "inspector tabs were removed; speed/keyframes/effects are \
+                 revealed on demand from library, timeline tray, and clip context menu",
+            ),
+        ),
+        (
+            "add-keyframe-at-playhead",
+            entry(
+                &["panes/timeline-pane.slint", "panes/timeline-tray.slint"],
+                "tray button and clip right-click context menu share the same action",
+            ),
+        ),
+        (
+            "delete-clip",
+            entry(
+                &["panes/timeline-pane.slint", "panes/timeline-tray.slint"],
+                "tray delete button and clip right-click context menu share unified delete",
+            ),
+        ),
+        (
+            "split-clip",
+            entry(
+                &["panes/timeline-pane.slint", "panes/timeline-tray.slint"],
+                "tray split button and clip right-click context menu share the same action",
+            ),
+        ),
+        (
+            "open-ai-tool",
+            entry(
+                &["panes/library-pane.slint", "panes/timeline-tray.slint"],
+                "AI tools moved to timeline tray; library rows reuse the callback for visual AI entries",
+            ),
+        ),
+        (
+            "remove",
+            entry(
+                &["panes/home-pane.slint", "panes/library-pane.slint"],
+                "distinct row-level remove actions (recent project card vs media library asset)",
             ),
         ),
     ])

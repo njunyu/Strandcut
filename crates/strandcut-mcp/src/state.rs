@@ -1404,6 +1404,9 @@ pub fn export_preferences_json(prefs: &ExportPreferences) -> Value {
             strandcut_core::ExportCodec::H264 => "h264",
             strandcut_core::ExportCodec::Hevc => "hevc",
             strandcut_core::ExportCodec::Av1 => "av1",
+            strandcut_core::ExportCodec::Vp9 => "vp9",
+            strandcut_core::ExportCodec::ProRes => "prores",
+            strandcut_core::ExportCodec::Mpeg4 => "mpeg4",
         },
         "subtitles": match prefs.subtitles {
             strandcut_core::SubtitleExportMode::Burn => "burn",

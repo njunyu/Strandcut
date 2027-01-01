@@ -1,0 +1,290 @@
+// Deterministic component-state board for the pixel baseline test
+// (tests/gallery_snapshots.rs, feature `ui-gallery`).
+//
+// Unlike ui/gallery.slint (full bilingual gallery for manual review),
+// this board is ASCII-only and sized 960x600 so the snapshot test can
+// render it offscreen with the Slint software renderer and a pinned
+// embedded font (ui/fonts/Vera.ttf.b64) identically on every OS.
+// Interactive targets sit at fixed coordinates:
+//   IconButton at x=32 y=72 width=150 height=30 → centre (107, 87)
+// Tests also drive hover (pointer moved there), pressed (pointer
+// pressed there) and focus (first Tab stop in tree order).
+import { Theme } from "theme.slint";
+import {
+    IconButton, ToolButton, TabButton, Panel, Separator,
+    SliderRow, Dropdown, Splitter, HSplitter, KeyframeToggle,
+} from "components/widgets.slint";
+import { ColorPalettePicker } from "components/color-picker.slint";
+
+export component GallerySnapshot inherits Window {
+    width: 960px;
+    height: 600px;
+    background: Theme.bg-window;
+
+    Text {
+        x: 32px;
+        y: 16px;
+        text: "Strandcut component states";
+        color: Theme.text-primary;
+        font-size: Theme.font-title;
+    }
+
+    // ------------------------------------------------------------
+    // Left column
+    // ------------------------------------------------------------
+    Text {
+        x: 32px;
+        y: 52px;
+        text: "IconButton / ToolButton";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    IconButton {
+        x: 32px;
+        y: 72px;
+        btn-width: 150px;
+        icon: @image-url("icons/magnet.svg");
+        label: "Icon button";
+        tooltip: "Icon button";
+    }
+    IconButton {
+        x: 196px;
+        y: 72px;
+        btn-width: 100px;
+        icon: @image-url("icons/magnet.svg");
+        label: "Primary";
+        tooltip: "Primary";
+        primary: true;
+    }
+    IconButton {
+        x: 308px;
+        y: 72px;
+        btn-width: 110px;
+        icon: @image-url("icons/magnet.svg");
+        label: "Toggled";
+        tooltip: "Toggled";
+        toggle: true;
+        checked: true;
+    }
+    IconButton {
+        x: 430px;
+        y: 72px;
+        btn-width: 110px;
+        icon: @image-url("icons/magnet.svg");
+        label: "Disabled";
+        tooltip: "Disabled";
+        enabled: false;
+    }
+    ToolButton {
+        x: 552px;
+        y: 72px;
+        icon: @image-url("icons/magnet.svg");
+        tooltip: "Tool";
+    }
+
+    Text {
+        x: 32px;
+        y: 120px;
+        text: "TabButton / KeyframeToggle";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    TabButton {
+        x: 32px;
+        y: 140px;
+        width: 110px;
+        height: 28px;
+        label: "Tab rest";
+        rest-background: Theme.bg-button;
+    }
+    TabButton {
+        x: 152px;
+        y: 140px;
+        width: 110px;
+        height: 28px;
+        label: "Selected";
+        selected: true;
+        rest-background: Theme.bg-button;
+    }
+    TabButton {
+        x: 272px;
+        y: 140px;
+        width: 110px;
+        height: 28px;
+        label: "Disabled";
+        enabled: false;
+        rest-background: Theme.bg-button;
+    }
+    KeyframeToggle {
+        x: 400px;
+        y: 143px;
+        label: "Keyframe";
+    }
+    KeyframeToggle {
+        x: 432px;
+        y: 143px;
+        label: "Keyframe on";
+        active: true;
+    }
+
+    Text {
+        x: 32px;
+        y: 188px;
+        text: "SliderRow / Dropdown";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    SliderRow {
+        x: 32px;
+        y: 208px;
+        width: 240px;
+        label: "Opacity";
+        value-label: "60%";
+        value: 0.6;
+    }
+    Dropdown {
+        x: 300px;
+        y: 208px;
+        width: 190px;
+        model: ["Alpha", "Beta", "Gamma"];
+        current-index: 0;
+    }
+
+    Text {
+        x: 32px;
+        y: 268px;
+        text: "ColorPalettePicker";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    ColorPalettePicker {
+        x: 32px;
+        y: 288px;
+        width: 290px;
+        height: 34px;
+        label: "Fill";
+        is-zh: false;
+        hex-text: "FFD97A";
+        current-color: Theme.accent-warn;
+    }
+    ColorPalettePicker {
+        x: 340px;
+        y: 288px;
+        width: 260px;
+        height: 34px;
+        label: "Line";
+        is-zh: false;
+        allow-none: true;
+        is-none: true;
+        hex-text: "None";
+        current-color: Theme.accent-warn;
+    }
+
+    // ------------------------------------------------------------
+    // Right column
+    // ------------------------------------------------------------
+    Text {
+        x: 620px;
+        y: 52px;
+        text: "Panel / Separator";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    Panel {
+        x: 620px;
+        y: 72px;
+        width: 140px;
+        height: 90px;
+        Text {
+            text: "Panel";
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Separator {
+        x: 772px;
+        y: 72px;
+        height: 90px;
+    }
+    Panel {
+        x: 792px;
+        y: 72px;
+        width: 136px;
+        height: 90px;
+        Text {
+            text: "Second";
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Text {
+        x: 620px;
+        y: 188px;
+        text: "Splitter / HSplitter";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+    Panel {
+        x: 620px;
+        y: 208px;
+        width: 130px;
+        height: 100px;
+    }
+    Rectangle {
+        x: 752px;
+        y: 208px;
+        width: 20px;
+        height: 100px;
+        background: Theme.bg-panel;
+        Splitter {
+            x: 7px;
+            y: 0px;
+            height: 100px;
+            target-width: 180px;
+            min-target: 120px;
+            max-target: 260px;
+            label: "Resize pane";
+        }
+    }
+    Panel {
+        x: 774px;
+        y: 208px;
+        width: 154px;
+        height: 100px;
+    }
+    Panel {
+        x: 620px;
+        y: 332px;
+        width: 308px;
+        height: 48px;
+    }
+    Rectangle {
+        x: 620px;
+        y: 382px;
+        width: 308px;
+        height: 14px;
+        background: Theme.bg-panel;
+        HSplitter {
+            x: 0px;
+            y: 4px;
+            width: 308px;
+            target-height: 180px;
+            min-target: 120px;
+            max-target: 240px;
+            label: "Resize timeline";
+        }
+    }
+
+    Text {
+        x: 620px;
+        y: 420px;
+        text: "Rest board: disabled, selected and expanded states";
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+    }
+}

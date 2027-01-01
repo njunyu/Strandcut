@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use strandcut_core::{
-    ClipKind, ExportCodec, ExportEncoder, ExportPreferences, Project, SubtitleCue,
-    SubtitleExportMode, TextAlign, TextStyle, TimelineId, TitleAnchor,
+    ClipKind, ExportCodec, ExportContainer, ExportEncoder, ExportPixelFormat, ExportPreferences,
+    Project, SubtitleCue, SubtitleExportMode, TextAlign, TextStyle, TimelineId, TitleAnchor,
 };
 
 #[cfg(feature = "libav")]
@@ -68,11 +68,15 @@ pub struct ExportSettings {
     pub fps: Option<f64>,
     /// AAC bitrate in kbps, both exporters.
     pub audio_bitrate_kbps: u32,
-    /// Video codec (H.264 / HEVC / AV1), both exporters.
+    /// Video codec (H.264 / HEVC / AV1 / VP9 / ProRes / MPEG-4).
     /// Software encoder probed by name; missing = explicit
     /// error, never a silent codec substitution.
     pub codec: ExportCodec,
-    /// Subtitle-track handling: burn-in / embed mov_text /
+    /// Output container format (MP4 / MOV / MKV / WebM / AVI / GIF / MP3 / WAV).
+    pub container: ExportContainer,
+    /// Output pixel format / bit-depth.
+    pub pixel_format: ExportPixelFormat,
+    /// Subtitle-track handling: burn-in / embed (when container supports) /
     /// both / none.
     pub subtitle_mode: SubtitleExportMode,
 }
@@ -89,6 +93,8 @@ impl Default for ExportSettings {
             fps: None,
             audio_bitrate_kbps: 160,
             codec: ExportCodec::H264,
+            container: ExportContainer::Mp4,
+            pixel_format: ExportPixelFormat::Yuv420p,
             subtitle_mode: SubtitleExportMode::Burn,
         }
     }
@@ -111,6 +117,8 @@ impl ExportSettings {
             fps: prefs.fps,
             audio_bitrate_kbps: prefs.audio_bitrate_kbps,
             codec: prefs.codec,
+            container: prefs.container,
+            pixel_format: prefs.pixel_format,
             subtitle_mode: prefs.subtitles,
             ..Default::default()
         }
@@ -147,6 +155,12 @@ pub struct ExportTitle {
     pub end_secs: f64,
     pub style: TextStyle,
     pub text_file: Option<PathBuf>,
+    /// Static horizontal offset as fraction of canvas width (-0.5..0.5).
+    /// Zero for `libav_export` pre-renders (compositor applies per-frame).
+    pub offset_x: f64,
+    /// Static vertical offset as fraction of canvas height (-0.5..0.5).
+    /// Zero for `libav_export` pre-renders (compositor applies per-frame).
+    pub offset_y: f64,
 }
 
 #[derive(Debug)]
@@ -289,6 +303,7 @@ pub fn flatten_burn_text(
                 let start = clip.start_secs.max(seg_start);
                 let end = clip.end_secs().min(seg_end);
                 if end > start {
+                    let evaluated = clip.evaluated_at(start);
                     titles.push(ExportTitle {
                         text: text.clone(),
                         start_secs: offset + (start - seg_start),
@@ -299,6 +314,8 @@ pub fn flatten_burn_text(
                             clip.title_style()
                         },
                         text_file: None,
+                        offset_x: evaluated.offset_x,
+                        offset_y: evaluated.offset_y,
                     });
                 }
             }
@@ -475,15 +492,25 @@ pub fn escape_filter_path(path: &Path) -> String {
 /// One drawtext filter for a title. Pure function.
 pub fn drawtext_filter(title: &ExportTitle, font_path: &Path) -> String {
     let style = &title.style;
-    let x = match style.align {
-        TextAlign::Left => "w*0.05".to_string(),
-        TextAlign::Center => "(w-text_w)/2".to_string(),
-        TextAlign::Right => "w-text_w-w*0.05".to_string(),
+    let base_x = match style.align {
+        TextAlign::Left => "w*0.05",
+        TextAlign::Center => "(w-text_w)/2",
+        TextAlign::Right => "w-text_w-w*0.05",
     };
-    let y = match style.anchor {
-        TitleAnchor::Top => "h*0.06".to_string(),
-        TitleAnchor::Center => "(h-text_h)/2".to_string(),
-        TitleAnchor::Bottom => "h-text_h-h*0.08".to_string(),
+    let x = if title.offset_x.abs() > 1e-4 {
+        format!("{base_x}+w*{:.4}", title.offset_x)
+    } else {
+        base_x.to_string()
+    };
+    let base_y = match style.anchor {
+        TitleAnchor::Top => "h*0.06",
+        TitleAnchor::Center => "(h-text_h)/2",
+        TitleAnchor::Bottom => "h-text_h-h*0.08",
+    };
+    let y = if title.offset_y.abs() > 1e-4 {
+        format!("{base_y}+h*{:.4}", title.offset_y)
+    } else {
+        base_y.to_string()
     };
     let color = style.color.trim_start_matches('#');
     let text_file = title
@@ -492,9 +519,21 @@ pub fn drawtext_filter(title: &ExportTitle, font_path: &Path) -> String {
         .map(escape_filter_path)
         .unwrap_or_default();
     let box_part = if style.box_background {
-        ":box=1:boxcolor=black@0.5:boxborderw=8"
+        match style.background_color.as_deref() {
+            Some(bg) => {
+                let hex = bg.trim_start_matches('#');
+                if hex.len() == 8 {
+                    let rgb = &hex[0..6];
+                    let alpha = u8::from_str_radix(&hex[6..8], 16).unwrap_or(180) as f32 / 255.0;
+                    format!(":box=1:boxcolor=0x{rgb}@{alpha:.2}:boxborderw=8")
+                } else {
+                    format!(":box=1:boxcolor=0x{hex}@0.65:boxborderw=8")
+                }
+            }
+            None => ":box=1:boxcolor=black@0.5:boxborderw=8".to_string(),
+        }
     } else {
-        ""
+        String::new()
     };
     format!(
         concat!(
@@ -652,32 +691,68 @@ pub fn build_ffmpeg_args_full(
     };
     args.push("-filter_complex".into());
     args.push(filter);
+    if settings.container.is_audio_only() {
+        args.push("-vn".into());
+        if settings.include_audio {
+            args.push("-map".into());
+            args.push("[a]".into());
+            if let Some(acodec) = settings.container.default_audio_codec(settings.codec) {
+                args.push("-c:a".into());
+                args.push(acodec.into());
+                if acodec != "pcm_s16le" {
+                    args.push("-b:a".into());
+                    args.push(format!("{}k", settings.audio_bitrate_kbps));
+                }
+            }
+        }
+        args.push(output.to_string_lossy().into_owned());
+        return args;
+    }
     args.push("-map".into());
     args.push(video_label);
-    if settings.include_audio {
-        args.push("-map".into());
-        args.push("[a]".into());
-        args.push("-c:a".into());
-        args.push("aac".into());
-        args.push("-b:a".into());
-        args.push(format!("{}k", settings.audio_bitrate_kbps));
+    if settings.include_audio && settings.container != ExportContainer::Gif {
+        if let Some(acodec) = settings.container.default_audio_codec(settings.codec) {
+            args.push("-map".into());
+            args.push("[a]".into());
+            args.push("-c:a".into());
+            args.push(acodec.into());
+            if acodec != "pcm_s16le" {
+                args.push("-b:a".into());
+                args.push(format!("{}k", settings.audio_bitrate_kbps));
+            }
+        }
     }
     if subtitle_file.is_some() {
-        args.push("-map".into());
-        args.push(format!("{n}:s"));
-        args.push("-c:s".into());
-        args.push("mov_text".into());
-        args.push("-metadata:s:s:0".into());
-        args.push("language=und".into());
+        if let Some(scodec) = settings.container.subtitle_codec() {
+            args.push("-map".into());
+            args.push(format!("{n}:s"));
+            args.push("-c:s".into());
+            args.push(scodec.into());
+            args.push("-metadata:s:s:0".into());
+            args.push("language=und".into());
+        }
+    }
+    if settings.container == ExportContainer::Gif {
+        args.push("-loop".into());
+        args.push("0".into());
+        args.push(output.to_string_lossy().into_owned());
+        return args;
     }
     args.push("-c:v".into());
     args.push(settings.encoder.ffmpeg_name_for(settings.codec).into());
+    if settings.pixel_format != ExportPixelFormat::Yuv420p {
+        args.push("-pix_fmt".into());
+        args.push(settings.pixel_format.ffmpeg_name().into());
+    }
     if settings.encoder == VideoEncoder::Software {
-        args.push("-crf".into());
-        args.push(mapped_crf(settings).to_string());
         match settings.codec {
-            ExportCodec::H264 => {}
+            ExportCodec::H264 => {
+                args.push("-crf".into());
+                args.push(mapped_crf(settings).to_string());
+            }
             ExportCodec::Hevc => {
+                args.push("-crf".into());
+                args.push(mapped_crf(settings).to_string());
                 args.push("-preset".into());
                 args.push("medium".into());
                 // hvc1 tag: required for HEVC playback in
@@ -687,15 +762,42 @@ pub fn build_ffmpeg_args_full(
                 args.push("hvc1".into());
             }
             ExportCodec::Av1 => {
+                args.push("-crf".into());
+                args.push(mapped_crf(settings).to_string());
                 // SVT-AV1 preset 8: reasonable speed/quality
                 // balance on desktop CPUs (lower = slower).
                 args.push("-preset".into());
                 args.push("8".into());
             }
+            ExportCodec::Vp9 => {
+                args.push("-crf".into());
+                args.push(mapped_crf(settings).to_string());
+                args.push("-b:v".into());
+                args.push("0".into());
+            }
+            ExportCodec::ProRes => {
+                let profile = if settings.pixel_format == ExportPixelFormat::Yuva444p10le {
+                    "4" // ProRes 4444 with alpha
+                } else {
+                    "3" // ProRes 422 HQ
+                };
+                args.push("-profile:v".into());
+                args.push(profile.into());
+            }
+            ExportCodec::Mpeg4 => {
+                args.push("-q:v".into());
+                args.push(
+                    ((settings.crf.saturating_sub(10)) / 2)
+                        .clamp(2, 15)
+                        .to_string(),
+                );
+            }
         }
     }
-    args.push("-movflags".into());
-    args.push("+faststart".into());
+    if settings.container.supports_faststart() {
+        args.push("-movflags".into());
+        args.push("+faststart".into());
+    }
     args.push(output.to_string_lossy().into_owned());
     args
 }
@@ -706,7 +808,8 @@ pub fn build_ffmpeg_args_full(
 pub fn mapped_crf(settings: &ExportSettings) -> u8 {
     match settings.codec {
         ExportCodec::H264 | ExportCodec::Hevc => settings.crf,
-        ExportCodec::Av1 => settings.crf + 12,
+        ExportCodec::Av1 | ExportCodec::Vp9 => settings.crf + 12,
+        ExportCodec::ProRes | ExportCodec::Mpeg4 => settings.crf,
     }
 }
 
@@ -999,6 +1102,8 @@ mod tests {
             encoder: VideoEncoder::Nvenc,
             audio_bitrate_kbps: 128,
             codec: strandcut_core::ExportCodec::H264,
+            container: ExportContainer::Mp4,
+            pixel_format: ExportPixelFormat::Yuv420p,
             subtitles: strandcut_core::SubtitleExportMode::Burn,
         };
         // Portrait canvas at the 720 tier -> 720x1280.
@@ -1112,6 +1217,8 @@ mod tests {
                 ..Default::default()
             },
             text_file: Some(PathBuf::from(r"C:\Users\a b\title-0.txt")),
+            offset_x: 0.0,
+            offset_y: 0.0,
         };
         let filter = drawtext_filter(&title, Path::new(r"C:\Windows\Fonts\msyh.ttc"));
         assert!(
@@ -1327,7 +1434,7 @@ mod tests {
         assert_eq!((cues[0].start_secs, cues[0].end_secs), (0.5, 1.5));
         let burn = flatten_burn_text(&project, timeline_id, &segments, true);
         assert_eq!(burn.len(), 1);
-        assert!(burn[0].style.box_background);
+        assert!(!burn[0].style.box_background);
         assert!(flatten_burn_text(&project, timeline_id, &segments, false).is_empty());
 
         let settings = ExportSettings {
@@ -1351,7 +1458,7 @@ mod tests {
         assert!(joined.contains("[0:v]setpts=PTS/2.000000[v0]"), "{joined}");
         assert!(joined.contains("[0:a]atempo=2.000000[a0]"), "{joined}");
         assert!(joined.contains("[1:v]null[v1]"), "{joined}");
-        assert!(joined.contains("box=1:boxcolor=black@0.5"), "{joined}");
+        assert!(!joined.contains("box=1"), "{joined}");
         assert!(joined.contains("-map 2:s -c:s mov_text"), "{joined}");
         assert!(
             joined.contains("-c:v libx265 -crf 18 -preset medium -tag:v hvc1"),

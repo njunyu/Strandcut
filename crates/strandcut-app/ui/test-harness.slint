@@ -1,0 +1,107 @@
+// Test-only wrappers for component behaviour tests
+// (crates/strandcut-app/tests/component_behavior.rs). Compiled by
+// build.rs into OUT_DIR/test-harness.rs; not reachable from app.slint
+// and not part of the shipped UI. Each wrapper isolates one base
+// component, exposes observable callback counts as properties, and
+// pins geometry so pointer/keyboard tests can address it.
+import { Theme } from "theme.slint";
+import { IconButton, TabButton, KeyframeToggle, Splitter } from "components/widgets.slint";
+import { ColorPalettePicker } from "components/color-picker.slint";
+
+export component IconButtonHarness inherits Window {
+    in property <bool> button-enabled: true;
+    in property <bool> toggle-mode: false;
+    in property <bool> checked-state: false;
+    in-out property <int> clicks: 0;
+    width: 240px;
+    height: 80px;
+    background: Theme.bg-window;
+    IconButton {
+        x: 20px;
+        y: 20px;
+        btn-width: 120px;
+        icon: @image-url("icons/magnet.svg");
+        label: "Test";
+        tooltip: "Test tooltip";
+        enabled: root.button-enabled;
+        toggle: root.toggle-mode;
+        checked: root.checked-state;
+        clicked => { root.clicks += 1; }
+    }
+}
+
+export component TabButtonHarness inherits Window {
+    in property <bool> button-enabled: true;
+    in property <bool> selected-state: false;
+    in-out property <int> clicks: 0;
+    width: 240px;
+    height: 80px;
+    background: Theme.bg-window;
+    TabButton {
+        x: 20px;
+        y: 20px;
+        width: 120px;
+        height: 30px;
+        label: "Test tab";
+        enabled: root.button-enabled;
+        selected: root.selected-state;
+        clicked => { root.clicks += 1; }
+    }
+}
+
+export component KeyframeToggleHarness inherits Window {
+    in property <bool> active-state: false;
+    in-out property <int> clicks: 0;
+    width: 240px;
+    height: 80px;
+    background: Theme.bg-window;
+    KeyframeToggle {
+        x: 20px;
+        y: 20px;
+        label: "Keyframe test";
+        active: root.active-state;
+        clicked => { root.clicks += 1; }
+    }
+}
+
+export component SplitterHarness inherits Window {
+    in-out property <length> pane-width: 200px;
+    in-out property <int> resize-count: 0;
+    width: 360px;
+    height: 120px;
+    background: Theme.bg-window;
+    Splitter {
+        x: 100px;
+        y: 0px;
+        height: 120px;
+        target-width <=> root.pane-width;
+        min-target: 120px;
+        max-target: 280px;
+        label: "Resize pane";
+        resized => { root.resize-count += 1; }
+    }
+}
+
+export component ColorPickerHarness inherits Window {
+    in property <bool> picker-none: false;
+    in-out property <bool> picker-expanded: false;
+    in-out property <int> toggle-none-count: 0;
+    in-out property <string> hex-text: "FFD97A";
+    width: 360px;
+    height: 140px;
+    background: Theme.bg-window;
+    ColorPalettePicker {
+        x: 10px;
+        y: 10px;
+        width: 320px;
+        height: 34px;
+        label: "Fill";
+        is-zh: false;
+        allow-none: true;
+        is-none: root.picker-none;
+        hex-text <=> root.hex-text;
+        expanded <=> root.picker-expanded;
+        current-color: Theme.accent-warn;
+        toggle-none => { root.toggle-none-count += 1; }
+    }
+}

@@ -17,8 +17,7 @@
 //!   `$XDG_CACHE_HOME/strandcut/proxies` or `~/.cache/...` on
 //!   Linux), NOT next to the project: proxies are disposable,
 //!   machine-local, and must not sync through OneDrive with the
-//!   project folder. (Spec 4.6 says "cached in the project
-//!   directory" for Concat; we deliberately diverge — see README.)
+//!   project folder.
 //! - File name carries a fingerprint of (canonical source path,
 //!   size, mtime). Editing/replacing the source changes the
 //!   fingerprint, so a stale proxy is never reused; the orphaned

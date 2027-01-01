@@ -685,6 +685,7 @@ fn session_canvas_and_export_preferences() {
         audio_bitrate_kbps: 96,
         codec: ExportCodec::Hevc,
         subtitles: SubtitleExportMode::Embed,
+        ..Default::default()
     };
     assert!(session.set_export_preferences(prefs.clone()).unwrap());
     assert_eq!(session.export_preferences(), prefs);
@@ -1553,7 +1554,9 @@ fn settings_geometry_playback_autosave_helpers() {
     assert_eq!(clamped.fps, Some(60.0));
     assert_eq!(clamped.encoder, ExportEncoder::Amf);
     assert_eq!(clamped.audio_bitrate_kbps, 320);
-    assert_eq!(clamped.codec, ExportCodec::Av1);
+    // Out-of-range indices clamp to the last entry of each table
+    // (the codec table ends with MPEG-4 since the AV1 addition).
+    assert_eq!(clamped.codec, ExportCodec::Mpeg4);
     assert_eq!(clamped.subtitles, SubtitleExportMode::None);
     assert_eq!(
         settings::estimate_export_bytes(-1.0, 1920, 1080, 30.0, 18, 160, ExportCodec::H264),

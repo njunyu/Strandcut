@@ -1,13 +1,97 @@
-// Preview monitor + transport tray (timecode leading,
-// play controls centre, duration trailing). Timeline zoom
-// lives only in the editing tray (single-entry plan #5).
+// Preview monitor + single-row transport tray (unified
+// card layout: title | clickable canvas meta at top,
+// padded stage in the centre, compact timecode / transport
+// row at bottom). Timeline zoom lives only in the editing
+// tray (single-entry plan #5).
 import { Theme } from "../theme.slint";
 import { IconButton } from "../components/widgets.slint";
 
-export component PreviewPane inherits VerticalLayout {
+// Reusable model-driven text overlay inside the fitted canvas rect.
+// Eliminates duplication between title and subtitle overlays.
+component OverlayTextBox inherits Rectangle {
+    in property <length> canvas-w;
+    in property <length> canvas-h;
+    in property <float> scale-px;
+    in property <string> text-content;
+    in property <float> font-size-px;
+    in property <color> text-color;
+    in property <int> anchor;
+    in property <int> align;
+    in property <float> text-opacity: 1;
+    in property <float> offset-x;
+    in property <float> offset-y;
+    in property <bool> has-bg;
+    in property <color> bg-color: transparent;
+    callback drag-overlay(float, float);
+
+    property <length> base-y: root.anchor == 0
+        ? root.canvas-h * 0.06
+        : root.anchor == 1
+            ? (root.canvas-h - self.height) / 2
+            : root.canvas-h - self.height - root.canvas-h * 0.08;
+    property <length> drag-dx: 0px;
+    property <length> drag-dy: 0px;
+    x: (root.canvas-w - self.width) / 2 + root.offset-x * root.canvas-w + root.drag-dx;
+    y: self.base-y + root.offset-y * root.canvas-h + root.drag-dy;
+    width: min(root.canvas-w - 8px, label.preferred-width + 16px);
+    height: label.height + 10px;
+    background: root.has-bg ? root.bg-color : transparent;
+    border-radius: Theme.radius-s;
+    border-width: box-touch.has-hover || box-touch.pressed ? 1px : 0px;
+    border-color: Theme.accent-light;
+    accessible-role: text;
+    accessible-label: root.text-content;
+    label := Text {
+        x: 8px;
+        y: 5px;
+        width: parent.width - 16px;
+        text: root.text-content;
+        color: root.text-color;
+        font-size: max(10px, root.font-size-px * root.scale-px * 1px);
+        font-weight: 700;
+        horizontal-alignment: root.align == 0
+            ? left
+            : root.align == 2 ? right : center;
+        wrap: word-wrap;
+        opacity: root.text-opacity;
+    }
+    box-touch := TouchArea {
+        property <length> start-x;
+        property <length> start-y;
+        mouse-cursor: self.pressed ? grabbing : move;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.start-x = self.absolute-position.x + self.mouse-x;
+                self.start-y = self.absolute-position.y + self.mouse-y;
+                root.drag-dx = 0px;
+                root.drag-dy = 0px;
+            } else if (event.kind == PointerEventKind.up && root.canvas-w > 1px && root.canvas-h > 1px) {
+                let dx = root.drag-dx;
+                let dy = root.drag-dy;
+                root.drag-dx = 0px;
+                root.drag-dy = 0px;
+                if (abs(dx) > 1px || abs(dy) > 1px) {
+                    root.drag-overlay((dx / 1px) / (root.canvas-w / 1px), (dy / 1px) / (root.canvas-h / 1px));
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-dx = (self.absolute-position.x + self.mouse-x) - self.start-x;
+                root.drag-dy = (self.absolute-position.y + self.mouse-y) - self.start-y;
+            }
+        }
+        double-clicked => {
+            root.drag-dx = 0px;
+            root.drag-dy = 0px;
+            root.drag-overlay(0, 0);
+        }
+    }
+}
+
+export component PreviewPane inherits Rectangle {
     in-out property <string> title;
-    in-out property <bool> source-visible: true;
-    in-out property <string> t-toggle-source;
+    in-out property <string> canvas-label;
     in-out property <bool> active: true;
     in-out property <string> timecode;
     in-out property <string> duration-label;
@@ -15,151 +99,246 @@ export component PreviewPane inherits VerticalLayout {
     in-out property <image> preview-image;
     in-out property <bool> has-preview;
     in-out property <string> preview-label;
+    in-out property <float> canvas-width: 1920;
+    in-out property <float> canvas-height: 1080;
     in-out property <bool> has-overlay;
     in-out property <string> overlay-text;
-    in-out property <length> overlay-font-size;
+    in-out property <float> overlay-font-size-px;
     in-out property <color> overlay-color;
     in-out property <int> overlay-anchor;
     in-out property <int> overlay-align;
     in-out property <float> overlay-opacity;
+    in-out property <float> overlay-offset-x;
+    in-out property <float> overlay-offset-y;
+    in-out property <bool> overlay-has-bg;
+    in-out property <color> overlay-bg-color;
     in-out property <bool> has-subtitle-overlay;
     in-out property <string> subtitle-overlay-text;
-    in-out property <length> subtitle-overlay-font-size;
+    in-out property <float> subtitle-overlay-font-size-px;
+    in-out property <color> subtitle-overlay-color;
+    in-out property <int> subtitle-overlay-anchor;
+    in-out property <int> subtitle-overlay-align;
+    in-out property <float> subtitle-overlay-opacity;
+    in-out property <float> subtitle-overlay-offset-x;
+    in-out property <float> subtitle-overlay-offset-y;
+    in-out property <bool> subtitle-overlay-has-bg;
+    in-out property <color> subtitle-overlay-bg-color;
     in-out property <string> t-play;
     in-out property <string> t-pause;
     in-out property <string> t-jump-start;
     in-out property <string> t-jump-end;
     callback activate();
-    callback toggle-source();
+    callback drag-overlay(float, float);
+    callback open-canvas-settings();
     callback play-pause();
     callback jump-to-start();
     callback jump-to-end();
+
     horizontal-stretch: 1;
-    spacing: 4px;
-    HorizontalLayout {
-        spacing: Theme.space-s;
-        Text {
-            text: root.title;
-            color: root.active ? Theme.accent-light : Theme.text-secondary;
-            font-size: Theme.font-small;
-            font-weight: 700;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        IconButton {
-            icon: root.source-visible
-                ? @image-url("../icons/eye.svg")
-                : @image-url("../icons/eye-off.svg");
-            label: "";
-            tooltip: root.t-toggle-source;
-            checked: root.source-visible;
-            toggle: true;
-            clicked => { root.toggle-source(); }
-        }
-    }
-    Rectangle {
-        vertical-stretch: 1;
-        background: Theme.preview-bg;
-        border-radius: Theme.radius-m;
-        border-width: root.active ? 2px : 1px;
-        border-color: root.active ? Theme.primary : Theme.border;
-        clip: true;
-        Image {
-            width: 100%;
-            height: 100%;
-            source: root.preview-image;
-            image-fit: contain;
-            visible: root.has-preview;
-        }
-        Text {
-            text: root.preview-label;
-            color: Theme.text-muted;
-            font-size: 16px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            visible: !root.has-preview;
-        }
-        // Title overlay (anchor: 0 top / 1 center / 2 bottom)
-        if root.has-overlay: Text {
-            x: 24px;
-            width: parent.width - 48px;
-            y: root.overlay-anchor == 0
-                ? 28px
-                : root.overlay-anchor == 1
-                    ? (parent.height - self.height) / 2
-                    : parent.height - self.height - 48px;
-            text: root.overlay-text;
-            color: root.overlay-color;
-            font-size: root.overlay-font-size;
-            font-weight: 700;
-            horizontal-alignment: root.overlay-align == 0
-                ? left
-                : root.overlay-align == 2 ? right : center;
-            wrap: word-wrap;
-            opacity: root.overlay-opacity;
-        }
-        // Subtitle overlay (bottom-centre, dark box;
-        // same placement/style family as burn-in)
-        if root.has-subtitle-overlay: Rectangle {
-            x: 48px;
-            width: parent.width - 96px;
-            y: parent.height - self.height - 18px;
-            height: subtitle-text.height + 12px;
-            background: Theme.badge-bg;
-            border-radius: Theme.radius-s;
-            subtitle-text := Text {
-                x: 8px;
-                y: 6px;
-                width: parent.width - 16px;
-                text: root.subtitle-overlay-text;
-                color: Theme.text-primary;
-                font-size: root.subtitle-overlay-font-size;
+    background: Theme.bg-pane;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        padding-top: Theme.space-xs;
+        padding-bottom: Theme.space-s;
+        spacing: Theme.space-xs;
+
+        // Header: title leading, clickable canvas resolution/fps
+        // centred, balanced trailing spacer.
+        HorizontalLayout {
+            height: Theme.button-height;
+            spacing: Theme.space-s;
+            Text {
+                text: root.title;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
                 font-weight: 700;
-                horizontal-alignment: center;
-                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.canvas-label != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: canvas-text.preferred-width + 16px;
+                    height: 24px;
+                    border-radius: Theme.radius-s;
+                    background: canvas-touch.pressed ? Theme.bg-pressed
+                        : canvas-touch.has-hover ? Theme.bg-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: root.canvas-label;
+                    canvas-text := Text {
+                        x: 8px;
+                        text: root.canvas-label;
+                        color: canvas-touch.has-hover
+                            ? Theme.text-secondary : Theme.text-dim;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                    canvas-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-canvas-settings(); }
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        // Preview stage: soft outer inset separates the card
+        // from the black frame area to avoid heavy edge-to-edge slabs.
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-panel;
+            border-radius: Theme.radius-m;
+            clip: true;
+            TouchArea {
+                clicked => { root.activate(); }
+            }
+            stage := Rectangle {
+                x: Theme.space-m;
+                y: Theme.space-s;
+                width: max(0px, parent.width - 2 * Theme.space-m);
+                height: max(0px, parent.height - 2 * Theme.space-s);
+                background: Theme.preview-bg;
+                border-radius: Theme.radius-s;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.preview-image;
+                    image-fit: contain;
+                    visible: root.has-preview;
+                }
+                VerticalLayout {
+                    visible: !root.has-preview;
+                    alignment: center;
+                    spacing: Theme.space-m;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            width: 32px;
+                            height: 32px;
+                            source: @image-url("../icons/film.svg");
+                            colorize: Theme.text-faint;
+                        }
+                    }
+                    Text {
+                        text: root.preview-label;
+                        color: Theme.text-muted;
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                // Fitted canvas rectangle matching the real video aspect ratio.
+                // Both title and subtitle overlays live inside this box so
+                // positions, offsets, font scale, and background boxes match
+                // export pixel-for-pixel and never spill into black bars.
+                canvas-rect := Rectangle {
+                    property <float> stage-aspect: stage.height > 1px ? (stage.width / 1px) / (stage.height / 1px) : 16 / 9;
+                    property <float> target-aspect: root.canvas-height > 0 ? root.canvas-width / root.canvas-height : 16 / 9;
+                    property <float> scale-px: root.canvas-height > 0 ? (self.height / 1px) / root.canvas-height : 1;
+                    width: self.stage-aspect > self.target-aspect ? stage.height * self.target-aspect : stage.width;
+                    height: self.stage-aspect > self.target-aspect ? stage.height : stage.width / self.target-aspect;
+                    x: (stage.width - self.width) / 2;
+                    y: (stage.height - self.height) / 2;
+                    clip: true;
+
+                    if root.has-overlay: OverlayTextBox {
+                        canvas-w: canvas-rect.width;
+                        canvas-h: canvas-rect.height;
+                        scale-px: canvas-rect.scale-px;
+                        text-content: root.overlay-text;
+                        font-size-px: root.overlay-font-size-px;
+                        text-color: root.overlay-color;
+                        anchor: root.overlay-anchor;
+                        align: root.overlay-align;
+                        text-opacity: root.overlay-opacity;
+                        offset-x: root.overlay-offset-x;
+                        offset-y: root.overlay-offset-y;
+                        has-bg: root.overlay-has-bg;
+                        bg-color: root.overlay-bg-color;
+                        drag-overlay(dx, dy) => { root.drag-overlay(dx, dy); }
+                    }
+                    if root.has-subtitle-overlay: OverlayTextBox {
+                        canvas-w: canvas-rect.width;
+                        canvas-h: canvas-rect.height;
+                        scale-px: canvas-rect.scale-px;
+                        text-content: root.subtitle-overlay-text;
+                        font-size-px: root.subtitle-overlay-font-size-px;
+                        text-color: root.subtitle-overlay-color;
+                        anchor: root.subtitle-overlay-anchor;
+                        align: root.subtitle-overlay-align;
+                        text-opacity: root.subtitle-overlay-opacity;
+                        offset-x: root.subtitle-overlay-offset-x;
+                        offset-y: root.subtitle-overlay-offset-y;
+                        has-bg: root.subtitle-overlay-has-bg;
+                        bg-color: root.subtitle-overlay-bg-color;
+                        drag-overlay(dx, dy) => { root.drag-overlay(dx, dy); }
+                    }
+                }
             }
         }
-        TouchArea {
-            clicked => { root.activate(); }
-        }
-    }
-    // Transport: timecode leading, play controls
-    // centre, duration trailing.
-    HorizontalLayout {
-        spacing: 6px;
-        Text {
-            text: root.timecode;
-            color: Theme.text-secondary;
-            font-size: Theme.font-body;
-            vertical-alignment: center;
-        }
-        Rectangle { horizontal-stretch: 1; }
-        IconButton {
-            icon: @image-url("../icons/skip-back.svg");
-            label: "";
-            accessible-label: root.t-jump-start;
-            clicked => { root.jump-to-start(); }
-        }
-        IconButton {
-            icon: root.playing
-                ? @image-url("../icons/pause.svg")
-                : @image-url("../icons/play.svg");
-            tooltip: root.playing ? root.t-pause : root.t-play;
-            primary: true;
-            clicked => { root.play-pause(); }
-        }
-        IconButton {
-            icon: @image-url("../icons/skip-forward.svg");
-            label: "";
-            accessible-label: root.t-jump-end;
-            clicked => { root.jump-to-end(); }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        Text {
-            text: root.duration-label;
-            color: Theme.text-dim;
-            font-size: Theme.font-body;
-            vertical-alignment: center;
+
+        // Single-row compact transport: combined timecode / duration
+        // leading, transport controls centred, balanced trailing spacer.
+        HorizontalLayout {
+            height: Theme.tool-button-size;
+            spacing: Theme.space-s;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-s;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: tc-text.preferred-width + 14px;
+                        height: 24px;
+                        background: Theme.bg-row;
+                        border-radius: Theme.radius-s;
+                        tc-text := Text {
+                            x: 7px;
+                            text: root.timecode;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: "/ " + root.duration-label;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                IconButton {
+                    icon: @image-url("../icons/skip-back.svg");
+                    label: "";
+                    accessible-label: root.t-jump-start;
+                    clicked => { root.jump-to-start(); }
+                }
+                IconButton {
+                    icon: root.playing
+                        ? @image-url("../icons/pause.svg")
+                        : @image-url("../icons/play.svg");
+                    tooltip: root.playing ? root.t-pause : root.t-play;
+                    clicked => { root.play-pause(); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/skip-forward.svg");
+                    label: "";
+                    accessible-label: root.t-jump-end;
+                    clicked => { root.jump-to-end(); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 }

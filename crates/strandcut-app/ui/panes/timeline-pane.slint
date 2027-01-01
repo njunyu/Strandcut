@@ -29,10 +29,23 @@ export component TimelinePane inherits Rectangle {
     callback toggle-track-visible(int);
     callback toggle-track-lock(int);
     callback toggle-track-sync-lock(int);
+    callback select-keyframe(int, float);
+    callback move-keyframe(int, float, length);
+    callback split-clip();
+    callback delete-clip();
+    callback select-section(int);
+    callback add-keyframe-at-playhead();
+    property <bool> ctx-visible: false;
+    property <length> ctx-x: 0px;
+    property <length> ctx-y: 0px;
     in-out property <string> t-track-visible;
     in-out property <string> t-track-muted;
     in-out property <string> t-track-lock;
     in-out property <string> t-track-sync-lock;
+    in-out property <string> t-split;
+    in-out property <string> t-speed;
+    in-out property <string> t-keyframes;
+    in-out property <string> t-delete;
     height: root.timeline-height;
     background: Theme.bg-pane;
     clip: true;
@@ -40,7 +53,7 @@ export component TimelinePane inherits Rectangle {
         root.timeline-resized(self.width);
     }
 
-    // Track rows + headers
+    // Track rows
     for track in root.tracks: Rectangle {
         x: 140px;
         y: track.y;
@@ -48,18 +61,26 @@ export component TimelinePane inherits Rectangle {
         height: 44px;
         background: Theme.bg-row;
     }
-    for track in root.tracks: Text {
-        x: 6px;
-        y: track.y + 14px;
-        width: 40px;
-        text: track.label;
-        color: track.is-target ? Theme.accent-light : Theme.text-track;
-        font-size: Theme.font-small;
-        font-weight: track.is-target ? 700 : 400;
-        overflow: elide;
+
+    // Ruler horizontal divider.
+    Rectangle {
+        x: 0px;
+        y: 22px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+        opacity: 0.55;
     }
 
     // Ruler ticks
+    for tick in root.ticks: Rectangle {
+        x: tick.x;
+        y: 22px;
+        width: 1px;
+        height: max(0px, parent.height - 22px);
+        background: Theme.border;
+        opacity: 0.25;
+    }
     for tick in root.ticks: Rectangle {
         x: tick.x;
         y: 14px;
@@ -68,7 +89,7 @@ export component TimelinePane inherits Rectangle {
         background: Theme.border-strong;
     }
     for tick in root.ticks: Text {
-        x: tick.x + 3px;
+        x: tick.x + 4px;
         y: 2px;
         text: tick.label;
         color: Theme.text-muted;
@@ -199,6 +220,24 @@ export component TimelinePane inherits Rectangle {
                 overflow: elide;
             }
         }
+        if clip.selected && clip.width > 12px: Rectangle {
+            x: 0px;
+            y: 4px;
+            width: 4px;
+            height: parent.height - 8px;
+            border-radius: 2px;
+            background: Theme.text-primary;
+            opacity: 0.85;
+        }
+        if clip.selected && clip.width > 12px: Rectangle {
+            x: parent.width - 4px;
+            y: 4px;
+            width: 4px;
+            height: parent.height - 8px;
+            border-radius: 2px;
+            background: Theme.text-primary;
+            opacity: 0.85;
+        }
         if clip.proxy-badge != "": Rectangle {
             x: parent.width - self.width - 4px;
             y: 3px;
@@ -214,15 +253,6 @@ export component TimelinePane inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-    }
-
-    // Keyframe markers (diamonds at clip bottom)
-    for marker in root.keyframe-markers: Text {
-        x: marker.x - 5px;
-        y: marker.y;
-        text: "◆";
-        color: Theme.accent-warn;
-        font-size: 10px;
     }
 
     // Playhead
@@ -263,6 +293,43 @@ export component TimelinePane inherits Rectangle {
         opacity: 0.7;
     }
 
+    // Opaque left track-header gutter (140px): keeps zoomed/scrolled
+    // clips, thumbs, waveforms, labels, and playhead strictly clipped
+    // to the track lane so they never cover the track header or icons.
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 140px;
+        height: parent.height;
+        background: Theme.bg-pane;
+    }
+    Rectangle {
+        x: 0px;
+        y: 22px;
+        width: 140px;
+        height: 1px;
+        background: Theme.border;
+        opacity: 0.55;
+    }
+    Rectangle {
+        x: 140px;
+        y: 0px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border;
+        opacity: 0.7;
+    }
+    for track in root.tracks: Text {
+        x: 6px;
+        y: track.y + 14px;
+        width: 40px;
+        text: track.label;
+        color: track.is-target ? Theme.accent-light : Theme.text-track;
+        font-size: Theme.font-small;
+        font-weight: track.is-target ? 700 : 400;
+        overflow: elide;
+    }
+
     // Scrub / select / drag surface (on top, transparent).
     // The bottom 12px is the scrollbar strip when shown;
     // Rust decides from y whether a press grabs the
@@ -274,7 +341,14 @@ export component TimelinePane inherits Rectangle {
             ? ew-resize
             : root.timeline-cursor == 2 ? grabbing : default;
         pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && self.mouse-x > 140px) {
+                root.timeline-pointer-down(
+                    self.mouse-x, self.mouse-y, event.modifiers.alt);
+                root.ctx-x = min(max(148px, self.mouse-x), max(148px, root.width - 140px));
+                root.ctx-y = min(max(24px, self.mouse-y), max(24px, root.height - 132px));
+                root.ctx-visible = true;
+            } else if (event.kind == PointerEventKind.down) {
+                root.ctx-visible = false;
                 root.timeline-pointer-down(
                     self.mouse-x, self.mouse-y, event.modifiers.alt);
             } else if (event.kind == PointerEventKind.up) {
@@ -294,6 +368,116 @@ export component TimelinePane inherits Rectangle {
                 event.delta-x, event.delta-y,
                 event.modifiers.shift, root.width);
             return accept;
+        }
+    }
+
+    // Clickable & horizontally draggable keyframe diamonds
+    // (above the scrub surface; clipped out of the 140px gutter).
+    for marker in root.keyframe-markers: Rectangle {
+        property <length> drag-dx: 0px;
+        visible: marker.x >= 146px;
+        x: marker.x - 9px + self.drag-dx;
+        y: marker.y - 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: Theme.radius-s;
+        background: marker.selected ? Theme.bg-hover-strong
+            : kf-touch.has-hover ? Theme.bg-hover : Theme.badge-bg;
+        border-width: marker.selected ? 1px : 0px;
+        border-color: Theme.accent-warn;
+        Image {
+            x: marker.selected ? 2px : 3px;
+            y: marker.selected ? 2px : 3px;
+            width: marker.selected ? 14px : 12px;
+            height: marker.selected ? 14px : 12px;
+            source: @image-url("../icons/diamond.svg");
+            colorize: marker.selected ? Theme.text-primary : Theme.accent-warn;
+        }
+        kf-touch := TouchArea {
+            property <length> start-abs-x;
+            property <bool> dragged;
+            mouse-cursor: self.pressed ? ew-resize : pointer;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    self.start-abs-x = self.absolute-position.x + self.mouse-x;
+                    self.dragged = false;
+                    parent.drag-dx = 0px;
+                    root.ctx-visible = false;
+                } else if (event.kind == PointerEventKind.up) {
+                    if (self.dragged && abs(parent.drag-dx) > 2px) {
+                        root.move-keyframe(marker.clip-id, marker.fraction, parent.drag-dx);
+                    }
+                    parent.drag-dx = 0px;
+                    self.dragged = false;
+                } else if (event.kind == PointerEventKind.cancel) {
+                    parent.drag-dx = 0px;
+                    self.dragged = false;
+                }
+            }
+            moved => {
+                self.dragged = true;
+                parent.drag-dx = (self.absolute-position.x + self.mouse-x) - self.start-abs-x;
+            }
+            clicked => {
+                if (!self.dragged) {
+                    root.select-keyframe(marker.clip-id, marker.fraction);
+                }
+            }
+        }
+    }
+
+    // Unified right-click clip context menu.
+    if root.ctx-visible: Rectangle {
+        x: root.ctx-x;
+        y: root.ctx-y;
+        width: 132px;
+        background: Theme.bg-panel;
+        border-radius: Theme.radius-m;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+            for item in [
+                { label: root.t-split, icon: @image-url("../icons/scissors.svg"), id: 0 },
+                { label: root.t-speed, icon: @image-url("../icons/gauge.svg"), id: 1 },
+                { label: root.t-keyframes, icon: @image-url("../icons/diamond.svg"), id: 2 },
+                { label: root.t-delete, icon: @image-url("../icons/trash.svg"), id: 3 },
+            ]: Rectangle {
+                height: 26px;
+                border-radius: Theme.radius-s;
+                background: ctx-item-touch.has-hover ? Theme.bg-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: item.icon;
+                            width: 13px;
+                            height: 13px;
+                            colorize: item.id == 3 ? Theme.error : Theme.text-secondary;
+                        }
+                    }
+                    Text {
+                        text: item.label;
+                        color: item.id == 3 ? Theme.error : Theme.text-primary;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                }
+                ctx-item-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.ctx-visible = false;
+                        if (item.id == 0) { root.split-clip(); }
+                        else if (item.id == 1) { root.select-section(1); }
+                        else if (item.id == 2) { root.add-keyframe-at-playhead(); }
+                        else if (item.id == 3) { root.delete-clip(); }
+                    }
+                }
+            }
         }
     }
 

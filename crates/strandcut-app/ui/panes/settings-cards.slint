@@ -1,0 +1,291 @@
+// Reusable sub-components extracted from settings-page.slint:
+// CategoryRow, ShortcutRow, ModelCardContent, and ModelCard.
+import { Theme } from "../theme.slint";
+import { IconButton } from "../components/widgets.slint";
+import { ModelCardView, ShortcutRowView } from "../types.slint";
+
+export component CategoryRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: 38px;
+    border-radius: Theme.radius-m;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.accent-light;
+    background: root.selected ? Theme.bg-hover-strong
+        : touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: Theme.space-m;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: Theme.icon-m;
+                height: Theme.icon-m;
+                colorize: root.selected ? Theme.text-primary : Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text-primary : Theme.text-secondary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component ShortcutRow inherits HorizontalLayout {
+    in property <ShortcutRowView> row-data;
+    in property <string> t-unbind;
+    in property <string> t-capturing;
+    callback begin-capture();
+    callback unbind();
+    spacing: 8px;
+    height: 30px;
+    Text {
+        text: root.row-data.category;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        width: 74px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.row-data.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        width: 150px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        border-width: 1px;
+        border-color: root.row-data.capturing ? Theme.primary : Theme.border;
+        background: root.row-data.capturing ? Theme.bg-hover-strong
+            : key-touch.pressed ? Theme.bg-pressed
+            : key-touch.has-hover ? Theme.bg-hover : Theme.bg-button;
+        accessible-role: button;
+        accessible-label: root.row-data.label;
+        Text {
+            text: root.row-data.capturing ? root.t-capturing : root.row-data.keys;
+            color: root.row-data.overridden ? Theme.accent-light : Theme.text-primary;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        key-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.begin-capture(); }
+        }
+    }
+    Rectangle {
+        width: 52px;
+        height: 26px;
+        border-radius: Theme.radius-s;
+        background: unbind-touch.pressed ? Theme.bg-pressed
+            : unbind-touch.has-hover ? Theme.bg-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.t-unbind;
+        Text {
+            text: root.t-unbind;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        unbind-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.unbind(); }
+        }
+    }
+}
+
+export component ModelCardContent inherits HorizontalLayout {
+    in property <ModelCardView> card;
+    in property <bool> busy;
+    in property <bool> any-busy;
+    in property <bool> selectable;
+    in property <string> t-download;
+    in property <string> t-downloading;
+    in property <string> t-delete-model;
+    in property <string> t-model-ready;
+    in property <string> t-model-missing;
+    in property <string> t-model-corrupt;
+    in property <string> t-model-in-use;
+    in property <string> t-model-speed;
+    callback download();
+    callback delete-model();
+    callback cancel-download();
+    padding-left: root.selectable ? 48px : 14px;
+    padding-right: 14px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 3px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.card.name;
+                color: Theme.text-primary;
+                font-size: Theme.font-title;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.card.selected && root.card.state == 1: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px;
+                    width: badge-text.preferred-width + 16px;
+                    border-radius: 10px;
+                    background: Theme.primary;
+                    badge-text := Text {
+                        text: root.t-model-in-use;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-small;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        Text {
+            text: root.card.description;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: root.card.size-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.card.state == 1 ? root.t-model-ready
+                    : root.card.state == 2 ? root.t-model-corrupt
+                    : root.t-model-missing;
+                color: root.card.state == 2 ? Theme.error
+                    : root.card.state == 1 ? Theme.meter-ok
+                    : Theme.text-dim;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            if root.card.speed-tier > 0: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.t-model-speed;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+                for segment[index] in [0, 1, 2, 3]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 5px;
+                        border-radius: 2px;
+                        background: index < root.card.speed-tier
+                            ? Theme.primary : Theme.bg-hover-strong;
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.busy: IconButton {
+            icon: @image-url("../icons/x.svg");
+            label: root.t-downloading;
+            clicked => { root.cancel-download(); }
+        }
+        if !root.busy && root.card.state != 1: IconButton {
+            icon: @image-url("../icons/download.svg");
+            label: root.t-download;
+            primary: true;
+            enabled: !root.any-busy;
+            clicked => { root.download(); }
+        }
+        if !root.busy && root.card.state != 0: IconButton {
+            icon: @image-url("../icons/trash.svg");
+            label: root.t-delete-model;
+            enabled: !root.any-busy;
+            clicked => { root.delete-model(); }
+        }
+    }
+}
+
+export component ModelCard inherits Rectangle {
+    in property <ModelCardView> card;
+    in property <bool> busy;
+    in property <bool> any-busy;
+    in property <string> t-download;
+    in property <string> t-downloading;
+    in property <string> t-delete-model;
+    in property <string> t-model-ready;
+    in property <string> t-model-missing;
+    in property <string> t-model-corrupt;
+    in property <string> t-model-in-use;
+    in property <string> t-model-speed;
+    callback download();
+    callback delete-model();
+    callback cancel-download();
+    height: 88px;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.bg-panel;
+    ModelCardContent {
+        width: 100%;
+        height: 100%;
+        card: root.card;
+        busy: root.busy;
+        any-busy: root.any-busy;
+        selectable: false;
+        t-download: root.t-download;
+        t-downloading: root.t-downloading;
+        t-delete-model: root.t-delete-model;
+        t-model-ready: root.t-model-ready;
+        t-model-missing: root.t-model-missing;
+        t-model-corrupt: root.t-model-corrupt;
+        t-model-in-use: root.t-model-in-use;
+        t-model-speed: root.t-model-speed;
+        download => { root.download(); }
+        delete-model => { root.delete-model(); }
+        cancel-download => { root.cancel-download(); }
+    }
+}

@@ -12,10 +12,17 @@ Windows 打包层与已知未做项。
 全部 85 条注册表命令，含 2026-12-29 音频分离 ai.separate_clip）；MCP 工具已增至 36 个。下表为
 2026-12-28 审计原文，状态以各行更新为准。
 
+> 2027-01-02 复核：tooltip 已改用 Slint 1.19 内置 `Tooltip` 元素
+> （早期 `PopupWindow` 实现已移除，不再有吞点击问题）；
+> `cargo test --workspace` 已恢复全绿（修复若干陈旧测试）；
+> Windows 打包/安装器/签名等条目仍为待处理事项，未验证项保留。
+> 组件与文档现状见 [ui-layout.md](ui-layout.md)、
+> [component-engineering.md](component-engineering.md)。
+
 | 项 | 现状 | 根因 | 修法 | 优先级 |
 |---|---|---|---|---|
 | GUI 终端窗口 | 已修待复测 | exe 为 console 子系统 | `windows_subsystem="windows"`（release） | P0 |
-| 播放暂停首击无效 | 已修待复测 | tooltip PopupWindow 默认 close-on-click 吞点击 | `close-policy: no-auto-close` + 手动关 | P0 |
+| 播放暂停首击无效 | 已改用内置 Tooltip（历史根因：自绘 PopupWindow 吞点击） | — | `PopupWindow` 已移除；内置 `Tooltip` 指针输入透传 | P0 关闭 |
 | exe 图标 | 已修待复测 | 未嵌入 .ico | winresource + packaging/windows/strandcut.ico | P1 |
 | 滑杆默认值可读性 | 已修 | 缩放 1.0 在 0.1–3 位于 31% 易误读；无数值 | 加 value-label；滑杆双向绑定 | P1 |
 | AI 六项入口 | 齐全 | — | 自动字幕/TTS/降噪/抠图/超分/防抖入口均在素材库；引擎 beside-exe 发现（whisper-cli.exe、sherpa-*.exe、onnxruntime.dll 均打包）；模型需用户下载确认 | — |

@@ -224,6 +224,8 @@ jobs:
           sudo locale-gen zh_CN.UTF-8 en_US.UTF-8
       - name: Build GUI
         run: cargo build -p strandcut-app
+      - name: Check component gallery (dev-only feature ui-gallery)
+        run: cargo check -p strandcut-app --features ui-gallery --bin strandcut-ui-gallery
       - name: Visual regression (zh + en, Xvfb)
         shell: bash
         run: |
@@ -235,6 +237,31 @@ jobs:
         with:
           name: visual-shots
           path: /tmp/strandcut-visual/*.png
+
+  # Gallery pixel baseline (component engineering 2.0): renders the
+  # deterministic gallery state board offscreen with Slint's software
+  # renderer + vendored Bitstream Vera font (rest / hover / pressed /
+  # focus) and compares against docs/gallery-baseline/*.png.b64.
+  gallery:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev
+      - name: Gallery build + pixel baseline
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build -p strandcut-app --features ui-gallery --bin strandcut-ui-gallery
+          bash scripts/gallery-regression.sh 2>&1 | tee gallery.log || { tail -40 gallery.log | sed 's/%/%25/g' | paste -sd'|' - | xargs -I{} echo "::error title=gallery regression::{}"; exit 1; }
 
   # Performance budgets (docs/performance.md): manual/scheduled
   # only — shared runners are too noisy for a PR gate until a
