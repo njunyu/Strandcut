@@ -1,0 +1,92 @@
+strandcut-mcp::ai::fn pub fn ai_auto_captions(
+strandcut-mcp::ai::fn pub fn ai_denoise_clip(
+strandcut-mcp::ai::fn pub fn ai_models_status() -> ToolResult {
+strandcut-mcp::ai::fn pub fn ai_remove_background(
+strandcut-mcp::ai::fn pub fn ai_separate_clip(
+strandcut-mcp::ai::fn pub fn ai_stabilize_clip(
+strandcut-mcp::ai::fn pub fn ai_tts_voiceover(
+strandcut-mcp::ai::fn pub fn ai_upscale_clip(
+strandcut-mcp::const LEGACY_PROTOCOL_VERSIONS
+strandcut-mcp::const MODERN_PROTOCOL_VERSION
+strandcut-mcp::fn pub fn handle_line(
+strandcut-mcp::fn pub fn new() -> Self {
+strandcut-mcp::fn pub fn serve_stdio(initial_project: Option<&Path>) -> Result<(), String> {
+strandcut-mcp::fn pub fn state_mut(&mut self) -> &mut McpState {
+strandcut-mcp::http::const DEFAULT_PORT
+strandcut-mcp::http::fn pub fn connection_count(&self) -> usize {
+strandcut-mcp::http::fn pub fn generate_token() -> Result<String, String> {
+strandcut-mcp::http::fn pub fn port(&self) -> u16 {
+strandcut-mcp::http::fn pub fn set_token(&self, token: String) {
+strandcut-mcp::http::fn pub fn shutdown_listener(&mut self) {
+strandcut-mcp::http::fn pub fn start(port: u16, token: String) -> Result<HttpServer, String> {
+strandcut-mcp::http::fn pub fn stop(mut self) {
+strandcut-mcp::http::fn pub fn token_matches(provided: &str, expected: &str) -> bool {
+strandcut-mcp::http::struct HttpServer
+strandcut-mcp::mod http
+strandcut-mcp::state::clips::fn pub fn clip_delete(&mut self, clip_id: ClipId, ripple: bool) -> ToolResult {
+strandcut-mcp::state::clips::fn pub fn clip_json_by_id(&self, clip_id: ClipId) -> ToolResult {
+strandcut-mcp::state::clips::fn pub fn clip_move(
+strandcut-mcp::state::clips::fn pub fn clip_set_opacity(&mut self, clip_id: ClipId, opacity: f64) -> ToolResult {
+strandcut-mcp::state::clips::fn pub fn clip_set_speed(&mut self, clip_id: ClipId, speed: f64) -> ToolResult {
+strandcut-mcp::state::clips::fn pub fn clip_split(&mut self, clip_id: ClipId, at_secs: f64) -> ToolResult {
+strandcut-mcp::state::clips::fn pub fn clip_trim(
+strandcut-mcp::state::clips::fn pub fn timeline_snapshot_json(&self) -> ToolResult {
+strandcut-mcp::state::const ACCOMPANIMENT_TRACK_NAME
+strandcut-mcp::state::const IMAGE_CLIP_DURATION_SECS
+strandcut-mcp::state::const SUBTITLE_CLIP_DURATION_SECS
+strandcut-mcp::state::const SUBTITLE_TRACK_NAME
+strandcut-mcp::state::const TITLE_CLIP_DURATION_SECS
+strandcut-mcp::state::const TITLE_TRACK_NAME
+strandcut-mcp::state::const VOCALS_TRACK_NAME
+strandcut-mcp::state::const VOICEOVER_TRACK_NAME
+strandcut-mcp::state::fn pub fn clip_display_name(path: &Path) -> String {
+strandcut-mcp::state::fn pub fn clip_json(clip: &Clip, track_id: TrackId) -> Value {
+strandcut-mcp::state::fn pub fn clip_kind_str(kind: ClipKind) -> &'static str {
+strandcut-mcp::state::fn pub fn export_preferences_json(prefs: &ExportPreferences) -> Value {
+strandcut-mcp::state::fn pub fn generated_file(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+strandcut-mcp::state::fn pub fn kind_str(kind: MediaKind) -> &'static str {
+strandcut-mcp::state::fn pub fn marker_json(marker: &Marker) -> Value {
+strandcut-mcp::state::fn pub fn merge_text_style(current: &TextStyle, patch: &Value) -> Result<TextStyle, String> {
+strandcut-mcp::state::fn pub fn resolve_media_path(media_base: &Path, stored: &str) -> PathBuf {
+strandcut-mcp::state::fn pub fn same_file(a: &Path, b: &Path) -> bool {
+strandcut-mcp::state::fn pub fn stored_media_path(project_path: Option<&Path>, media_path: &Path) -> String {
+strandcut-mcp::state::markers::fn pub fn marker_add(
+strandcut-mcp::state::markers::fn pub fn marker_delete(&mut self, marker_id: MarkerId) -> ToolResult {
+strandcut-mcp::state::markers::fn pub fn marker_list_json(&self) -> ToolResult {
+strandcut-mcp::state::markers::fn pub fn marker_update(
+strandcut-mcp::state::media::fn pub fn add_media_clip(
+strandcut-mcp::state::media::fn pub fn media_import(&mut self, path: &Path, append: bool) -> ToolResult {
+strandcut-mcp::state::media::fn pub fn media_list_json(&self) -> ToolResult {
+strandcut-mcp::state::media::fn pub fn track_add(&mut self, name: &str, index: Option<usize>) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn canvas_set(&mut self, width: u32, height: u32, fps: f64) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn generated_media_dir(&self) -> PathBuf {
+strandcut-mcp::state::project::fn pub fn has_project(&self) -> bool {
+strandcut-mcp::state::project::fn pub fn info_json(&self) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn is_dirty(&self) -> bool {
+strandcut-mcp::state::project::fn pub fn media_base(&self) -> PathBuf {
+strandcut-mcp::state::project::fn pub fn new() -> Self {
+strandcut-mcp::state::project::fn pub fn open_initial(path: &Path) -> Result<Self, String> {
+strandcut-mcp::state::project::fn pub fn project(&self) -> Result<&Project, String> {
+strandcut-mcp::state::project::fn pub fn project_new(&mut self, name: &str, discard_changes: bool) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn project_open(&mut self, path: &Path, discard_changes: bool) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn project_path(&self) -> Option<&Path> {
+strandcut-mcp::state::project::fn pub fn project_save(&mut self, path: Option<&Path>, overwrite: bool) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn redo(&mut self) -> ToolResult {
+strandcut-mcp::state::project::fn pub fn timeline_id(&self) -> Result<TimelineId, String> {
+strandcut-mcp::state::project::fn pub fn undo(&mut self) -> ToolResult {
+strandcut-mcp::state::struct McpState
+strandcut-mcp::state::text::fn pub fn subtitle_add(&mut self, text: &str, start_secs: f64, duration_secs: f64) -> ToolResult {
+strandcut-mcp::state::text::fn pub fn subtitle_cues(&self) -> Result<Vec<SubtitleCue>, String> {
+strandcut-mcp::state::text::fn pub fn subtitles_export(
+strandcut-mcp::state::text::fn pub fn subtitles_import_cues(&mut self, cues: &[SubtitleCue]) -> ToolResult {
+strandcut-mcp::state::text::fn pub fn subtitles_import_file(&mut self, path: &Path) -> ToolResult {
+strandcut-mcp::state::text::fn pub fn text_update(
+strandcut-mcp::state::text::fn pub fn title_add(
+strandcut-mcp::state::type ToolResult
+strandcut-mcp::struct NullProgress
+strandcut-mcp::struct Server
+strandcut-mcp::tools::enum CallError
+strandcut-mcp::tools::fn pub fn call_tool(
+strandcut-mcp::tools::fn pub fn tool_definitions() -> Vec<Value> {
+strandcut-mcp::tools::fn pub fn tool_names() -> Vec<&'static str> {
+strandcut-mcp::trait Progress

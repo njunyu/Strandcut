@@ -1,0 +1,134 @@
+strandcut-ai::captions::const MAX_CUE_SECS
+strandcut-ai::captions::const MAX_CUE_WIDTH
+strandcut-ai::captions::const MIN_CUE_SECS
+strandcut-ai::captions::const WHISPER_CLI_MISSING
+strandcut-ai::captions::enum CaptionLanguage
+strandcut-ai::captions::enum CaptionScope
+strandcut-ai::captions::fn pub fn code(&self) -> &'static str {
+strandcut-ai::captions::fn pub fn extract_wav(plan: &AudioPlan, output: &Path, cancel: &AtomicBool) -> Result<(), String> {
+strandcut-ai::captions::fn pub fn ffmpeg_binary() -> PathBuf {
+strandcut-ai::captions::fn pub fn find_whisper_cli() -> Option<PathBuf> {
+strandcut-ai::captions::fn pub fn generate_captions(
+strandcut-ai::captions::fn pub fn parse(text: &str) -> Option<CaptionLanguage> {
+strandcut-ai::captions::fn pub fn parse_whisper_progress(line: &str) -> Option<u8> {
+strandcut-ai::captions::fn pub fn plan_audio(
+strandcut-ai::captions::fn pub fn segment_cues(cues: &[SubtitleCue]) -> Vec<SubtitleCue> {
+strandcut-ai::captions::fn pub fn transcribe_wav(
+strandcut-ai::captions::fn pub fn wav_duration_secs(path: &Path) -> Option<f64> {
+strandcut-ai::captions::struct AudioPlan
+strandcut-ai::captions::struct CaptionRequest
+strandcut-ai::catalog::const AI_MODELS
+strandcut-ai::catalog::const DEFAULT_MODEL_ID
+strandcut-ai::catalog::const SPEECH_MODELS
+strandcut-ai::catalog::fn pub fn ai_model(id: &str) -> Option<&'static AiModel> {
+strandcut-ai::catalog::fn pub fn size_label(&self) -> String {
+strandcut-ai::catalog::fn pub fn speech_model(id: &str) -> Option<&'static SpeechModel> {
+strandcut-ai::catalog::fn pub fn total_size(&self) -> u64 {
+strandcut-ai::catalog::fn pub fn url_is_official(&self) -> bool {
+strandcut-ai::catalog::struct AiModel
+strandcut-ai::catalog::struct ModelFile
+strandcut-ai::catalog::struct SpeechModel
+strandcut-ai::denoise::const DENOISE_MODEL_ID
+strandcut-ai::denoise::const DENOISE_SAMPLE_RATE
+strandcut-ai::denoise::fn pub fn attenuation_limit_db_for_strength(strength: f64) -> f64 {
+strandcut-ai::denoise::fn pub fn denoise_wav(
+strandcut-ai::engines::const ONNXRUNTIME_MISSING
+strandcut-ai::engines::const SHERPA_MISSING
+strandcut-ai::engines::fn pub fn find_onnxruntime() -> Option<PathBuf> {
+strandcut-ai::engines::fn pub fn find_sherpa_binary(name: &str) -> Option<PathBuf> {
+strandcut-ai::matte::const MATTE_MAX_LONG_SIDE
+strandcut-ai::matte::const MATTE_MODEL_ID
+strandcut-ai::matte::enum MatteQuality
+strandcut-ai::matte::fn pub fn apply_alpha(rgba: &mut [u8], alpha: &[u8]) {
+strandcut-ai::matte::fn pub fn ffprobe_binary() -> PathBuf {
+strandcut-ai::matte::fn pub fn load(models_dir: &Path) -> Result<Self, String> {
+strandcut-ai::matte::fn pub fn matte_alpha(
+strandcut-ai::matte::fn pub fn matte_image_file(
+strandcut-ai::matte::fn pub fn matte_video_segment(
+strandcut-ai::matte::fn pub fn parse(text: &str) -> Option<MatteQuality> {
+strandcut-ai::matte::fn pub fn resize_plane_bilinear(
+strandcut-ai::matte::fn pub fn short_side(&self) -> u32 {
+strandcut-ai::matte::struct MatteEngine
+strandcut-ai::matte::struct MatteVideoInfo
+strandcut-ai::mod captions
+strandcut-ai::mod catalog
+strandcut-ai::mod denoise
+strandcut-ai::mod engines
+strandcut-ai::mod matte
+strandcut-ai::mod models
+strandcut-ai::mod net
+strandcut-ai::mod separate
+strandcut-ai::mod stabilize
+strandcut-ai::mod tts
+strandcut-ai::mod upscale
+strandcut-ai::models::enum DownloadPhase
+strandcut-ai::models::enum ModelStatus
+strandcut-ai::models::fn pub fn ai_model_file_path(dir: &Path, model: &AiModel, file_name: &str) -> PathBuf {
+strandcut-ai::models::fn pub fn ai_model_status(dir: &Path, model: &AiModel) -> ModelStatus {
+strandcut-ai::models::fn pub fn delete_ai_model(dir: &Path, model: &AiModel) -> Result<(), String> {
+strandcut-ai::models::fn pub fn delete_model(dir: &Path, model: &SpeechModel) -> Result<(), String> {
+strandcut-ai::models::fn pub fn download_ai_model(
+strandcut-ai::models::fn pub fn download_model(
+strandcut-ai::models::fn pub fn model_path(dir: &Path, model: &SpeechModel) -> PathBuf {
+strandcut-ai::models::fn pub fn model_status(dir: &Path, model: &SpeechModel) -> ModelStatus {
+strandcut-ai::models::fn pub fn models_dir() -> Option<PathBuf> {
+strandcut-ai::models::fn pub fn models_dir_from(
+strandcut-ai::models::fn pub fn user_data_dir_from(
+strandcut-ai::models::fn pub fn verify_model_file(path: &Path) -> Result<String, String> {
+strandcut-ai::net::const LATEST_RELEASE_API
+strandcut-ai::net::fn pub fn fetch_latest_release() -> Result<LatestRelease, String> {
+strandcut-ai::net::struct LatestRelease
+strandcut-ai::separate::const SEPARATION_BINARY
+strandcut-ai::separate::const SEPARATION_SAMPLE_RATE
+strandcut-ai::separate::enum SeparationTier
+strandcut-ai::separate::fn pub fn chunk_secs(self) -> f64 {
+strandcut-ai::separate::fn pub fn id(self) -> &'static str {
+strandcut-ai::separate::fn pub fn model_id(self) -> &'static str {
+strandcut-ai::separate::fn pub fn parse(id: &str) -> Option<SeparationTier> {
+strandcut-ai::separate::fn pub fn separate_wav(
+strandcut-ai::sha256::fn pub fn finalize_hex(mut self) -> String {
+strandcut-ai::sha256::fn pub fn new() -> Self {
+strandcut-ai::sha256::fn pub fn sha256_hex(data: &[u8]) -> String {
+strandcut-ai::sha256::fn pub fn update(&mut self, mut data: &[u8]) {
+strandcut-ai::sha256::struct Sha256
+strandcut-ai::stabilize::const VIDSTAB_MISSING
+strandcut-ai::stabilize::enum StabilizeMode
+strandcut-ai::stabilize::fn pub fn parse(text: &str) -> Option<StabilizeMode> {
+strandcut-ai::stabilize::fn pub fn smoothing_for_strength(strength: f64) -> u32 {
+strandcut-ai::stabilize::fn pub fn stabilize_video_segment(
+strandcut-ai::stabilize::fn pub fn vidstab_available() -> bool {
+strandcut-ai::stabilize::struct StabilizeInfo
+strandcut-ai::stabilize::struct StabilizeParams
+strandcut-ai::test_support::fn pub fn ffmpeg_available() -> bool {
+strandcut-ai::test_support::fn pub fn make_mp4(
+strandcut-ai::test_support::fn pub fn make_png(dir: &Path, name: &str, width: u32, height: u32) -> PathBuf {
+strandcut-ai::test_support::fn pub fn make_wav(dir: &Path, name: &str, sample_rate: u32, duration_secs: f64) -> PathBuf {
+strandcut-ai::test_support::fn pub fn place_ready_ai_model(dir: &Path, model: &crate::catalog::AiModel) {
+strandcut-ai::test_support::fn pub fn sparse_file(path: &Path, size: u64) {
+strandcut-ai::test_support::fn pub fn temp_dir(tag: &str) -> PathBuf {
+strandcut-ai::test_support::fn pub fn wav_bytes(sample_rate: u32, channels: u16, bits: u16, data_len: usize) -> Vec<u8> {
+strandcut-ai::test_support::fn pub fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+strandcut-ai::tts::const TTS_MAX_SID
+strandcut-ai::tts::const TTS_MODEL_ID
+strandcut-ai::tts::const TTS_VOICES
+strandcut-ai::tts::fn pub fn parse_tts_progress(line: &str) -> Option<f64> {
+strandcut-ai::tts::fn pub fn synthesize_tts(
+strandcut-ai::tts::fn pub fn wav_info(path: &Path) -> Result<WavInfo, String> {
+strandcut-ai::tts::fn pub fn wav_info_from_bytes(bytes: &[u8]) -> Option<WavInfo> {
+strandcut-ai::tts::struct TtsVoice
+strandcut-ai::tts::struct WavInfo
+strandcut-ai::upscale::const UPSCALE_MAX_IMAGE_LONG_SIDE
+strandcut-ai::upscale::const UPSCALE_MAX_VIDEO_LONG_SIDE
+strandcut-ai::upscale::const UPSCALE_MODEL_ID
+strandcut-ai::upscale::const UPSCALE_NATIVE_SCALE
+strandcut-ai::upscale::enum UpscaleScale
+strandcut-ai::upscale::fn pub fn factor(&self) -> u32 {
+strandcut-ai::upscale::fn pub fn load(models_dir: &Path) -> Result<Self, String> {
+strandcut-ai::upscale::fn pub fn parse(text: &str) -> Option<UpscaleScale> {
+strandcut-ai::upscale::fn pub fn psnr_db(a: &[u8], b: &[u8], channels: usize) -> f64 {
+strandcut-ai::upscale::fn pub fn tile_cores(width: u32, height: u32) -> Vec<(u32, u32, u32, u32)> {
+strandcut-ai::upscale::fn pub fn upscale_image_file(
+strandcut-ai::upscale::fn pub fn upscale_rgba(
+strandcut-ai::upscale::fn pub fn upscale_video_segment(
+strandcut-ai::upscale::struct UpscaleEngine
+strandcut-ai::upscale::struct UpscaleVideoInfo

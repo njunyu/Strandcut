@@ -1,0 +1,24 @@
+strandcut-export::enum ExportError
+strandcut-export::fn pub fn atempo_chain(speed: f64) -> String {
+strandcut-export::fn pub fn build_ffmpeg_args(
+strandcut-export::fn pub fn build_ffmpeg_args_full(
+strandcut-export::fn pub fn build_ffmpeg_args_with_titles(
+strandcut-export::fn pub fn discover_font(settings: &ExportSettings) -> Result<PathBuf> {
+strandcut-export::fn pub fn drawtext_filter(title: &ExportTitle, font_path: &Path) -> String {
+strandcut-export::fn pub fn escape_filter_path(path: &Path) -> String {
+strandcut-export::fn pub fn flatten_burn_text(
+strandcut-export::fn pub fn flatten_subtitle_cues(
+strandcut-export::fn pub fn flatten_timeline(project: &Project, timeline_id: TimelineId) -> Result<Vec<ExportSegment>> {
+strandcut-export::fn pub fn flatten_titles(
+strandcut-export::fn pub fn font_candidates() -> Vec<PathBuf> {
+strandcut-export::fn pub fn from_preferences(prefs: &ExportPreferences, canvas: (u32, u32, f64)) -> Self {
+strandcut-export::fn pub fn has_subtitles(project: &Project, timeline_id: TimelineId) -> bool {
+strandcut-export::fn pub fn mapped_crf(settings: &ExportSettings) -> u8 {
+strandcut-export::fn pub fn run_export(
+strandcut-export::libav_export::fn pub fn run_export_libav(
+strandcut-export::mod libav_export
+strandcut-export::struct ExportSegment
+strandcut-export::struct ExportSettings
+strandcut-export::struct ExportTitle
+strandcut-export::type Result
+strandcut-export::type VideoEncoder

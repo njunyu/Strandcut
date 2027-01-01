@@ -1,0 +1,2 @@
+strandcut-cli::fn pub fn main_entry() -> ExitCode {
+strandcut-cli::fn pub fn run(args: &[String]) -> Result<(), String> {

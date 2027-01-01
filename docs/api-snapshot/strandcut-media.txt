@@ -1,0 +1,198 @@
+strandcut-media::compose::fn pub fn apply_effects<'a>(
+strandcut-media::compose::fn pub fn composite(canvas_w: u32, canvas_h: u32, layers: &[Layer<'_>]) -> RgbaFrame {
+strandcut-media::compose::fn pub fn fit_rect(src_w: u32, src_h: u32, canvas_w: u32, canvas_h: u32) -> FitRect {
+strandcut-media::compose::fn pub fn load_cube_lut(path: &Path) -> Result<Arc<CubeLut>, String> {
+strandcut-media::compose::fn pub fn mix_into(dst: &mut [f32], src: &[f32], offset: usize) {
+strandcut-media::compose::fn pub fn mix_into_with_gain(
+strandcut-media::compose::fn pub fn mix_into_with_stereo_gain(
+strandcut-media::compose::fn pub fn new(frame: &'a RgbaFrame, opacity: f64) -> Self {
+strandcut-media::compose::fn pub fn pan_gains(pan: f64) -> (f64, f64) {
+strandcut-media::compose::fn pub fn preview_canvas_dimensions(canvas_w: u32, canvas_h: u32) -> (u32, u32) {
+strandcut-media::compose::fn pub fn soft_clip(sample: f32) -> f32 {
+strandcut-media::compose::fn pub fn soft_clip_in_place(samples: &mut [f32]) {
+strandcut-media::compose::struct FitRect
+strandcut-media::compose::struct Layer
+strandcut-media::decode::const PREVIEW_MAX_WIDTH
+strandcut-media::decode::fn pub fn duration_secs(&self) -> Option<f64> {
+strandcut-media::decode::fn pub fn duration_secs(&self) -> f64 {
+strandcut-media::decode::fn pub fn frame_at(&mut self, secs: f64) -> Result<Option<RgbaFrame>, String> {
+strandcut-media::decode::fn pub fn has_audio(&self) -> bool {
+strandcut-media::decode::fn pub fn has_video(&self) -> bool {
+strandcut-media::decode::fn pub fn is_drained(&self) -> bool {
+strandcut-media::decode::fn pub fn next_audio_chunk(&mut self) -> Result<Option<AudioChunk>, String> {
+strandcut-media::decode::fn pub fn next_video_frame(&mut self) -> Result<Option<RgbaFrame>, String> {
+strandcut-media::decode::fn pub fn open(path: &Path) -> Result<Self, String> {
+strandcut-media::decode::fn pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+strandcut-media::decode::fn pub fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+strandcut-media::decode::fn pub fn probe_file_libav(path: &Path) -> Result<MediaInfo, ProbeError> {
+strandcut-media::decode::fn pub fn pump_once(&mut self) -> Result<bool, String> {
+strandcut-media::decode::fn pub fn seek_to(&mut self, secs: f64) -> Result<(), String> {
+strandcut-media::decode::fn pub fn set_audio_output(&mut self, sample_rate: u32, channels: u16) {
+strandcut-media::decode::fn pub fn set_video_max_box(&mut self, width: u32, height: u32) {
+strandcut-media::decode::fn pub fn set_want_audio(&mut self, want: bool) {
+strandcut-media::decode::fn pub fn set_want_video(&mut self, want: bool) {
+strandcut-media::decode::fn pub fn take_audio_chunk(&mut self) -> Option<AudioChunk> {
+strandcut-media::decode::fn pub fn take_video_frame(&mut self) -> Option<RgbaFrame> {
+strandcut-media::decode::struct AudioChunk
+strandcut-media::decode::struct LibavDecoder
+strandcut-media::decode::struct RgbaFrame
+strandcut-media::enum ProbeError
+strandcut-media::fn pub fn parse_probe_json(json: &str) -> Result<MediaInfo> {
+strandcut-media::fn pub fn probe_file(path: &Path) -> Result<MediaInfo> {
+strandcut-media::fn pub fn probe_file_ffprobe(path: &Path) -> Result<MediaInfo> {
+strandcut-media::formats::const AUDIO_EXTENSIONS
+strandcut-media::formats::const IMAGE_EXTENSIONS
+strandcut-media::formats::const VIDEO_EXTENSIONS
+strandcut-media::formats::fn pub fn all_media_extensions() -> Vec<&'static str> {
+strandcut-media::formats::fn pub fn is_audio_extension(ext: &str) -> bool {
+strandcut-media::formats::fn pub fn is_image_extension(ext: &str) -> bool {
+strandcut-media::formats::fn pub fn is_video_extension(ext: &str) -> bool {
+strandcut-media::loudness::fn pub fn integrated_lufs(&self) -> Option<f64> {
+strandcut-media::loudness::fn pub fn momentary_lufs(&self) -> Option<f64> {
+strandcut-media::loudness::fn pub fn new(sample_rate: u32) -> Self {
+strandcut-media::loudness::fn pub fn push(&mut self, samples: &[f32], channels: usize) {
+strandcut-media::loudness::fn pub fn readings(&self) -> LoudnessReadings {
+strandcut-media::loudness::fn pub fn sample_rate(&self) -> u32 {
+strandcut-media::loudness::fn pub fn true_peak_dbtp(&self) -> Option<f64> {
+strandcut-media::loudness::struct LoudnessMeter
+strandcut-media::loudness::struct LoudnessReadings
+strandcut-media::mod compose
+strandcut-media::mod decode
+strandcut-media::mod formats
+strandcut-media::mod loudness
+strandcut-media::mod peaks
+strandcut-media::mod proxy
+strandcut-media::mod scheduler
+strandcut-media::mod scopes
+strandcut-media::mod thumbs
+strandcut-media::mod timestretch
+strandcut-media::peaks::const PEAK_BUCKET_SECS
+strandcut-media::peaks::const PEAK_DISK_CACHE_CAP_BYTES
+strandcut-media::peaks::const PEAK_MEMORY_CACHE_BYTES
+strandcut-media::peaks::const PEAK_SAMPLE_RATE
+strandcut-media::peaks::fn pub fn aggregate(&self, source_start_secs: f64, source_end_secs: f64) -> Peak {
+strandcut-media::peaks::fn pub fn amplitude(&self) -> f32 {
+strandcut-media::peaks::fn pub fn build_peak_scan_args(source: &Path) -> Vec<String> {
+strandcut-media::peaks::fn pub fn byte_len(&self) -> u64 {
+strandcut-media::peaks::fn pub fn columns_for_clip(
+strandcut-media::peaks::fn pub fn duration_secs(&self) -> f64 {
+strandcut-media::peaks::fn pub fn finish(mut self) -> PeakData {
+strandcut-media::peaks::fn pub fn from_bytes(bytes: &[u8]) -> Option<PeakData> {
+strandcut-media::peaks::fn pub fn load_cached_peaks(dir: &Path, fingerprint: SourceFingerprint) -> Option<PeakData> {
+strandcut-media::peaks::fn pub fn merge(&mut self, other: Peak) {
+strandcut-media::peaks::fn pub fn new(bucket_secs: f64, sample_rate: u32) -> Self {
+strandcut-media::peaks::fn pub fn peak_cache_file_name(fingerprint: SourceFingerprint) -> String {
+strandcut-media::peaks::fn pub fn peaks_for_source(
+strandcut-media::peaks::fn pub fn push_samples(&mut self, samples: &[f32]) {
+strandcut-media::peaks::fn pub fn save_cached_peaks(
+strandcut-media::peaks::fn pub fn scan_peaks(source: &Path, token: &CancelToken) -> Result<PeakData, String> {
+strandcut-media::peaks::fn pub fn to_bytes(&self) -> Vec<u8> {
+strandcut-media::peaks::fn pub fn user_peak_cache_dir() -> Option<PathBuf> {
+strandcut-media::peaks::struct Peak
+strandcut-media::peaks::struct PeakBuilder
+strandcut-media::peaks::struct PeakData
+strandcut-media::peaks::struct WaveColumn
+strandcut-media::proxy::const DEFAULT_PROXY_CACHE_CAP_BYTES
+strandcut-media::proxy::const PROXY_MIN_LONG_EDGE
+strandcut-media::proxy::const PROXY_THRESHOLD_LONG_EDGE
+strandcut-media::proxy::enum ProxyState
+strandcut-media::proxy::fn pub fn badge(&self) -> Option<&'static str> {
+strandcut-media::proxy::fn pub fn build_proxy_args(source: &Path, width: u32, height: u32, output: &Path) -> Vec<String> {
+strandcut-media::proxy::fn pub fn cache_dir(&self) -> &Path {
+strandcut-media::proxy::fn pub fn cache_size_bytes(&self) -> u64 {
+strandcut-media::proxy::fn pub fn cache_size_bytes(dir: &Path) -> u64 {
+strandcut-media::proxy::fn pub fn cap_bytes(&self) -> u64 {
+strandcut-media::proxy::fn pub fn clear_cache(&self) -> u64 {
+strandcut-media::proxy::fn pub fn effective_path(&self, source: &Path) -> PathBuf {
+strandcut-media::proxy::fn pub fn file_name(&self) -> String {
+strandcut-media::proxy::fn pub fn forget(&self, source: &Path) {
+strandcut-media::proxy::fn pub fn from_parts(canonical_path: &str, size_bytes: u64, mtime_nanos: u64) -> Self {
+strandcut-media::proxy::fn pub fn generate_proxy(source: &Path, width: u32, height: u32, dest: &Path) -> Result<(), String> {
+strandcut-media::proxy::fn pub fn is_enabled(&self) -> bool {
+strandcut-media::proxy::fn pub fn needs_proxy(width: u32, height: u32) -> bool {
+strandcut-media::proxy::fn pub fn new() -> Self {
+strandcut-media::proxy::fn pub fn of_file(path: &Path) -> std::io::Result<Self> {
+strandcut-media::proxy::fn pub fn proxy_cache_dir_from(
+strandcut-media::proxy::fn pub fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
+strandcut-media::proxy::fn pub fn prune_cache(dir: &Path, cap_bytes: u64, keep: &[PathBuf]) -> u64 {
+strandcut-media::proxy::fn pub fn prune_named_cache(
+strandcut-media::proxy::fn pub fn request(&self, source: &Path, width: u32, height: u32) -> ProxyState {
+strandcut-media::proxy::fn pub fn set_enabled(&mut self, enabled: bool) {
+strandcut-media::proxy::fn pub fn states_snapshot(&self) -> Vec<(PathBuf, ProxyState)> {
+strandcut-media::proxy::fn pub fn status_for(&self, source: &Path) -> Option<ProxyState> {
+strandcut-media::proxy::fn pub fn touch_cache_file(path: &Path) {
+strandcut-media::proxy::fn pub fn user_proxy_cache_dir() -> Option<PathBuf> {
+strandcut-media::proxy::fn pub fn wait_for(&self, source: &Path, timeout: Duration) -> Option<ProxyState> {
+strandcut-media::proxy::fn pub fn with_cache_dir(cache_dir: PathBuf, cap_bytes: u64) -> Self {
+strandcut-media::proxy::struct ProxyManager
+strandcut-media::proxy::struct SourceFingerprint
+strandcut-media::scheduler::enum Priority
+strandcut-media::scheduler::enum PushOutcome
+strandcut-media::scheduler::fn pub fn byte_budget(&self) -> u64 {
+strandcut-media::scheduler::fn pub fn bytes(&self) -> u64 {
+strandcut-media::scheduler::fn pub fn cancel(&self) {
+strandcut-media::scheduler::fn pub fn cancel_generation(&mut self, generation: u64) -> usize {
+strandcut-media::scheduler::fn pub fn cancel_where(&mut self, pred: impl Fn(&Scheduled<T>) -> bool) -> Vec<Scheduled<T>> {
+strandcut-media::scheduler::fn pub fn clear(&mut self) {
+strandcut-media::scheduler::fn pub fn clear(&self) {
+strandcut-media::scheduler::fn pub fn contains(&self, key: &K) -> bool {
+strandcut-media::scheduler::fn pub fn get(&mut self, key: &K) -> Option<&V> {
+strandcut-media::scheduler::fn pub fn insert(&mut self, key: K, value: V, bytes: u64) -> bool {
+strandcut-media::scheduler::fn pub fn is_cancelled(&self) -> bool {
+strandcut-media::scheduler::fn pub fn is_empty(&self) -> bool {
+strandcut-media::scheduler::fn pub fn is_foreground(self) -> bool {
+strandcut-media::scheduler::fn pub fn len(&self) -> usize {
+strandcut-media::scheduler::fn pub fn new() -> Self {
+strandcut-media::scheduler::fn pub fn new(byte_budget: u64) -> Self {
+strandcut-media::scheduler::fn pub fn note_foreground(&self, priority: Priority) {
+strandcut-media::scheduler::fn pub fn peek_priority(&self) -> Option<Priority> {
+strandcut-media::scheduler::fn pub fn pop(&mut self) -> Option<Scheduled<T>> {
+strandcut-media::scheduler::fn pub fn pop_at(&mut self, now: Instant) -> Option<Scheduled<T>> {
+strandcut-media::scheduler::fn pub fn push(
+strandcut-media::scheduler::fn pub fn queued_bytes(&self) -> u64 {
+strandcut-media::scheduler::fn pub fn remove(&mut self, key: &K) -> Option<V> {
+strandcut-media::scheduler::fn pub fn should_yield(&self, waited: Duration, hot_window: Duration, max_wait: Duration) -> bool {
+strandcut-media::scheduler::fn pub fn since_foreground(&self) -> Option<Duration> {
+strandcut-media::scheduler::struct ByteLruCache
+strandcut-media::scheduler::struct CancelToken
+strandcut-media::scheduler::struct ForegroundGate
+strandcut-media::scheduler::struct PriorityQueue
+strandcut-media::scheduler::struct Scheduled
+strandcut-media::scheduler::struct SchedulerStats
+strandcut-media::scopes::const HISTOGRAM_BINS
+strandcut-media::scopes::const SCOPE_MAX_SAMPLES
+strandcut-media::scopes::const WAVEFORM_COLS
+strandcut-media::scopes::const WAVEFORM_ROWS
+strandcut-media::scopes::fn pub fn compute_scopes(frame: &RgbaFrame) -> ScopeData {
+strandcut-media::scopes::fn pub fn render_histogram(data: &ScopeData, width: u32, height: u32) -> RgbaFrame {
+strandcut-media::scopes::fn pub fn render_waveform(data: &ScopeData, width: u32, height: u32) -> RgbaFrame {
+strandcut-media::scopes::struct ScopeData
+strandcut-media::struct MediaInfo
+strandcut-media::thumbs::const COVER_WIDTH_PX
+strandcut-media::thumbs::const THUMB_DISK_CACHE_CAP_BYTES
+strandcut-media::thumbs::const THUMB_MEMORY_CACHE_BYTES
+strandcut-media::thumbs::const THUMB_SLOT_TARGET_PX
+strandcut-media::thumbs::const THUMB_WIDTH_PX
+strandcut-media::thumbs::enum ThumbSource
+strandcut-media::thumbs::fn pub fn build_thumb_args(
+strandcut-media::thumbs::fn pub fn cached_thumbnail(dir: &Path, key: ThumbKey) -> Option<PathBuf> {
+strandcut-media::thumbs::fn pub fn cover(fingerprint: SourceFingerprint, source_time_secs: f64) -> Self {
+strandcut-media::thumbs::fn pub fn est_decoded_bytes(&self) -> u64 {
+strandcut-media::thumbs::fn pub fn extract_thumbnail(
+strandcut-media::thumbs::fn pub fn file_name(&self) -> String {
+strandcut-media::thumbs::fn pub fn new(fingerprint: SourceFingerprint, source_time_secs: f64) -> Self {
+strandcut-media::thumbs::fn pub fn plan_thumb_slots(
+strandcut-media::thumbs::fn pub fn prune_thumb_cache(dir: &Path, cap_bytes: u64) -> u64 {
+strandcut-media::thumbs::fn pub fn source_time_secs(&self) -> f64 {
+strandcut-media::thumbs::fn pub fn thumb_interval_secs(px_per_sec: f32) -> f64 {
+strandcut-media::thumbs::fn pub fn thumb_source_decision(
+strandcut-media::thumbs::fn pub fn user_thumb_cache_dir() -> Option<PathBuf> {
+strandcut-media::thumbs::struct ThumbKey
+strandcut-media::thumbs::struct ThumbSlot
+strandcut-media::timestretch::fn pub fn available_frames(&self) -> usize {
+strandcut-media::timestretch::fn pub fn flush_to(
+strandcut-media::timestretch::fn pub fn new(channels: usize) -> Self {
+strandcut-media::timestretch::fn pub fn pull(&mut self, want_frames: usize, speed: f64) -> Vec<f32> {
+strandcut-media::timestretch::fn pub fn push(&mut self, samples: &[f32]) {
+strandcut-media::timestretch::struct TimeStretcher
+strandcut-media::type Result

@@ -1,0 +1,539 @@
+strandcut-app::autosave::const AUTOSAVE_DEBOUNCE
+strandcut-app::autosave::const AUTOSAVE_KEEP_VERSIONS
+strandcut-app::autosave::const JOURNAL_DIR_NAME
+strandcut-app::autosave::const JOURNAL_LOCKED_ERROR
+strandcut-app::autosave::const JOURNAL_LOCK_NAME
+strandcut-app::autosave::const JOURNAL_META_NAME
+strandcut-app::autosave::const LEGACY_UNTITLED_RECOVERY_NAME
+strandcut-app::autosave::const RECOVERY_SUFFIX
+strandcut-app::autosave::const UNTITLED_RECOVERY_NAME
+strandcut-app::autosave::enum JournalProbe
+strandcut-app::autosave::fn pub fn acquire_session_lock(dir: &Path) -> Result<File, String> {
+strandcut-app::autosave::fn pub fn clear_journal(dir: &Path) -> Result<(), String> {
+strandcut-app::autosave::fn pub fn clear_recovery(recovery_path: &Path) -> Result<(), String> {
+strandcut-app::autosave::fn pub fn file_newer_than(candidate: &Path, reference: &Path) -> bool {
+strandcut-app::autosave::fn pub fn flush(&self) -> Vec<Result<PathBuf, String>> {
+strandcut-app::autosave::fn pub fn journal_dir_for(data_dir: &Path, project_path: Option<&Path>) -> PathBuf {
+strandcut-app::autosave::fn pub fn journal_meta_state(dir: &Path) -> Option<String> {
+strandcut-app::autosave::fn pub fn journal_slot_name(project_path: Option<&Path>) -> String {
+strandcut-app::autosave::fn pub fn list_snapshots(dir: &Path) -> Vec<PathBuf> {
+strandcut-app::autosave::fn pub fn load_recovery(recovery_path: &Path) -> Result<Project, String> {
+strandcut-app::autosave::fn pub fn lock_is_live(dir: &Path) -> bool {
+strandcut-app::autosave::fn pub fn newest_snapshot(dir: &Path) -> Option<PathBuf> {
+strandcut-app::autosave::fn pub fn poll(&self) -> Vec<Result<PathBuf, String>> {
+strandcut-app::autosave::fn pub fn probe_journal(dir: &Path) -> JournalProbe {
+strandcut-app::autosave::fn pub fn prune_ring(dir: &Path, keep: usize) -> Result<usize, String> {
+strandcut-app::autosave::fn pub fn queue_prune(&self, dir: PathBuf, keep: usize) -> Result<(), String> {
+strandcut-app::autosave::fn pub fn queue_snapshot(
+strandcut-app::autosave::fn pub fn recovery_is_newer(project_path: &Path) -> bool {
+strandcut-app::autosave::fn pub fn recovery_path_for(project_path: &Path) -> PathBuf {
+strandcut-app::autosave::fn pub fn release_session_lock(dir: &Path, file: File) {
+strandcut-app::autosave::fn pub fn spawn() -> Self {
+strandcut-app::autosave::fn pub fn untitled_recovery_path(data_dir: &Path) -> PathBuf {
+strandcut-app::autosave::fn pub fn user_data_dir() -> Option<PathBuf> {
+strandcut-app::autosave::fn pub fn user_data_dir_from(
+strandcut-app::autosave::fn pub fn write_journal_meta(
+strandcut-app::autosave::fn pub fn write_journal_snapshot(
+strandcut-app::autosave::fn pub fn write_recovery(project: &Project, recovery_path: &Path) -> Result<(), String> {
+strandcut-app::autosave::struct AutosaveWorker
+strandcut-app::decode_thread::enum DecodeEvent
+strandcut-app::decode_thread::fn pub fn drain(&self) {
+strandcut-app::decode_thread::fn pub fn pause(&self) {
+strandcut-app::decode_thread::fn pub fn play_segment(&self, request: SegmentRequest) {
+strandcut-app::decode_thread::fn pub fn recv_event_timeout(&self, timeout: Duration) -> Option<DecodeEvent> {
+strandcut-app::decode_thread::fn pub fn request_still(
+strandcut-app::decode_thread::fn pub fn request_still_prioritized(
+strandcut-app::decode_thread::fn pub fn spawn() -> Self {
+strandcut-app::decode_thread::fn pub fn spawn_with_gate(gate: ForegroundGate) -> Self {
+strandcut-app::decode_thread::fn pub fn try_recv_audio(&self) -> Option<QueuedAudio> {
+strandcut-app::decode_thread::fn pub fn try_recv_event(&self) -> Option<DecodeEvent> {
+strandcut-app::decode_thread::fn pub fn try_recv_video(&self) -> Option<QueuedFrame<RgbaFrame>> {
+strandcut-app::decode_thread::struct DecodeThread
+strandcut-app::decode_thread::struct QueuedAudio
+strandcut-app::decode_thread::struct SegmentRequest
+strandcut-app::drag::const DRAG_THRESHOLD_PX
+strandcut-app::drag::const MIN_CLIP_DURATION_SECS
+strandcut-app::drag::const SNAP_THRESHOLD_PX
+strandcut-app::drag::const TRIM_EDGE_PX
+strandcut-app::drag::enum GrabZone
+strandcut-app::drag::enum ToolMode
+strandcut-app::drag::fn pub fn clamp_tool_delta(delta_secs: f64, min_delta: f64, max_delta: f64) -> f64 {
+strandcut-app::drag::fn pub fn from_index(index: i32) -> ToolMode {
+strandcut-app::drag::fn pub fn grab_zone(pointer_x_px: f32, clip_x_px: f32, clip_width_px: f32) -> GrabZone {
+strandcut-app::drag::fn pub fn index(self) -> i32 {
+strandcut-app::drag::fn pub fn neighbour_bounds(
+strandcut-app::drag::fn pub fn rate_stretch_preview(placement: Placement, delta_secs: f64) -> Placement {
+strandcut-app::drag::fn pub fn registry_id(self) -> &'static str {
+strandcut-app::drag::fn pub fn resolve_move_start(
+strandcut-app::drag::fn pub fn resolve_trim_left(
+strandcut-app::drag::fn pub fn resolve_trim_left_with_speed(
+strandcut-app::drag::fn pub fn resolve_trim_right(
+strandcut-app::drag::fn pub fn resolve_trim_right_with_speed(
+strandcut-app::drag::fn pub fn roll_preview(left: Placement, right: Placement, delta_secs: f64) -> (Placement, Placement) {
+strandcut-app::drag::fn pub fn slide_preview(
+strandcut-app::drag::fn pub fn slip_preview(placement: Placement, delta_source_secs: f64) -> Placement {
+strandcut-app::drag::fn pub fn snap_candidates(playhead_secs: f64, spans: &[ClipSpan], dragged_clip_id: u64) -> Vec<f64> {
+strandcut-app::drag::fn pub fn snap_value(value_secs: f64, candidates: &[f64], threshold_secs: f64) -> (f64, Option<f64>) {
+strandcut-app::drag::fn pub fn track_accepts(
+strandcut-app::drag::struct ClipSpan
+strandcut-app::drag::struct MoveResolution
+strandcut-app::drag::type Placement
+strandcut-app::effect_browser::fn pub fn browser_offers(def: &EffectDef) -> bool {
+strandcut-app::effect_browser::fn pub fn category_from_index(index: i32) -> Option<EffectCategory> {
+strandcut-app::effect_browser::fn pub fn filter_effects(query: &str, category: Option<EffectCategory>) -> Vec<&'static EffectDef> {
+strandcut-app::frame_queue::const FRAME_QUEUE_CAPACITY
+strandcut-app::frame_queue::enum MonitorKind
+strandcut-app::frame_queue::fn pub fn clear(&mut self) -> usize {
+strandcut-app::frame_queue::fn pub fn clear(&mut self) {
+strandcut-app::frame_queue::fn pub fn is_empty(&self) -> bool {
+strandcut-app::frame_queue::fn pub fn is_full(&self) -> bool {
+strandcut-app::frame_queue::fn pub fn len(&self) -> usize {
+strandcut-app::frame_queue::fn pub fn new() -> Self {
+strandcut-app::frame_queue::fn pub fn new(capacity: usize) -> Self {
+strandcut-app::frame_queue::fn pub fn next_pts(&self) -> Option<f64> {
+strandcut-app::frame_queue::fn pub fn pop(&mut self) -> Option<(MonitorKind, T)> {
+strandcut-app::frame_queue::fn pub fn priority(self) -> strandcut_media::scheduler::Priority {
+strandcut-app::frame_queue::fn pub fn push(&mut self, frame: QueuedFrame<T>) -> bool {
+strandcut-app::frame_queue::fn pub fn push(&mut self, monitor: MonitorKind, request: T) {
+strandcut-app::frame_queue::fn pub fn take_due(&mut self, position_secs: f64, generation: u64) -> Option<QueuedFrame<T>> {
+strandcut-app::frame_queue::struct FrameQueue
+strandcut-app::frame_queue::struct MonitorFrameRequests
+strandcut-app::frame_queue::struct QueuedFrame
+strandcut-app::geometry::const DEFAULT_PX_PER_SEC
+strandcut-app::geometry::const MAX_PX_PER_SEC
+strandcut-app::geometry::const MIN_PX_PER_SEC
+strandcut-app::geometry::const RULER_HEIGHT_PX
+strandcut-app::geometry::const SCROLL_TAIL_SECS
+strandcut-app::geometry::const TRACK_GAP_PX
+strandcut-app::geometry::const TRACK_HEADER_WIDTH_PX
+strandcut-app::geometry::const TRACK_HEIGHT_PX
+strandcut-app::geometry::fn pub fn clamp_scroll_offset(offset_secs: f64, duration_secs: f64, viewport_secs: f64) -> f64 {
+strandcut-app::geometry::fn pub fn clip_rect(
+strandcut-app::geometry::fn pub fn content_height_px(track_count: usize) -> f32 {
+strandcut-app::geometry::fn pub fn content_width_px(duration_secs: f64, px_per_sec: f32) -> f32 {
+strandcut-app::geometry::fn pub fn follow_scroll_offset(offset_secs: f64, playhead_secs: f64, viewport_secs: f64) -> f64 {
+strandcut-app::geometry::fn pub fn format_clock(secs: f64) -> String {
+strandcut-app::geometry::fn pub fn format_timecode(secs: f64, fps: f64) -> String {
+strandcut-app::geometry::fn pub fn ruler_tick_step_secs(px_per_sec: f32) -> f64 {
+strandcut-app::geometry::fn pub fn ruler_ticks(
+strandcut-app::geometry::fn pub fn scroll_offset_for_thumb_x(
+strandcut-app::geometry::fn pub fn scrollbar_thumb(
+strandcut-app::geometry::fn pub fn time_to_x(secs: f64, px_per_sec: f32, scroll_offset_secs: f64) -> f32 {
+strandcut-app::geometry::fn pub fn track_index_at_y(y_px: f32, track_count: usize) -> Option<usize> {
+strandcut-app::geometry::fn pub fn track_row_y(index: usize) -> f32 {
+strandcut-app::geometry::fn pub fn viewport_secs(viewport_width_px: f32, px_per_sec: f32) -> f64 {
+strandcut-app::geometry::fn pub fn x_to_time(x_px: f32, px_per_sec: f32, scroll_offset_secs: f64) -> f64 {
+strandcut-app::geometry::fn pub fn zoom_scroll_offset(
+strandcut-app::geometry::fn pub fn zoomed_px_per_sec(current: f32, factor: f32) -> f32 {
+strandcut-app::i18n::const ALL
+strandcut-app::i18n::enum Key
+strandcut-app::i18n::enum Lang
+strandcut-app::i18n::enum LangPref
+strandcut-app::i18n::fn pub fn as_str(&self) -> &'static str {
+strandcut-app::i18n::fn pub fn combo_index(&self) -> i32 {
+strandcut-app::i18n::fn pub fn effect_label(lang: Lang, token: &str) -> String {
+strandcut-app::i18n::fn pub fn from_combo_index(index: i32) -> LangPref {
+strandcut-app::i18n::fn pub fn history_label(lang: Lang, label: &str, command_count: usize) -> String {
+strandcut-app::i18n::fn pub fn lang_from_locales<'a>(candidates: impl IntoIterator<Item = &'a str>) -> Lang {
+strandcut-app::i18n::fn pub fn load_app_prefs() -> AppPrefs {
+strandcut-app::i18n::fn pub fn load_language_preference() -> LangPref {
+strandcut-app::i18n::fn pub fn load_language_preference_from(path: &Path) -> LangPref {
+strandcut-app::i18n::fn pub fn load_preferences_text() -> String {
+strandcut-app::i18n::fn pub fn localize_error(lang: Lang, message: &str) -> String {
+strandcut-app::i18n::fn pub fn parse(text: &str) -> Option<LangPref> {
+strandcut-app::i18n::fn pub fn parse_app_prefs(text: &str) -> AppPrefs {
+strandcut-app::i18n::fn pub fn parse_language_preference(text: &str) -> LangPref {
+strandcut-app::i18n::fn pub fn preferences_path() -> Option<PathBuf> {
+strandcut-app::i18n::fn pub fn proxy_badge(lang: Lang, token: &str) -> String {
+strandcut-app::i18n::fn pub fn resolve(&self) -> Lang {
+strandcut-app::i18n::fn pub fn save_language_preference(pref: LangPref) -> Result<(), String> {
+strandcut-app::i18n::fn pub fn save_language_preference_to(path: &Path, pref: LangPref) -> Result<(), String> {
+strandcut-app::i18n::fn pub fn save_pref(key: &str, value: &str) -> Result<(), String> {
+strandcut-app::i18n::fn pub fn save_pref_block(prefixes: &[&str], lines: &[String]) -> Result<(), String> {
+strandcut-app::i18n::fn pub fn system_lang() -> Lang {
+strandcut-app::i18n::fn pub fn system_locale_candidates() -> Vec<String> {
+strandcut-app::i18n::fn pub fn tr(lang: Lang, key: Key) -> &'static str {
+strandcut-app::i18n::fn pub fn track_display_name(lang: Lang, stored: &str) -> String {
+strandcut-app::i18n::fn pub fn trf(lang: Lang, key: Key, args: &[&str]) -> String {
+strandcut-app::i18n::fn pub fn user_config_dir() -> Option<PathBuf> {
+strandcut-app::i18n::fn pub fn user_config_dir_from(
+strandcut-app::i18n::struct AppPrefs
+strandcut-app::layout::const DEFAULT_LAYOUTS
+strandcut-app::layout::const LEFT_WIDTH_MAX
+strandcut-app::layout::const LEFT_WIDTH_MIN
+strandcut-app::layout::const LIBRARY_CATEGORY_EFFECTS
+strandcut-app::layout::const RIGHT_WIDTH_MAX
+strandcut-app::layout::const RIGHT_WIDTH_MIN
+strandcut-app::layout::const TIMELINE_HEIGHT_DEFAULT
+strandcut-app::layout::const TIMELINE_HEIGHT_MAX
+strandcut-app::layout::const TIMELINE_HEIGHT_MIN
+strandcut-app::layout::const WORKSPACE_COMMANDS
+strandcut-app::layout::const WORKSPACE_COUNT
+strandcut-app::layout::const WS_ASSEMBLY
+strandcut-app::layout::const WS_AUDIO
+strandcut-app::layout::const WS_COLOR
+strandcut-app::layout::const WS_EDITING
+strandcut-app::layout::const WS_EFFECTS
+strandcut-app::layout::const WS_SUBTITLES
+strandcut-app::layout::fn pub fn active(&self) -> WorkspaceLayout {
+strandcut-app::layout::fn pub fn active_mut(&mut self) -> &mut WorkspaceLayout {
+strandcut-app::layout::fn pub fn clamped(mut self) -> WorkspaceLayout {
+strandcut-app::layout::fn pub fn from_pref_text(text: &str) -> LayoutState {
+strandcut-app::layout::fn pub fn migrate_library_category(category: i32) -> i32 {
+strandcut-app::layout::fn pub fn switch(&mut self, workspace: usize) -> WorkspaceLayout {
+strandcut-app::layout::fn pub fn to_pref_lines(&self) -> Vec<String> {
+strandcut-app::layout::fn pub fn workspace_shows_source(_workspace: usize) -> bool {
+strandcut-app::layout::struct LayoutState
+strandcut-app::layout::struct WorkspaceLayout
+strandcut-app::mod autosave
+strandcut-app::mod decode_thread
+strandcut-app::mod drag
+strandcut-app::mod effect_browser
+strandcut-app::mod frame_queue
+strandcut-app::mod geometry
+strandcut-app::mod i18n
+strandcut-app::mod layout
+strandcut-app::mod palette
+strandcut-app::mod playback
+strandcut-app::mod player
+strandcut-app::mod preview
+strandcut-app::mod recent
+strandcut-app::mod scopes_worker
+strandcut-app::mod session
+strandcut-app::mod settings
+strandcut-app::mod timeline_media
+strandcut-app::palette::const SWATCHES
+strandcut-app::palette::fn pub fn build_hue_bar_pixels(width: usize) -> Vec<u8> {
+strandcut-app::palette::fn pub fn build_sv_square_pixels(hue: f32, size: usize) -> Vec<u8> {
+strandcut-app::palette::fn pub fn format_hex_rgb(r: u8, g: u8, b: u8) -> String {
+strandcut-app::palette::fn pub fn format_hex_rgba(r: u8, g: u8, b: u8, a: u8) -> String {
+strandcut-app::palette::fn pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+strandcut-app::palette::fn pub fn normalize_hex(input: &str, force_alpha: Option<u8>) -> Option<String> {
+strandcut-app::palette::fn pub fn parse_hex_rgba(input: &str) -> Option<(u8, u8, u8, u8)> {
+strandcut-app::palette::fn pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+strandcut-app::palette::struct PaletteSwatch
+strandcut-app::playback::fn pub fn advance(&mut self, position: f64, elapsed_secs: f64, duration: f64) -> (f64, bool) {
+strandcut-app::playback::fn pub fn anchor(&mut self, timeline_secs: f64, played_frames: u64) {
+strandcut-app::playback::fn pub fn is_extraction_rate(&self) -> bool {
+strandcut-app::playback::fn pub fn is_running(&self) -> bool {
+strandcut-app::playback::fn pub fn is_stopped(&self) -> bool {
+strandcut-app::playback::fn pub fn new() -> Self {
+strandcut-app::playback::fn pub fn new(sample_rate: u32) -> Self {
+strandcut-app::playback::fn pub fn next_segment_after(segments: &[PlaybackSegment], timeline_secs: f64) -> Option<usize> {
+strandcut-app::playback::fn pub fn pause(&mut self, now: Instant) -> f64 {
+strandcut-app::playback::fn pub fn position(&self, now: Instant) -> f64 {
+strandcut-app::playback::fn pub fn position(&self, played_frames: u64) -> f64 {
+strandcut-app::playback::fn pub fn press_j(&mut self) -> f64 {
+strandcut-app::playback::fn pub fn press_k(&mut self) -> f64 {
+strandcut-app::playback::fn pub fn press_l(&mut self) -> f64 {
+strandcut-app::playback::fn pub fn rate(&self) -> f64 {
+strandcut-app::playback::fn pub fn seek(&mut self, timeline_secs: f64, now: Instant) {
+strandcut-app::playback::fn pub fn segment_at(segments: &[PlaybackSegment], timeline_secs: f64) -> Option<(usize, f64)> {
+strandcut-app::playback::fn pub fn set_rate(&mut self, rate: f64) {
+strandcut-app::playback::fn pub fn start(&mut self, timeline_secs: f64, now: Instant) {
+strandcut-app::playback::struct AudioClock
+strandcut-app::playback::struct PlaybackClock
+strandcut-app::playback::struct Shuttle
+strandcut-app::player::const MAX_LANES
+strandcut-app::player::fn pub fn bus_peaks(bus: &[f32], channels: u16) -> (f32, f32) {
+strandcut-app::player::fn pub fn dropped_late_frames(&self) -> u64 {
+strandcut-app::player::fn pub fn has_audio_output(&self) -> bool {
+strandcut-app::player::fn pub fn is_playing(&self) -> bool {
+strandcut-app::player::fn pub fn levels(&self) -> Option<(f32, f32)> {
+strandcut-app::player::fn pub fn loudness(&self) -> Option<LoudnessReadings> {
+strandcut-app::player::fn pub fn new(
+strandcut-app::player::fn pub fn pause(&mut self, now: Instant) {
+strandcut-app::player::fn pub fn play_from(&mut self, timeline_secs: f64, now: Instant) -> Result<(), String> {
+strandcut-app::player::fn pub fn position_secs(&self) -> f64 {
+strandcut-app::player::fn pub fn seek(&mut self, timeline_secs: f64, now: Instant) {
+strandcut-app::player::fn pub fn take_effect_error(&mut self) -> Option<String> {
+strandcut-app::player::fn pub fn tick(&mut self, now: Instant) -> Result<(f64, Option<RgbaFrame>, bool), String> {
+strandcut-app::player::fn pub fn track_levels(&self) -> &std::collections::HashMap<usize, (f32, f32)> {
+strandcut-app::player::fn pub fn with_gate(
+strandcut-app::player::struct Player
+strandcut-app::preview::const FRAME_QUANTUM_SECS
+strandcut-app::preview::const PREVIEW_MAX_WIDTH
+strandcut-app::preview::fn pub fn build_extract_args(source: &Path, source_time_secs: f64, output_png: &Path) -> Vec<String> {
+strandcut-app::preview::fn pub fn cached(&self, key: FrameKey) -> Option<&Path> {
+strandcut-app::preview::fn pub fn clear(&mut self) {
+strandcut-app::preview::fn pub fn get_or_extract(&mut self, key: FrameKey, source: &Path) -> Result<PathBuf, String> {
+strandcut-app::preview::fn pub fn has_pending(&self) -> bool {
+strandcut-app::preview::fn pub fn new() -> std::io::Result<Self> {
+strandcut-app::preview::fn pub fn new(media_id: MediaId, source_time_secs: f64) -> Self {
+strandcut-app::preview::fn pub fn new(min_interval: Duration) -> Self {
+strandcut-app::preview::fn pub fn poll(&mut self, now: Instant) -> Option<FrameKey> {
+strandcut-app::preview::fn pub fn request(&mut self, key: FrameKey, now: Instant) -> Option<FrameKey> {
+strandcut-app::preview::fn pub fn source_time_secs(&self) -> f64 {
+strandcut-app::preview::fn pub fn with_dir(dir: PathBuf) -> std::io::Result<Self> {
+strandcut-app::preview::struct FrameCache
+strandcut-app::preview::struct FrameKey
+strandcut-app::preview::struct ScrubDebouncer
+strandcut-app::recent::const RECENT_FILE_NAME
+strandcut-app::recent::const RECENT_FORMAT_VERSION
+strandcut-app::recent::const RECENT_LIMIT
+strandcut-app::recent::fn pub fn entries(&self) -> &[RecentEntry] {
+strandcut-app::recent::fn pub fn entry_file_missing(entry: &RecentEntry) -> bool {
+strandcut-app::recent::fn pub fn entry_from_project(project_path: &Path, project: &Project, now_unix: i64) -> RecentEntry {
+strandcut-app::recent::fn pub fn format_relative_time(now_unix: i64, then_unix: i64, lang: Lang) -> String {
+strandcut-app::recent::fn pub fn is_empty(&self) -> bool {
+strandcut-app::recent::fn pub fn load_recent() -> RecentList {
+strandcut-app::recent::fn pub fn load_recent_from(path: &Path) -> RecentList {
+strandcut-app::recent::fn pub fn normalize_path_key(path: &str, windows: bool) -> String {
+strandcut-app::recent::fn pub fn now_unix() -> i64 {
+strandcut-app::recent::fn pub fn parse_recent(text: &str, windows: bool) -> RecentList {
+strandcut-app::recent::fn pub fn pick_cover(project: &Project, media_base: &Path) -> Option<CoverRef> {
+strandcut-app::recent::fn pub fn recent_projects_path() -> Option<PathBuf> {
+strandcut-app::recent::fn pub fn record_recent_at(
+strandcut-app::recent::fn pub fn remove(&mut self, path: &str, windows: bool) -> bool {
+strandcut-app::recent::fn pub fn remove_recent_at(path: &Path, project_path: &str, windows: bool) -> Result<bool, String> {
+strandcut-app::recent::fn pub fn save_recent(list: &RecentList) -> Result<(), String> {
+strandcut-app::recent::fn pub fn save_recent_to(path: &Path, list: &RecentList) -> Result<(), String> {
+strandcut-app::recent::fn pub fn to_json(&self) -> String {
+strandcut-app::recent::fn pub fn upsert(&mut self, entry: RecentEntry, windows: bool) {
+strandcut-app::recent::struct CoverRef
+strandcut-app::recent::struct RecentEntry
+strandcut-app::recent::struct RecentList
+strandcut-app::scopes_worker::const SCOPE_IMAGE_HEIGHT
+strandcut-app::scopes_worker::const SCOPE_IMAGE_WIDTH
+strandcut-app::scopes_worker::fn pub fn new() -> Self {
+strandcut-app::scopes_worker::fn pub fn poll(&self) -> Option<ScopeResult> {
+strandcut-app::scopes_worker::fn pub fn request(&self, frame: RgbaFrame) -> bool {
+strandcut-app::scopes_worker::struct ScopeResult
+strandcut-app::scopes_worker::struct ScopesWorker
+strandcut-app::session::const ACCOMPANIMENT_TRACK_NAME
+strandcut-app::session::const IMAGE_CLIP_DURATION_SECS
+strandcut-app::session::const MIXER_DB_MAX
+strandcut-app::session::const MIXER_DB_MIN
+strandcut-app::session::const SUBTITLE_CLIP_DURATION_SECS
+strandcut-app::session::const SUBTITLE_TRACK_NAME
+strandcut-app::session::const TITLE_CLIP_DURATION_SECS
+strandcut-app::session::const TITLE_TRACK_NAME
+strandcut-app::session::const VOCALS_TRACK_NAME
+strandcut-app::session::const VOICEOVER_TRACK_NAME
+strandcut-app::session::fn pub fn clip_display_name(path: &Path) -> String {
+strandcut-app::session::fn pub fn db_to_gain(db: f64) -> f64 {
+strandcut-app::session::fn pub fn display_track_order(timeline: &strandcut_core::Timeline) -> Vec<usize> {
+strandcut-app::session::fn pub fn effective_transition_in(track_clips_sorted: &[&Clip], clip: &Clip) -> Option<Transition> {
+strandcut-app::session::fn pub fn end_secs(&self) -> f64 {
+strandcut-app::session::fn pub fn ensure_extension_for_container(
+strandcut-app::session::fn pub fn ensure_mp4_extension(path: &Path) -> PathBuf {
+strandcut-app::session::fn pub fn ensure_project_extension(path: &Path) -> PathBuf {
+strandcut-app::session::fn pub fn export_project_mp4(
+strandcut-app::session::fn pub fn export_project_mp4_progress(
+strandcut-app::session::fn pub fn from_clip(clip: Clip, path: PathBuf, track_index: usize, muted: bool) -> Self {
+strandcut-app::session::fn pub fn gain_to_db(gain: f64) -> f64 {
+strandcut-app::session::fn pub fn render_end_secs(&self) -> f64 {
+strandcut-app::session::fn pub fn resolve_media_path(media_base: &Path, stored: &str) -> PathBuf {
+strandcut-app::session::fn pub fn source_end_secs(&self) -> f64 {
+strandcut-app::session::fn pub fn stored_media_path(project_path: Option<&Path>, media_path: &Path) -> String {
+strandcut-app::session::fn pub fn transition_audio_weight_at(&self, t: f64) -> f64 {
+strandcut-app::session::fn pub fn transition_weight_at(&self, t: f64) -> f64 {
+strandcut-app::session::media::fn pub fn add_separated_clips(
+strandcut-app::session::media::fn pub fn add_voiceover_clip(
+strandcut-app::session::media::fn pub fn all_clip_spans(&self) -> Vec<crate::drag::ClipSpan> {
+strandcut-app::session::media::fn pub fn append_media_clip(&mut self, media_id: MediaId) -> Result<ClipId, String> {
+strandcut-app::session::media::fn pub fn clip_at(&self, track_index: usize, time_secs: f64) -> Option<ClipId> {
+strandcut-app::session::media::fn pub fn clip_source_duration(&self, clip: &Clip) -> Option<f64> {
+strandcut-app::session::media::fn pub fn import_media(&mut self, path: &Path) -> Result<ClipId, String> {
+strandcut-app::session::media::fn pub fn library_items(&self) -> Vec<LibraryItem> {
+strandcut-app::session::media::fn pub fn media_items(&self) -> Vec<(MediaId, PathBuf, Option<u32>, Option<u32>)> {
+strandcut-app::session::media::fn pub fn media_path(&self, media_id: MediaId) -> Option<PathBuf> {
+strandcut-app::session::media::fn pub fn preview_source_at(&self, time_secs: f64) -> Option<PreviewSource> {
+strandcut-app::session::media::fn pub fn remove_media_asset(&mut self, media_id: MediaId) -> Result<(), String> {
+strandcut-app::session::media::fn pub fn replace_selected_media(
+strandcut-app::session::media::fn pub fn selected_clip(&self) -> Option<(TrackId, Clip)> {
+strandcut-app::session::media::fn pub fn selected_clip_text(&self) -> Option<String> {
+strandcut-app::session::media::fn pub fn selected_media_info(&self) -> Option<(Clip, PathBuf)> {
+strandcut-app::session::media::fn pub fn track_clip_spans(&self, track_index: usize) -> Vec<crate::drag::ClipSpan> {
+strandcut-app::session::p1::fn pub fn add_effect(&mut self, kind: EffectKind) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn add_keyframe_at_playhead(&mut self, property: KeyframeProperty) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn add_lut_effect(&mut self, path: &Path) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn clear_color_lut(&mut self) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn clear_selection(&mut self) {
+strandcut-app::session::p1::fn pub fn color_effect(&self, kind: EffectKind) -> Option<Effect> {
+strandcut-app::session::p1::fn pub fn color_effect_index(&self, kind: EffectKind) -> Option<usize> {
+strandcut-app::session::p1::fn pub fn delete_keyframe_near_playhead(
+strandcut-app::session::p1::fn pub fn delete_keyframes_at(&mut self, clip_id: ClipId, fraction: f64) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn move_keyframes_at(
+strandcut-app::session::p1::fn pub fn remove_color_effect(&mut self, kind: EffectKind) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn remove_effect(&mut self, index: usize) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn select_clip_by_id(&mut self, clip_id: ClipId) -> Option<(f64, f64)> {
+strandcut-app::session::p1::fn pub fn selected_curve(&self) -> CurveSet {
+strandcut-app::session::p1::fn pub fn selected_evaluated(&self) -> Option<strandcut_core::EvaluatedProps> {
+strandcut-app::session::p1::fn pub fn selected_keyframe_easing(
+strandcut-app::session::p1::fn pub fn set_color_enabled(&mut self, kind: EffectKind, enabled: bool) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn set_color_lut(&mut self, path: &Path) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn set_color_param(
+strandcut-app::session::p1::fn pub fn set_curve_channel(
+strandcut-app::session::p1::fn pub fn set_effect(
+strandcut-app::session::p1::fn pub fn set_effect_param(
+strandcut-app::session::p1::fn pub fn set_keyframe_easing(
+strandcut-app::session::p1::fn pub fn set_selected_opacity(&mut self, opacity: f64) -> Result<bool, String> {
+strandcut-app::session::p1::fn pub fn set_selected_property(
+strandcut-app::session::p1::fn pub fn set_selected_transition(
+strandcut-app::session::p1::fn pub fn set_selected_transition_kind(
+strandcut-app::session::p1::fn pub fn set_track_mix(
+strandcut-app::session::p1::fn pub fn step_keyframe(
+strandcut-app::session::playback::fn pub fn canvas(&self) -> (u32, u32, f64) {
+strandcut-app::session::playback::fn pub fn playback_segments(&self) -> Vec<PlaybackSegment> {
+strandcut-app::session::playback::fn pub fn preview_sources_at(&self, time_secs: f64) -> Vec<PreviewSource> {
+strandcut-app::session::project::fn pub fn can_redo(&self) -> bool {
+strandcut-app::session::project::fn pub fn can_undo(&self) -> bool {
+strandcut-app::session::project::fn pub fn duration_secs(&self) -> f64 {
+strandcut-app::session::project::fn pub fn export_mp4(&self, output: &Path) -> Result<(), String> {
+strandcut-app::session::project::fn pub fn export_preferences(&self) -> ExportPreferences {
+strandcut-app::session::project::fn pub fn fps(&self) -> f64 {
+strandcut-app::session::project::fn pub fn generated_media_dir(&self) -> PathBuf {
+strandcut-app::session::project::fn pub fn history(&self) -> Vec<HistoryEntry> {
+strandcut-app::session::project::fn pub fn is_dirty(&self) -> bool {
+strandcut-app::session::project::fn pub fn jump_to_history(&mut self, position: usize) -> Result<usize, String> {
+strandcut-app::session::project::fn pub fn match_canvas_to_first_media(&mut self) -> Result<(u32, u32, f64), String> {
+strandcut-app::session::project::fn pub fn media_base(&self) -> PathBuf {
+strandcut-app::session::project::fn pub fn project(&self) -> &Project {
+strandcut-app::session::project::fn pub fn project_clone(&self) -> Project {
+strandcut-app::session::project::fn pub fn redo(&mut self) -> Result<bool, String> {
+strandcut-app::session::project::fn pub fn save(&mut self) -> Result<PathBuf, String> {
+strandcut-app::session::project::fn pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+strandcut-app::session::project::fn pub fn set_canvas(&mut self, width: u32, height: u32, fps: f64) -> Result<bool, String> {
+strandcut-app::session::project::fn pub fn set_export_preferences(&mut self, prefs: ExportPreferences) -> Result<bool, String> {
+strandcut-app::session::project::fn pub fn timeline_id(&self) -> Result<TimelineId, String> {
+strandcut-app::session::project::fn pub fn toggle_track_flag(&mut self, track_index: usize, visible: bool) -> Result<(), String> {
+strandcut-app::session::project::fn pub fn undo(&mut self) -> Result<bool, String> {
+strandcut-app::session::recovery::fn pub fn accept_recovery(&mut self) -> Result<(), String> {
+strandcut-app::session::recovery::fn pub fn autosave_config(&self) -> (u64, usize) {
+strandcut-app::session::recovery::fn pub fn autosave_if_due(&mut self, now: Instant) -> Result<bool, String> {
+strandcut-app::session::recovery::fn pub fn dismiss_recovery(&mut self) -> Result<(), String> {
+strandcut-app::session::recovery::fn pub fn flush_autosave(&mut self) -> Option<Result<PathBuf, String>> {
+strandcut-app::session::recovery::fn pub fn journal_dir(&self) -> Option<PathBuf> {
+strandcut-app::session::recovery::fn pub fn new_project(name: impl Into<String>) -> Self {
+strandcut-app::session::recovery::fn pub fn open(path: &Path) -> Result<Self, String> {
+strandcut-app::session::recovery::fn pub fn pending_recovery(&self) -> Option<&Path> {
+strandcut-app::session::recovery::fn pub fn poll_autosave_result(&mut self) -> Option<Result<PathBuf, String>> {
+strandcut-app::session::recovery::fn pub fn recovery_target(&self) -> Option<PathBuf> {
+strandcut-app::session::recovery::fn pub fn refresh_recovery(&mut self) {
+strandcut-app::session::recovery::fn pub fn set_autosave_config(&mut self, interval_secs: u64, versions: usize) {
+strandcut-app::session::recovery::fn pub fn set_data_dir_override(&mut self, dir: PathBuf) {
+strandcut-app::session::recovery::fn pub fn shutdown_clean(&mut self) {
+strandcut-app::session::source::fn pub fn advance_source_playback(&mut self, elapsed: f64) -> bool {
+strandcut-app::session::source::fn pub fn append_source(&mut self) -> Result<ClipId, String> {
+strandcut-app::session::source::fn pub fn clear_program_marks(&mut self) {
+strandcut-app::session::source::fn pub fn clear_source_marks(&mut self) {
+strandcut-app::session::source::fn pub fn cycle_target_track(&mut self, video: bool) -> Result<String, String> {
+strandcut-app::session::source::fn pub fn extract_range(&mut self) -> Result<(), String> {
+strandcut-app::session::source::fn pub fn insert_source_at_playhead(&mut self) -> Result<ClipId, String> {
+strandcut-app::session::source::fn pub fn lift_range(&mut self) -> Result<(), String> {
+strandcut-app::session::source::fn pub fn mark_program_in(&mut self) {
+strandcut-app::session::source::fn pub fn mark_program_out(&mut self) {
+strandcut-app::session::source::fn pub fn mark_source_in(&mut self) -> Result<(), String> {
+strandcut-app::session::source::fn pub fn mark_source_out(&mut self) -> Result<(), String> {
+strandcut-app::session::source::fn pub fn overwrite_source_at_playhead(&mut self) -> Result<ClipId, String> {
+strandcut-app::session::source::fn pub fn program_range(&self) -> Option<(f64, f64)> {
+strandcut-app::session::source::fn pub fn select_source_media(&mut self, media_id: MediaId) -> Result<LibraryItem, String> {
+strandcut-app::session::source::fn pub fn set_source_position(&mut self, secs: f64) {
+strandcut-app::session::source::fn pub fn source_duration_secs(&self) -> Option<f64> {
+strandcut-app::session::source::fn pub fn source_item(&self) -> Option<LibraryItem> {
+strandcut-app::session::source::fn pub fn source_range(&self) -> Result<(f64, f64), String> {
+strandcut-app::session::source::fn pub fn target_track_id(&self, kind: MediaKind) -> Result<TrackId, String> {
+strandcut-app::session::source::fn pub fn target_track_name(&self, video: bool) -> String {
+strandcut-app::session::struct LibraryItem
+strandcut-app::session::struct PlaybackSegment
+strandcut-app::session::struct PreviewSource
+strandcut-app::session::struct Session
+strandcut-app::session::struct SourceState
+strandcut-app::session::timeline::fn pub fn add_marker(
+strandcut-app::session::timeline::fn pub fn add_marker_at_playhead(
+strandcut-app::session::timeline::fn pub fn add_subtitle_at_playhead(&mut self, text: &str) -> Result<ClipId, String> {
+strandcut-app::session::timeline::fn pub fn add_title_at_playhead(&mut self, text: &str) -> Result<ClipId, String> {
+strandcut-app::session::timeline::fn pub fn add_track(&mut self) -> Result<TrackId, String> {
+strandcut-app::session::timeline::fn pub fn delete_marker(&mut self, marker_id: MarkerId) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn delete_selected(&mut self) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn import_subtitle_cues(
+strandcut-app::session::timeline::fn pub fn markers(&self) -> Vec<Marker> {
+strandcut-app::session::timeline::fn pub fn move_clip(
+strandcut-app::session::timeline::fn pub fn next_marker_time(&self) -> Option<f64> {
+strandcut-app::session::timeline::fn pub fn nudge_selected(&mut self, frames: i32) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn prev_marker_time(&self) -> Option<f64> {
+strandcut-app::session::timeline::fn pub fn rate_stretch_selected(&mut self, new_duration_secs: f64) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn ripple_delete_selected(&mut self) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn ripple_trim_selected_head(&mut self) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn ripple_trim_selected_tail(&mut self) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn roll_selected(&mut self, delta_secs: f64) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn set_selected_speed(&mut self, speed: f64) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn slide_selected(&mut self, delta_secs: f64) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn slip_selected(&mut self, delta_source_secs: f64) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn split_at_playhead(&mut self) -> Result<ClipId, String> {
+strandcut-app::session::timeline::fn pub fn subtitle_at(&self, time_secs: f64) -> Option<Clip> {
+strandcut-app::session::timeline::fn pub fn subtitle_cues(&self) -> Vec<strandcut_core::SubtitleCue> {
+strandcut-app::session::timeline::fn pub fn title_at(&self, time_secs: f64) -> Option<Clip> {
+strandcut-app::session::timeline::fn pub fn toggle_track_lock(&mut self, track_index: usize, sync: bool) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn trim_clip(&mut self, clip_id: ClipId, new: (f64, f64, f64)) -> Result<bool, String> {
+strandcut-app::session::timeline::fn pub fn update_marker(&mut self, new: Marker) -> Result<(), String> {
+strandcut-app::session::timeline::fn pub fn update_selected_title(&mut self, text: String, style: TextStyle) -> Result<(), String> {
+strandcut-app::settings::const AUTOSAVE_INTERVAL_CHOICES
+strandcut-app::settings::const AUTOSAVE_VERSION_CHOICES
+strandcut-app::settings::const CANVAS_PRESETS
+strandcut-app::settings::const EXPORT_AUDIO_KBPS
+strandcut-app::settings::const EXPORT_CODECS
+strandcut-app::settings::const EXPORT_CONTAINERS
+strandcut-app::settings::const EXPORT_ENCODERS
+strandcut-app::settings::const EXPORT_FPS_CHOICES
+strandcut-app::settings::const EXPORT_PIXEL_FORMATS
+strandcut-app::settings::const EXPORT_RESOLUTIONS
+strandcut-app::settings::const EXPORT_SUBTITLE_MODES
+strandcut-app::settings::const FPS_PRESETS
+strandcut-app::settings::const MCP_PORT_MAX
+strandcut-app::settings::const MCP_PORT_MIN
+strandcut-app::settings::const MODEL_CATEGORY_ENHANCE
+strandcut-app::settings::const MODEL_CATEGORY_TRANSCRIBER
+strandcut-app::settings::const MODEL_CATEGORY_VOICE
+strandcut-app::settings::const SYSTEM_INFO_LABELS_EN
+strandcut-app::settings::enum UpdateVerdict
+strandcut-app::settings::fn pub fn ai_tool_settings_category(tool: i32) -> Option<i32> {
+strandcut-app::settings::fn pub fn autosave_interval_index(secs: i32) -> usize {
+strandcut-app::settings::fn pub fn autosave_versions_index(versions: i32) -> usize {
+strandcut-app::settings::fn pub fn canvas_preset_index(width: u32, height: u32) -> usize {
+strandcut-app::settings::fn pub fn caption_model_id(index: usize) -> &'static str {
+strandcut-app::settings::fn pub fn caption_model_index(id: &str) -> usize {
+strandcut-app::settings::fn pub fn estimate_export_bytes(
+strandcut-app::settings::fn pub fn export_combo_indices(
+strandcut-app::settings::fn pub fn export_container_index(prefs: &ExportPreferences) -> usize {
+strandcut-app::settings::fn pub fn export_pixel_format_index(prefs: &ExportPreferences) -> usize {
+strandcut-app::settings::fn pub fn export_preferences_from_panel(
+strandcut-app::settings::fn pub fn format_bytes(bytes: u64) -> String {
+strandcut-app::settings::fn pub fn format_fps(fps: f64) -> String {
+strandcut-app::settings::fn pub fn format_model_disk(bytes: u64) -> String {
+strandcut-app::settings::fn pub fn format_unix_utc(unix_secs: u64) -> String {
+strandcut-app::settings::fn pub fn installed_model_summary(models: &[(bool, u64)]) -> (usize, u64) {
+strandcut-app::settings::fn pub fn mcp_endpoint(port: u16) -> String {
+strandcut-app::settings::fn pub fn model_card_category(global_index: usize) -> Option<usize> {
+strandcut-app::settings::fn pub fn model_settings_category(category: usize) -> i32 {
+strandcut-app::settings::fn pub fn model_speed_tier(global_index: usize) -> i32 {
+strandcut-app::settings::fn pub fn parse_canvas_input(
+strandcut-app::settings::fn pub fn parse_ffmpeg_version(first_line: &str) -> Option<String> {
+strandcut-app::settings::fn pub fn parse_mcp_port(text: &str) -> Option<u16> {
+strandcut-app::settings::fn pub fn parse_version(text: &str) -> Option<[u64; 3]> {
+strandcut-app::settings::fn pub fn system_info_entries(info: &SystemInfo, labels: &SystemInfoLabels) -> Vec<(String, String)> {
+strandcut-app::settings::fn pub fn system_info_text(info: &SystemInfo) -> String {
+strandcut-app::settings::fn pub fn update_verdict(current: &str, latest_tag: &str) -> UpdateVerdict {
+strandcut-app::settings::struct SystemInfo
+strandcut-app::settings::struct SystemInfoLabels
+strandcut-app::timeline_media::const TIMELINE_MEDIA_QUEUE_BYTES
+strandcut-app::timeline_media::enum JobId
+strandcut-app::timeline_media::enum TimelineMediaEvent
+strandcut-app::timeline_media::fn pub fn cancel_except(&self, visible: &HashSet<JobId>) -> usize {
+strandcut-app::timeline_media::fn pub fn gate(&self) -> ForegroundGate {
+strandcut-app::timeline_media::fn pub fn new() -> Self {
+strandcut-app::timeline_media::fn pub fn pending_count(&self) -> usize {
+strandcut-app::timeline_media::fn pub fn plan_clip_media(
+strandcut-app::timeline_media::fn pub fn poll_event(&self) -> Option<TimelineMediaEvent> {
+strandcut-app::timeline_media::fn pub fn request_peaks(
+strandcut-app::timeline_media::fn pub fn request_thumb(&self, key: ThumbKey, source: PathBuf) -> bool {
+strandcut-app::timeline_media::fn pub fn stats(&self) -> SchedulerStats {
+strandcut-app::timeline_media::fn pub fn thumb_dir(&self) -> &PathBuf {
+strandcut-app::timeline_media::fn pub fn wave_band(kind: ClipKind) -> (f32, f32) {
+strandcut-app::timeline_media::fn pub fn wave_bar_geometry(min: f32, max: f32, band_height: f32) -> (f32, f32) {
+strandcut-app::timeline_media::fn pub fn with_dirs(thumb_dir: PathBuf, peak_dir: PathBuf) -> Self {
+strandcut-app::timeline_media::fn pub fn with_dirs_and_gate(
+strandcut-app::timeline_media::struct ClipMediaPlan
+strandcut-app::timeline_media::struct MediaRef
+strandcut-app::timeline_media::struct TimelineMediaManager

@@ -1,0 +1,276 @@
+strandcut-core::command::enum Command
+strandcut-core::command::fn pub fn amend_last_set_clip_speed(
+strandcut-core::command::fn pub fn amend_last_set_opacity(
+strandcut-core::command::fn pub fn amend_last_set_track_mix(
+strandcut-core::command::fn pub fn amend_last_update_clip_p1(
+strandcut-core::command::fn pub fn apply(&self, project: &mut Project) -> Result<Command> {
+strandcut-core::command::fn pub fn can_redo(&self) -> bool {
+strandcut-core::command::fn pub fn can_undo(&self) -> bool {
+strandcut-core::command::fn pub fn execute(&mut self, command: Command) -> Result<()> {
+strandcut-core::command::fn pub fn execute_batch(&mut self, commands: Vec<Command>) -> Result<()> {
+strandcut-core::command::fn pub fn extract_range(
+strandcut-core::command::fn pub fn history(&self) -> Vec<HistoryEntry> {
+strandcut-core::command::fn pub fn history_position(&self) -> usize {
+strandcut-core::command::fn pub fn insert_clip(
+strandcut-core::command::fn pub fn jump_to_history(&mut self, position: usize) -> Result<usize> {
+strandcut-core::command::fn pub fn label(&self) -> &'static str {
+strandcut-core::command::fn pub fn lift_range(
+strandcut-core::command::fn pub fn new(project: Project) -> Self {
+strandcut-core::command::fn pub fn overwrite_clip(
+strandcut-core::command::fn pub fn rate_stretch_clip(
+strandcut-core::command::fn pub fn redo(&mut self) -> Result<bool> {
+strandcut-core::command::fn pub fn ripple_delete(
+strandcut-core::command::fn pub fn ripple_trim_head(
+strandcut-core::command::fn pub fn ripple_trim_tail(
+strandcut-core::command::fn pub fn roll_edit(
+strandcut-core::command::fn pub fn slide_clip(
+strandcut-core::command::fn pub fn slip_clip(
+strandcut-core::command::fn pub fn split_clip(
+strandcut-core::command::fn pub fn undo(&mut self) -> Result<bool> {
+strandcut-core::command::struct Editor
+strandcut-core::command::struct HistoryEntry
+strandcut-core::command::struct RangeClear
+strandcut-core::command::struct TrackShift
+strandcut-core::command::type ClipMediaRef
+strandcut-core::command::type ClipP1State
+strandcut-core::command::type ClipPlacement
+strandcut-core::command::type TrackMix
+strandcut-core::diag::const LOG_KEEP_FILES
+strandcut-core::diag::const LOG_MAX_BYTES
+strandcut-core::diag::enum LogLevel
+strandcut-core::diag::fn pub fn append_log(dir: &Path, level: LogLevel, target: &str, msg: &str) -> std::io::Result<()> {
+strandcut-core::diag::fn pub fn as_str(self) -> &'static str {
+strandcut-core::diag::fn pub fn diagnostics_report(extra: &[(&str, &str)]) -> String {
+strandcut-core::diag::fn pub fn env_var(name: &str) -> Option<String> {
+strandcut-core::diag::fn pub fn env_var_os(name: &str) -> Option<std::ffi::OsString> {
+strandcut-core::diag::fn pub fn format_log_line(ts_ms: u128, level: LogLevel, target: &str, msg: &str) -> String {
+strandcut-core::diag::fn pub fn install_panic_hook() {
+strandcut-core::diag::fn pub fn legacy_user_dir(dir: &Path) -> Option<PathBuf> {
+strandcut-core::diag::fn pub fn log(level: LogLevel, target: &str, msg: &str) {
+strandcut-core::diag::fn pub fn log_dir() -> Option<PathBuf> {
+strandcut-core::diag::fn pub fn min_log_level() -> LogLevel {
+strandcut-core::diag::fn pub fn prefer_existing_user_dir(dir: PathBuf) -> PathBuf {
+strandcut-core::diag::fn pub fn rank(self) -> u8 {
+strandcut-core::diag::fn pub fn set_min_log_level(level: LogLevel) {
+strandcut-core::diag::fn pub fn user_data_dir() -> Option<PathBuf> {
+strandcut-core::diag::fn pub fn user_data_dir_from(
+strandcut-core::effects::const ALL
+strandcut-core::effects::const CURVE_BLUE
+strandcut-core::effects::const CURVE_GREEN
+strandcut-core::effects::const CURVE_MASTER
+strandcut-core::effects::const CURVE_RED
+strandcut-core::effects::enum EffectCategory
+strandcut-core::effects::fn pub fn build_lut(&self, channel: usize) -> [u8; 256] {
+strandcut-core::effects::fn pub fn channel(&self, index: usize) -> &Vec<(f64, f64)> {
+strandcut-core::effects::fn pub fn channel_mut(&mut self, index: usize) -> &mut Vec<(f64, f64)> {
+strandcut-core::effects::fn pub fn def(&self) -> &'static EffectDef {
+strandcut-core::effects::fn pub fn effect_defs() -> &'static [EffectDef] {
+strandcut-core::effects::fn pub fn evaluate(&self, channel: usize, x: f64) -> f64 {
+strandcut-core::effects::fn pub fn from_id(id: &str) -> Option<EffectKind> {
+strandcut-core::effects::fn pub fn id(&self) -> &'static str {
+strandcut-core::effects::fn pub fn is_identity(&self) -> bool {
+strandcut-core::effects::fn pub fn label_en(&self) -> &'static str {
+strandcut-core::effects::fn pub fn label_zh(&self) -> &'static str {
+strandcut-core::effects::fn pub fn monotone_cubic(points: &[(f64, f64)], x: f64) -> f64 {
+strandcut-core::effects::fn pub fn parse_cube(text: &str) -> std::result::Result<CubeLut, String> {
+strandcut-core::effects::fn pub fn sample(&self, rgb: [f32; 3]) -> [f32; 3] {
+strandcut-core::effects::fn pub fn validate(&self) -> Result<()> {
+strandcut-core::effects::struct CubeLut
+strandcut-core::effects::struct CurveSet
+strandcut-core::effects::struct EffectDef
+strandcut-core::effects::struct ParamDef
+strandcut-core::enum CoreError
+strandcut-core::mod diag
+strandcut-core::mod effects
+strandcut-core::mod p1
+strandcut-core::mod registry
+strandcut-core::mod subtitle
+strandcut-core::model::const ALL
+strandcut-core::model::const CANVAS_MAX_DIM
+strandcut-core::model::const CANVAS_MAX_FPS
+strandcut-core::model::const CANVAS_MIN_DIM
+strandcut-core::model::const CANVAS_MIN_FPS
+strandcut-core::model::const EXPORT_AUDIO_KBPS_MAX
+strandcut-core::model::const EXPORT_AUDIO_KBPS_MIN
+strandcut-core::model::const EXPORT_CRF_MAX
+strandcut-core::model::const EXPORT_CRF_MIN
+strandcut-core::model::const MARKER_DEFAULT_COLOR
+strandcut-core::model::const MARKER_NAME_MAX_CHARS
+strandcut-core::model::const PROJECT_FORMAT_VERSION
+strandcut-core::model::const TRACK_GAIN_MAX
+strandcut-core::model::enum ClipKind
+strandcut-core::model::enum ExportCodec
+strandcut-core::model::enum ExportContainer
+strandcut-core::model::enum ExportEncoder
+strandcut-core::model::enum ExportPixelFormat
+strandcut-core::model::enum ExportResolution
+strandcut-core::model::enum MediaKind
+strandcut-core::model::enum SubtitleExportMode
+strandcut-core::model::enum TextAlign
+strandcut-core::model::enum TitleAnchor
+strandcut-core::model::fn pub fn active_timeline(&self) -> Result<&Timeline> {
+strandcut-core::model::fn pub fn alloc_id(&mut self) -> u64 {
+strandcut-core::model::fn pub fn any_solo(&self) -> bool {
+strandcut-core::model::fn pub fn basic(id: ClipId, kind: ClipKind, start_secs: f64, duration_secs: f64) -> Self {
+strandcut-core::model::fn pub fn burns(&self) -> bool {
+strandcut-core::model::fn pub fn check_no_overlap(&self, candidate: &Clip) -> Result<()> {
+strandcut-core::model::fn pub fn clips_sorted(&self) -> Vec<&Clip> {
+strandcut-core::model::fn pub fn default_audio_codec(&self, codec: ExportCodec) -> Option<&'static str> {
+strandcut-core::model::fn pub fn duration_secs(&self) -> f64 {
+strandcut-core::model::fn pub fn embeds(&self) -> bool {
+strandcut-core::model::fn pub fn end_secs(&self) -> f64 {
+strandcut-core::model::fn pub fn evaluated_at(&self, t: f64) -> crate::p1::EvaluatedProps {
+strandcut-core::model::fn pub fn even_floor_dim(dim: u32) -> u32 {
+strandcut-core::model::fn pub fn extension(&self) -> &'static str {
+strandcut-core::model::fn pub fn ffmpeg_name(&self) -> &'static str {
+strandcut-core::model::fn pub fn ffmpeg_name_for(&self, codec: ExportCodec) -> &'static str {
+strandcut-core::model::fn pub fn find_clip(&self, clip_id: ClipId) -> Result<(TrackId, &Clip)> {
+strandcut-core::model::fn pub fn is_audio_only(&self) -> bool {
+strandcut-core::model::fn pub fn label(&self) -> &'static str {
+strandcut-core::model::fn pub fn mapped_crf(&self) -> u8 {
+strandcut-core::model::fn pub fn marker(&self, marker_id: MarkerId) -> Result<&Marker> {
+strandcut-core::model::fn pub fn markers_sorted(&self) -> Vec<&Marker> {
+strandcut-core::model::fn pub fn media_item(&self, media_id: MediaId) -> Result<&MediaItem> {
+strandcut-core::model::fn pub fn new(id: MarkerId, time_secs: f64) -> Self {
+strandcut-core::model::fn pub fn new(id: TimelineId, name: impl Into<String>, width: u32, height: u32, fps: f64) -> Self {
+strandcut-core::model::fn pub fn new(id: TrackId, name: impl Into<String>) -> Self {
+strandcut-core::model::fn pub fn new(name: impl Into<String>) -> Self {
+strandcut-core::model::fn pub fn next_marker_after(&self, time_secs: f64) -> Option<&Marker> {
+strandcut-core::model::fn pub fn overlaps(&self, other: &Clip) -> bool {
+strandcut-core::model::fn pub fn prev_marker_before(&self, time_secs: f64) -> Option<&Marker> {
+strandcut-core::model::fn pub fn resolved_dimensions(&self, canvas_w: u32, canvas_h: u32) -> (u32, u32) {
+strandcut-core::model::fn pub fn resolved_fps(&self, canvas_fps: f64) -> f64 {
+strandcut-core::model::fn pub fn short_side(&self) -> Option<u32> {
+strandcut-core::model::fn pub fn size_factor(&self) -> f64 {
+strandcut-core::model::fn pub fn source_span_secs(&self) -> f64 {
+strandcut-core::model::fn pub fn source_time_at(&self, t: f64) -> f64 {
+strandcut-core::model::fn pub fn subtitle_codec(&self) -> Option<&'static str> {
+strandcut-core::model::fn pub fn subtitle_default() -> Self {
+strandcut-core::model::fn pub fn supports_codec(&self, codec: ExportCodec) -> bool {
+strandcut-core::model::fn pub fn supports_faststart(&self) -> bool {
+strandcut-core::model::fn pub fn timeline(&self, timeline_id: TimelineId) -> Result<&Timeline> {
+strandcut-core::model::fn pub fn timeline_mut(&mut self, timeline_id: TimelineId) -> Result<&mut Timeline> {
+strandcut-core::model::fn pub fn timeline_time_at_source(&self, source_time: f64) -> f64 {
+strandcut-core::model::fn pub fn title_style(&self) -> TextStyle {
+strandcut-core::model::fn pub fn track(&self, track_id: TrackId) -> Result<&Track> {
+strandcut-core::model::fn pub fn track_audible(&self, track: &Track) -> bool {
+strandcut-core::model::fn pub fn track_mut(&mut self, track_id: TrackId) -> Result<&mut Track> {
+strandcut-core::model::fn pub fn validate(&self) -> Result<()> {
+strandcut-core::model::fn pub fn validate_canvas(width: u32, height: u32, fps: f64) -> Result<()> {
+strandcut-core::model::fn pub fn validate_mix(&self) -> Result<()> {
+strandcut-core::model::fn pub fn validate_track_mix(gain: f64, pan: f64) -> Result<()> {
+strandcut-core::model::struct Clip
+strandcut-core::model::struct ExportPreferences
+strandcut-core::model::struct Marker
+strandcut-core::model::struct MediaItem
+strandcut-core::model::struct Project
+strandcut-core::model::struct TextStyle
+strandcut-core::model::struct Timeline
+strandcut-core::model::struct Track
+strandcut-core::model::type ClipId
+strandcut-core::model::type MarkerId
+strandcut-core::model::type MediaId
+strandcut-core::model::type TimelineId
+strandcut-core::model::type TrackId
+strandcut-core::p1::const ALL
+strandcut-core::p1::const BEZIER_DEFAULT_HANDLES
+strandcut-core::p1::const SPEED_MAX
+strandcut-core::p1::const SPEED_MIN
+strandcut-core::p1::const TRANSITION_MAX_SECS
+strandcut-core::p1::const TRANSITION_MIN_SECS
+strandcut-core::p1::enum Easing
+strandcut-core::p1::enum EffectKind
+strandcut-core::p1::enum KeyframeProperty
+strandcut-core::p1::enum TransitionKind
+strandcut-core::p1::fn pub fn all_params(&self) -> Vec<f64> {
+strandcut-core::p1::fn pub fn apply(&self, u: f64) -> f64 {
+strandcut-core::p1::fn pub fn cubic_bezier_ease(handles: [f64; 4], u_in: f64) -> f64 {
+strandcut-core::p1::fn pub fn effective_transition(
+strandcut-core::p1::fn pub fn evaluate(
+strandcut-core::p1::fn pub fn evaluate_track(track: &[Keyframe], fraction: f64, static_value: f64) -> f64 {
+strandcut-core::p1::fn pub fn fraction_at_source_offset(&self, duration_secs: f64, source_offset: f64) -> f64 {
+strandcut-core::p1::fn pub fn has_active_features(&self) -> bool {
+strandcut-core::p1::fn pub fn has_active_speed(&self) -> bool {
+strandcut-core::p1::fn pub fn has_speed_curve(&self) -> bool {
+strandcut-core::p1::fn pub fn is_active(&self) -> bool {
+strandcut-core::p1::fn pub fn is_empty(&self) -> bool {
+strandcut-core::p1::fn pub fn label(&self) -> &'static str {
+strandcut-core::p1::fn pub fn neutral_value(&self) -> f64 {
+strandcut-core::p1::fn pub fn new(fraction: f64, value: f64) -> Self {
+strandcut-core::p1::fn pub fn new(kind: EffectKind) -> Self {
+strandcut-core::p1::fn pub fn param(&self, index: usize) -> f64 {
+strandcut-core::p1::fn pub fn remove_at(&mut self, property: KeyframeProperty, fraction: f64) -> Option<Keyframe> {
+strandcut-core::p1::fn pub fn set_param(&mut self, index: usize, value: f64) {
+strandcut-core::p1::fn pub fn source_offset_at_fraction(&self, duration_secs: f64, fraction: f64) -> f64 {
+strandcut-core::p1::fn pub fn source_span_secs(&self, duration_secs: f64) -> f64 {
+strandcut-core::p1::fn pub fn speed_at_fraction(&self, fraction: f64) -> f64 {
+strandcut-core::p1::fn pub fn split_at(&self, split_fraction: f64) -> (ClipKeyframes, ClipKeyframes) {
+strandcut-core::p1::fn pub fn track(&self, property: KeyframeProperty) -> &[Keyframe] {
+strandcut-core::p1::fn pub fn track_mut(&mut self, property: KeyframeProperty) -> &mut Vec<Keyframe> {
+strandcut-core::p1::fn pub fn upsert(&mut self, property: KeyframeProperty, keyframe: Keyframe) -> Option<Keyframe> {
+strandcut-core::p1::fn pub fn validate(&self) -> Result<()> {
+strandcut-core::p1::fn pub fn validate(&self, clip_duration_secs: f64) -> Result<()> {
+strandcut-core::p1::fn pub fn value_range(&self) -> (f64, f64) {
+strandcut-core::p1::fn pub fn video_weights(&self, progress: f64) -> (f64, f64) {
+strandcut-core::p1::fn pub fn weights(&self, progress: f64) -> (f64, f64) {
+strandcut-core::p1::struct ClipKeyframes
+strandcut-core::p1::struct ClipP1
+strandcut-core::p1::struct Effect
+strandcut-core::p1::struct EvaluatedProps
+strandcut-core::p1::struct Keyframe
+strandcut-core::p1::struct Transition
+strandcut-core::project_io::const LEGACY_PROJECT_FILE_EXTENSION
+strandcut-core::project_io::const PROJECT_FILE_EXTENSION
+strandcut-core::project_io::enum ProjectIoError
+strandcut-core::project_io::fn pub fn canonical_project_path(path: &Path) -> PathBuf {
+strandcut-core::project_io::fn pub fn is_project_path(path: &Path) -> bool {
+strandcut-core::project_io::fn pub fn load_project(path: &Path) -> Result<Project> {
+strandcut-core::project_io::fn pub fn migrate_project(mut project: Project) -> Result<Project> {
+strandcut-core::project_io::fn pub fn save_project_atomic(project: &Project, path: &Path) -> Result<()> {
+strandcut-core::project_io::type Result
+strandcut-core::registry::const COMMANDS
+strandcut-core::registry::enum DisabledReason
+strandcut-core::registry::enum Requirement
+strandcut-core::registry::enum UiLang
+strandcut-core::registry::fn pub fn alias_binding(&self) -> Option<Shortcut> {
+strandcut-core::registry::fn pub fn bindable_commands() -> impl Iterator<Item = &'static CommandMeta> {
+strandcut-core::registry::fn pub fn canonical_key(raw: &str) -> Option<String> {
+strandcut-core::registry::fn pub fn category(&self, lang: UiLang) -> &'static str {
+strandcut-core::registry::fn pub fn command(id: &str) -> Option<&'static CommandMeta> {
+strandcut-core::registry::fn pub fn command_for_mcp_tool(tool: &str) -> Option<&'static CommandMeta> {
+strandcut-core::registry::fn pub fn default_binding(&self) -> Option<Shortcut> {
+strandcut-core::registry::fn pub fn description(&self, lang: UiLang) -> &'static str {
+strandcut-core::registry::fn pub fn disabled_reason(&self, ctx: &CommandContext) -> Option<DisabledReason> {
+strandcut-core::registry::fn pub fn effective(&self, id: &str) -> Option<Shortcut> {
+strandcut-core::registry::fn pub fn from_pref_text(text: &str) -> Keymap {
+strandcut-core::registry::fn pub fn is_enabled(&self, ctx: &CommandContext) -> bool {
+strandcut-core::registry::fn pub fn is_overridden(&self, id: &str) -> bool {
+strandcut-core::registry::fn pub fn label(&self, lang: UiLang) -> &'static str {
+strandcut-core::registry::fn pub fn lookup(&self, pressed: &Shortcut) -> Option<&'static CommandMeta> {
+strandcut-core::registry::fn pub fn new() -> Keymap {
+strandcut-core::registry::fn pub fn new(ctrl: bool, shift: bool, alt: bool, raw_key: &str) -> Option<Shortcut> {
+strandcut-core::registry::fn pub fn override_count(&self) -> usize {
+strandcut-core::registry::fn pub fn parse(text: &str) -> Result<Shortcut, String> {
+strandcut-core::registry::fn pub fn rebind(&mut self, id: &str, binding: Option<Shortcut>) -> Result<(), ShortcutConflict> {
+strandcut-core::registry::fn pub fn reset(&mut self) {
+strandcut-core::registry::fn pub fn text(&self, lang: UiLang) -> &'static str {
+strandcut-core::registry::fn pub fn to_pref_lines(&self) -> Vec<String> {
+strandcut-core::registry::fn pub fn tooltip(&self, lang: UiLang, keymap: &Keymap, ctx: &CommandContext) -> String {
+strandcut-core::registry::struct CommandContext
+strandcut-core::registry::struct CommandMeta
+strandcut-core::registry::struct Keymap
+strandcut-core::registry::struct Shortcut
+strandcut-core::registry::struct ShortcutConflict
+strandcut-core::subtitle::enum SubtitleFormat
+strandcut-core::subtitle::fn pub fn clean_cue_text(raw: &str) -> String {
+strandcut-core::subtitle::fn pub fn extension(&self) -> &'static str {
+strandcut-core::subtitle::fn pub fn from_path(path: &std::path::Path) -> Option<SubtitleFormat> {
+strandcut-core::subtitle::fn pub fn parse_srt(text: &str) -> ParsedSubtitles {
+strandcut-core::subtitle::fn pub fn parse_subtitles(text: &str) -> ParsedSubtitles {
+strandcut-core::subtitle::fn pub fn parse_vtt(text: &str) -> ParsedSubtitles {
+strandcut-core::subtitle::fn pub fn serialize(cues: &[SubtitleCue], format: SubtitleFormat) -> String {
+strandcut-core::subtitle::fn pub fn to_srt(cues: &[SubtitleCue]) -> String {
+strandcut-core::subtitle::fn pub fn to_vtt(cues: &[SubtitleCue]) -> String {
+strandcut-core::subtitle::struct ParsedSubtitles
+strandcut-core::subtitle::struct SubtitleCue
+strandcut-core::type Result

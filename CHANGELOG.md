@@ -68,6 +68,20 @@
 - 中文全量画廊页面无像素基线（跨平台确定性状态板为 ASCII 英文，
   中文界面靠人工/局部复测）。
 
+## [Unreleased]
+
+### 新增（Added）
+
+- 批 A（工程化）：全 workspace 巨石拆分（main.rs 9162→972、
+  session.rs 5492→7 文件、mcp state.rs 2107→6 文件；export/ai 内嵌
+  测试移至同级文件），新增 `strandcut-core` 行数棘轮守卫
+  （产品码 1500 行 / 测试 2000 行，command.rs、registry.rs、i18n.rs
+  豁免并附理由）；single_entry_guard 扫描扩展到 bin 全部源文件。
+- 批 B（工程化）：7 个 crate 公开 API 快照（docs/api-snapshot/，
+  共 1265 项，含函数签名行）；`api_snapshot` 守卫测试比对，
+  `STRANDCUT_UPDATE_API_SNAPSHOT=1` 重生成；删除/改名/签名变更须
+  更新快照并记 CHANGELOG。
+
 ## [0.1.11] - 2026-12-29
 
 ### 新增（Added）
