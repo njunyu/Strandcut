@@ -523,26 +523,11 @@ fn decode_step(
     let generation = active.request.generation;
     let segment_index = active.request.segment_index;
 
-    while let Some(frame) = active.decoder.take_video_frame() {
-        // Speed-aware retiming: source pts -> timeline via the
-        // clip's speed integral inverse.
-        let timeline_pts = segment.clip.timeline_time_at_source(frame.pts_secs);
-        if timeline_pts >= segment.render_end_secs() {
-            active.video_done = true;
-            continue;
-        }
-        if timeline_pts < segment.start_secs - 0.5 {
-            continue; // seek landed early; not part of the clip
-        }
-        let queued = QueuedFrame {
-            generation,
-            timeline_pts_secs: timeline_pts,
-            frame,
-        };
-        if video_tx.send(queued).is_err() {
-            return Ok(false); // UI gone; stop quietly
-        }
-    }
+    // Audio is forwarded before video on purpose: the video
+    // channel has bounded backpressure (12 frames) and can block
+    // this worker when preview decoding falls behind. Draining
+    // audio first keeps the sound track continuous instead of
+    // starving it behind a slow 4K picture.
     if let Some(mut stretcher) = active.stretcher.take() {
         // Speed path: feed source chunks to the stretcher,
         // queue stretched output on the timeline cursor.
@@ -629,6 +614,28 @@ fn decode_step(
                 return Ok(false);
             }
         }
+    }
+
+    while let Some(frame) = active.decoder.take_video_frame() {
+        // Speed-aware retiming: source pts -> timeline via the
+        // clip's speed integral inverse.
+        let timeline_pts = segment.clip.timeline_time_at_source(frame.pts_secs);
+        if timeline_pts >= segment.render_end_secs() {
+            active.video_done = true;
+            continue;
+        }
+        if timeline_pts < segment.start_secs - 0.5 {
+            continue; // seek landed early; not part of the clip
+        }
+        let queued = QueuedFrame {
+            generation,
+            timeline_pts_secs: timeline_pts,
+            frame,
+        };
+        // Preview backpressure: drop the frame instead of blocking
+        // the worker. A full video channel must never starve audio
+        // chunks that are interleaved in the same container.
+        let _ = video_tx.try_send(queued);
     }
 
     if active.video_done && active.audio_done {
@@ -727,7 +734,7 @@ mod tests {
                 assert_eq!(audio.generation, 7);
                 audio_chunks += 1;
             }
-            match thread.recv_event_timeout(Duration::from_millis(50)) {
+            match thread.recv_event_timeout(Duration::from_millis(5)) {
                 Some(DecodeEvent::Opened { has_audio, .. }) => {
                     opened = true;
                     assert!(has_audio);

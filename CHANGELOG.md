@@ -22,6 +22,19 @@
   pcm_s16le mov 全程解码）。实测 46.6s/2331 帧 1080p50 素材完整
   解码，音频块正常产出。
 
+- **播放无声音（音频时钟与解码背压死锁）**：即使视频正常播放、设备
+  打开成功，音频也可能长时间静音。根因有三层：`AudioOutput` 只接受
+  `F32` 设备格式；音频时钟把欠载补零也计入播放进度，导致播放头越过
+  尚未解码的音频块，`fill_audio` 将其当作过期块丢弃；`fill_audio`
+  还会在等待音频时向环形缓冲注入未来静音，且视频 `sync_channel` 的
+  背压会阻塞同一解码线程，使音频块永远追不上播放头。修复：cpal 回调
+  支持 F32/I16/U16/I32/U32/F64/U8 并区分真实样本与欠载样本；欠载时
+  音频时钟暂停、`fill_audio` 不再注入未来静音并周期性重锚混音游标；
+  `decode_step` 先转发音频、视频满则丢弃预览帧，预卷音频块及时清理。
+  实测 `DSC_2918.MOV` 混音峰值恢复至 -13 dB（与源文件一致），
+  新增回归测试 `fill_cpal_output_converts_samples_and_counts_underrun`
+  与 `playback_delivers_real_audio_without_starvation`。
+
 - 可诊断性（批 1）：libav 播放致命解码错误现在同时显示在监视器
   画面上（不只状态栏）；默认构建开始播放时明确提示"播放无音频，
   音频需 libav 构建"（双语，Key::DefaultBuildNoAudio）；FFmpeg/

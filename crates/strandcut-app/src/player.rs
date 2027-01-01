@@ -21,7 +21,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use strandcut_media::compose::{
@@ -48,9 +48,73 @@ const MIX_BLOCK_SECS: f64 = 0.1;
 struct AudioOutput {
     _stream: cpal::Stream,
     ring: Arc<Mutex<VecDeque<f32>>>,
-    played_frames: Arc<AtomicU64>,
+    /// Samples actually delivered from the ring (not silence).
+    played_samples: Arc<AtomicU64>,
+    /// Samples filled with silence because the ring was empty
+    /// (diagnostic, read by tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    underrun_samples: Arc<AtomicU64>,
     sample_rate: u32,
     channels: u16,
+}
+
+/// Convert the f32 mix bus into whatever sample format the
+/// device exposes, counting real vs underrun samples so the
+/// audio clock never advances over silence.
+fn fill_cpal_output<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    output: &mut [T],
+    channels: u16,
+    ring: &Arc<Mutex<VecDeque<f32>>>,
+    played: &Arc<AtomicU64>,
+    underrun: &Arc<AtomicU64>,
+) {
+    let mut ring = ring.lock().unwrap();
+    let channels = channels.max(1) as usize;
+    let mut good = 0u64;
+    let mut missing = 0u64;
+    for frame in output.chunks_exact_mut(channels) {
+        for sample in frame.iter_mut() {
+            match ring.pop_front() {
+                Some(value) => {
+                    *sample = T::from_sample(value);
+                    good += 1;
+                }
+                None => {
+                    *sample = T::EQUILIBRIUM;
+                    missing += 1;
+                }
+            }
+        }
+    }
+    played.fetch_add(good, Ordering::Relaxed);
+    underrun.fetch_add(missing, Ordering::Relaxed);
+}
+
+fn build_cpal_stream<T: cpal::SizedSample + cpal::FromSample<f32> + 'static>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    channels: u16,
+    ring: &Arc<Mutex<VecDeque<f32>>>,
+    played: &Arc<AtomicU64>,
+    underrun: &Arc<AtomicU64>,
+) -> Result<cpal::Stream, cpal::Error> {
+    let callback_ring = ring.clone();
+    let callback_played = played.clone();
+    let callback_underrun = underrun.clone();
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            fill_cpal_output(
+                output,
+                channels,
+                &callback_ring,
+                &callback_played,
+                &callback_underrun,
+            )
+        },
+        |error| eprintln!("strandcut audio output error: {error}"),
+        None,
+    )
 }
 
 impl AudioOutput {
@@ -62,44 +126,84 @@ impl AudioOutput {
         let supported = device
             .default_output_config()
             .map_err(|e| format!("audio output config: {e}"))?;
-        if supported.sample_format() != cpal::SampleFormat::F32 {
-            return Err(format!(
-                "audio device sample format {:?} not supported yet (need f32)",
-                supported.sample_format()
-            ));
-        }
         let config: cpal::StreamConfig = supported.into();
         let channels = config.channels;
         let sample_rate = config.sample_rate;
         let ring: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
-        let played_frames = Arc::new(AtomicU64::new(0));
-        let callback_ring = ring.clone();
-        let callback_played = played_frames.clone();
-        let stream = device
-            .build_output_stream(
+        let played_samples = Arc::new(AtomicU64::new(0));
+        let underrun_samples = Arc::new(AtomicU64::new(0));
+        let stream = match supported.sample_format() {
+            cpal::SampleFormat::F32 => build_cpal_stream::<f32>(
+                &device,
                 config,
-                move |output: &mut [f32], _info| {
-                    let mut ring = callback_ring.lock().unwrap();
-                    let mut frames = 0u64;
-                    for frame in output.chunks_exact_mut(channels as usize) {
-                        for sample in frame.iter_mut() {
-                            *sample = ring.pop_front().unwrap_or(0.0);
-                        }
-                        frames += 1;
-                    }
-                    callback_played.fetch_add(frames, Ordering::Relaxed);
-                },
-                |error| eprintln!("strandcut audio output error: {error}"),
-                None,
-            )
-            .map_err(|e| format!("open audio output: {e}"))?;
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::I16 => build_cpal_stream::<i16>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::U16 => build_cpal_stream::<u16>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::I32 => build_cpal_stream::<i32>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::U32 => build_cpal_stream::<u32>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::F64 => build_cpal_stream::<f64>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            cpal::SampleFormat::U8 => build_cpal_stream::<u8>(
+                &device,
+                config,
+                channels,
+                &ring,
+                &played_samples,
+                &underrun_samples,
+            ),
+            other => {
+                return Err(format!(
+                    "audio device sample format {other:?} not supported"
+                ))
+            }
+        }
+        .map_err(|e| format!("open audio output: {e}"))?;
         stream
             .play()
             .map_err(|e| format!("start audio output: {e}"))?;
         Ok(AudioOutput {
             _stream: stream,
             ring,
-            played_frames,
+            played_samples,
+            underrun_samples,
             sample_rate,
             channels,
         })
@@ -118,8 +222,16 @@ impl AudioOutput {
         self.ring.lock().unwrap().clear();
     }
 
+    /// Frames of real (non-silence) audio delivered by the device.
+    /// Underrun silence is not counted in `played_samples`, so the
+    /// audio clock pauses instead of running past undecoded chunks.
     fn played_frames(&self) -> u64 {
-        self.played_frames.load(Ordering::Relaxed)
+        self.played_samples.load(Ordering::Relaxed) / self.channels.max(1) as u64
+    }
+
+    #[cfg(test)]
+    fn underrun_samples(&self) -> u64 {
+        self.underrun_samples.load(Ordering::Relaxed)
     }
 }
 
@@ -187,6 +299,10 @@ pub struct Player {
     gate: ForegroundGate,
     position_secs: f64,
     audio_queued_until: f64,
+    /// Wall-clock instant when the audio filler first started
+    /// waiting for an assigned lane's audio (None = not waiting).
+    /// Bounds the wait so a broken lane cannot freeze playback.
+    audio_waiting_since: Option<Instant>,
     /// Peak levels (L, R) of the most recently mixed bus
     /// block, for the timeline meters (adaptation #14).
     /// `None` until a block is mixed (no device / not
@@ -259,6 +375,7 @@ impl Player {
             gate,
             position_secs: 0.0,
             audio_queued_until: 0.0,
+            audio_waiting_since: None,
             last_levels: None,
             track_levels: std::collections::HashMap::new(),
             loudness,
@@ -325,6 +442,7 @@ impl Player {
         }
         self.wall_clock.start(self.position_secs, now);
         self.audio_queued_until = self.position_secs;
+        self.audio_waiting_since = None;
         self.playing = true;
         Ok(())
     }
@@ -352,6 +470,7 @@ impl Player {
         }
         self.wall_clock.seek(self.position_secs, now);
         self.audio_queued_until = self.position_secs;
+        self.audio_waiting_since = None;
         self.playing = was_playing;
     }
 
@@ -385,8 +504,8 @@ impl Player {
         }
         self.position_secs = position;
         self.assign_lanes(position);
-        self.drain_lanes()?;
-        self.fill_audio(position);
+        self.drain_lanes(position)?;
+        self.fill_audio(position, now);
 
         // Composite if any lane has a newly-due frame.
         let mut dirty = false;
@@ -548,7 +667,7 @@ impl Player {
         }
     }
 
-    fn drain_lanes(&mut self) -> Result<(), String> {
+    fn drain_lanes(&mut self, position: f64) -> Result<(), String> {
         for lane in &mut self.lanes {
             while let Some(event) = lane.thread.try_recv_event() {
                 match event {
@@ -589,13 +708,28 @@ impl Player {
                     lane.frame_queue.push(frame);
                 }
             }
-            while lane.audio_pending.len() < 32 {
+            // Pre-roll chunks from a keyframe seek before the
+            // playhead can never be mixed; drop them so they do
+            // not occupy the pending window and stall delivery.
+            while lane
+                .audio_pending
+                .front()
+                .map(|a| a.timeline_start_secs + a.chunk.duration_secs() <= position)
+                .unwrap_or(false)
+            {
+                lane.audio_pending.pop_front();
+            }
+            while lane.audio_pending.len() < 256 {
                 let Some(audio) = lane.thread.try_recv_audio() else {
                     break;
                 };
-                if audio.generation == lane.generation {
-                    lane.audio_pending.push_back(audio);
+                if audio.generation != lane.generation {
+                    continue;
                 }
+                if audio.timeline_start_secs + audio.chunk.duration_secs() <= position {
+                    continue;
+                }
+                lane.audio_pending.push_back(audio);
             }
         }
         Ok(())
@@ -604,9 +738,9 @@ impl Player {
     /// Mix audio blocks up to AUDIO_BUFFER_SECS ahead. A block is
     /// held back while an assigned unmuted lane that should
     /// contribute has not delivered yet (brief ring underrun
-    /// beats desync); blocks already behind the playhead are
-    /// mixed with whatever is available (silence for missing).
-    fn fill_audio(&mut self, position: f64) {
+    /// beats desync); a 500ms cap prevents a broken lane from
+    /// freezing playback forever.
+    fn fill_audio(&mut self, position: f64, now: Instant) {
         let Some(audio) = &self.audio else {
             return;
         };
@@ -634,8 +768,26 @@ impl Player {
                         .map(|a| a.timeline_start_secs + a.chunk.duration_secs() < block_end)
                         .unwrap_or(true)
             });
-            if waiting && block_start > position + 0.02 {
-                break;
+            if waiting {
+                let since = self.audio_waiting_since.get_or_insert(now);
+                // Never inject silence ahead of a lane that owes
+                // audio: the audio clock pauses on underrun, so
+                // once real chunks arrive they are mixed at their
+                // true timeline position instead of being discarded
+                // as "late" against a buffer of synthetic silence.
+                // Re-anchor the mix cursor periodically while the
+                // ring is empty in case it drifted ahead.
+                if now.duration_since(*since) < Duration::from_millis(500)
+                    || audio.buffered_secs() >= 0.02
+                {
+                    break;
+                }
+                audio.clear();
+                self.audio_queued_until = position;
+                self.audio_waiting_since = None;
+                continue;
+            } else {
+                self.audio_waiting_since = None;
             }
             let frames = ((block_end - block_start) * rate as f64).round() as usize;
             if frames == 0 {
@@ -823,9 +975,84 @@ mod tests {
         PlaybackSegment::from_clip(clip, path, track_index, false)
     }
 
-    /// Two-track playback: blue below, half-opacity red above;
-    /// composited frames must be purple-ish at canvas size, and
-    /// playback runs to the end (wall clock without a device).
+    /// Device sample formats other than f32 must be converted,
+    /// and silence from an empty ring must be counted separately
+    /// so the audio clock never advances over it.
+    #[test]
+    fn fill_cpal_output_converts_samples_and_counts_underrun() {
+        let ring = Arc::new(Mutex::new(VecDeque::from(vec![0.5f32, -0.5, 0.25, -0.25])));
+        let played = Arc::new(AtomicU64::new(0));
+        let underrun = Arc::new(AtomicU64::new(0));
+        let mut output = [0i16; 6];
+        fill_cpal_output(&mut output, 2, &ring, &played, &underrun);
+        assert_eq!(&output, &[16384, -16384, 8192, -8192, 0, 0]);
+        assert_eq!(played.load(Ordering::Relaxed), 4);
+        assert_eq!(underrun.load(Ordering::Relaxed), 2);
+
+        let ring = Arc::new(Mutex::new(VecDeque::from(vec![0.5f32, -0.5])));
+        let played = Arc::new(AtomicU64::new(0));
+        let underrun = Arc::new(AtomicU64::new(0));
+        let mut output = [0.0f32; 4];
+        fill_cpal_output(&mut output, 2, &ring, &played, &underrun);
+        assert_eq!(&output, &[0.5, -0.5, 0.0, 0.0]);
+        assert_eq!(played.load(Ordering::Relaxed), 2);
+        assert_eq!(underrun.load(Ordering::Relaxed), 2);
+    }
+
+    /// Regression: slow video decode must not starve/release the
+    /// audio ring with synthetic silence and discard real chunks
+    /// as "late" (the silent-playback bug on heavy footage).
+    /// Skips when no audio device exists (headless/CI).
+    #[test]
+    fn playback_delivers_real_audio_without_starvation() {
+        let Some(sine) = make_color_media("audio", "black", 440) else {
+            return;
+        };
+        let mut player = Player::new(vec![segment(1, sine.clone(), 0, 1.0)], 2.0, 320, 240);
+        if !player.has_audio_output() {
+            let _ = std::fs::remove_file(&sine);
+            return;
+        }
+        player.play_from(0.0, Instant::now()).unwrap();
+        let mut max_level = (0.0f32, 0.0f32);
+        let mut stable_since: Option<(u64, usize)> = None;
+        let mut settled = false;
+        for tick in 0..150 {
+            let (_position, _frame, ended) = player.tick(Instant::now()).unwrap();
+            if let Some(levels) = player.levels() {
+                max_level = (max_level.0.max(levels.0), max_level.1.max(levels.1));
+            }
+            let underrun = player.audio.as_ref().unwrap().underrun_samples();
+            // Startup underrun is expected while the first chunks
+            // decode; once it stops growing for 10 ticks the ring
+            // must stay fed for the rest of playback.
+            match stable_since {
+                Some((value, count)) if value == underrun => {
+                    if count + 1 >= 10 {
+                        settled = true;
+                    } else {
+                        stable_since = Some((value, count + 1));
+                    }
+                }
+                _ => stable_since = Some((underrun, 0)),
+            }
+            if settled {
+                assert_eq!(
+                    player.audio.as_ref().unwrap().underrun_samples(),
+                    stable_since.unwrap().0,
+                    "audio ring starved after warmup"
+                );
+            }
+            if ended {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(settled, "audio ring never reached steady state");
+        assert!(max_level.0 > 0.05, "no audible signal: {max_level:?}");
+        let _ = std::fs::remove_file(&sine);
+    }
+
     #[test]
     fn bus_peaks_reports_real_levels() {
         assert_eq!(bus_peaks(&[], 2), (0.0, 0.0));
