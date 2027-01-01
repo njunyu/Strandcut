@@ -354,7 +354,23 @@ fn each_callback_is_bound_in_one_pane() {
 #[test]
 fn every_window_callback_is_wired_in_main() {
     let app = std::fs::read_to_string(manifest_dir().join("ui/app.slint")).expect("read app.slint");
-    let main = std::fs::read_to_string(manifest_dir().join("src/main.rs")).expect("read main.rs");
+    // Callback handlers live across the bin sources (main.rs + the
+    // domain modules split out in engineering batch A, incl. wiring/).
+    let src_dir = manifest_dir().join("src");
+    let mut main = std::fs::read_to_string(src_dir.join("main.rs")).expect("read main.rs");
+    for entry in std::fs::read_dir(&src_dir).expect("read src") {
+        let path = entry.expect("src entry").path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            main.push_str(&std::fs::read_to_string(&path).expect("read bin source"));
+        }
+    }
+    let wiring_dir = src_dir.join("wiring");
+    for entry in std::fs::read_dir(&wiring_dir).expect("read wiring") {
+        let path = entry.expect("wiring entry").path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            main.push_str(&std::fs::read_to_string(&path).expect("read wiring source"));
+        }
+    }
     let mut declared = Vec::new();
     for line in app.lines() {
         let line = line.trim_start();
