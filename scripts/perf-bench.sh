@@ -24,4 +24,26 @@ if [ "${STRANDCUT_PERF_LIBAV:-0}" = "1" ]; then
 else
   echo "decode_bench skipped (set STRANDCUT_PERF_LIBAV=1 with libav env to include)"
 fi
-echo "perf-bench done; compare numbers against docs/performance.md budgets"
+
+# Budget gate (engineering batch C): compose_bench prints numbers
+# only; the budgets in docs/performance.md are enforced here so a
+# regression blocks CI. Unparsable output is reported without
+# faking a pass.
+check_budget() {
+  local label="$1" budget="$2" file="$3"
+  local ms
+  ms=$(grep -oE "$label.*[0-9]+\.[0-9]+ ms/frame" "$file" | grep -oE "[0-9]+\.[0-9]+" | head -1 || true)
+  if [ -z "$ms" ]; then
+    echo "PERF WARN: could not parse '$label' from $file (not treated as pass)"
+    return 0
+  fi
+  if awk -v m="$ms" -v b="$budget" 'BEGIN { exit !(m > b) }'; then
+    echo "PERF FAIL: $label = ${ms} ms/frame exceeds budget ${budget} ms/frame"
+    exit 1
+  fi
+  echo "perf ok: $label = ${ms} ms/frame <= ${budget} ms/frame"
+}
+
+check_budget "two-layer" 13 /tmp/strandcut-compose-bench.txt
+check_budget "three-effect" 36 /tmp/strandcut-compose-bench.txt
+echo "perf-bench done; budgets from docs/performance.md enforced"

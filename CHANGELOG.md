@@ -77,6 +77,9 @@
   测试移至同级文件），新增 `strandcut-core` 行数棘轮守卫
   （产品码 1500 行 / 测试 2000 行，command.rs、registry.rs、i18n.rs
   豁免并附理由）；single_entry_guard 扫描扩展到 bin 全部源文件。
+- 批 C（工程化）：perf 预算门禁生效——`scripts/perf-bench.sh`
+  解析 compose_bench 数值并对 docs/performance.md 预算强制退出码；
+  CI perf job 改为 push/PR 阻断（原仅定时/手动）。
 - 批 B（工程化）：7 个 crate 公开 API 快照（docs/api-snapshot/，
   共 1265 项，含函数签名行）；`api_snapshot` 守卫测试比对，
   `STRANDCUT_UPDATE_API_SNAPSHOT=1` 重生成；删除/改名/签名变更须

@@ -267,7 +267,11 @@ jobs:
   # only — shared runners are too noisy for a PR gate until a
   # runner-specific baseline is calibrated.
   perf:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    # Blocking on push/PR too (engineering batch C): compose_bench
+    # asserts docs/performance.md budgets and fails the pipeline on
+    # breach. The libav decode bench stays schedule/dispatch-only
+    # (needs a synthetic 4K clip and takes minutes).
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

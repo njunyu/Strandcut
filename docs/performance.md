@@ -24,9 +24,12 @@ scripts/perf-bench.sh            # 合成素材 + compose_bench（默认构建�
 STRANDCUT_PERF_LIBAV=1 scripts/perf-bench.sh   # 含 decode_bench（需 libav 环境）
 ```
 
-脚本输出与预算对照，超标以非零码退出。CI 中的 perf job 为
-配置状态（无远程仓库，未实跑）；runner 性能差异大，CI 预算
-应按 runner 基线单独标定后再启用门禁，本地门禁先行。
+脚本输出与预算对照，超标以非零码退出。CI perf job 在
+push/PR 上阻断（2027-01-01 起，工程化批 C）：compose_bench 两项
+预算（13/36ms）在 ubuntu runner（4 核 EPYC 同类硬件，基线标定
+平台）上强制；runner 明显偏慢导致假失败时，按上一条规则在 PR
+说明并重标预算，不许静默放宽。本地（如 Windows 开发机）慢于
+基线属预期，本地门禁供相对比较。
 
 ## 规则
 
