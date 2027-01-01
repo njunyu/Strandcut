@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      update_visual_baseline:
+        description: '重录 docs/visual-baseline 基线（在 Linux runner 环境生成）并推送到 main'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 3 * * 1'
 
@@ -209,6 +214,8 @@ jobs:
 
   visual-regression:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust 1.101.0 (pinned, rust-toolchain.toml)
@@ -230,7 +237,27 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bash scripts/visual-regression.sh 2>&1 | tee visual.log || { msg=$(cat visual.log | tail -20 | sed 's/%/%25/g' | paste -sd'|' -); echo "::error title=visual regression::$msg"; exit 1; }
+          if [ "${{ inputs.update_visual_baseline }}" = "true" ]; then
+            # Manual baseline re-record: intentional UI change landed
+            # (component 2.0 batches); regenerate on the same runner
+            # environment the gate uses, then commit below.
+            bash scripts/visual-regression.sh --update 2>&1 | tee visual.log
+            echo "baselines regenerated; comparison skipped for this run"
+          else
+            bash scripts/visual-regression.sh 2>&1 | tee visual.log || { msg=$(cat visual.log | tail -20 | sed 's/%/%25/g' | paste -sd'|' -); echo "::error title=visual regression::$msg"; exit 1; }
+          fi
+      - name: Commit regenerated baselines
+        if: inputs.update_visual_baseline == true
+        run: |
+          git config user.name "strandcut-ci-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/visual-baseline
+          if git diff --cached --quiet; then
+            echo "baselines unchanged; nothing to commit"
+          else
+            git commit -m "chore: 重录应用视觉基线（组件工程 2.0 后） [skip ci]"
+            git push
+          fi
       - name: Upload visual shots
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
