@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Two binaries live in this crate (app + dev-only gallery); the app
+# is the default so `cargo run -p strandcut-app` stays unambiguous.
+default-run = "strandcut-app"
 
 # Binary name: `strandcut-app` for now so it does not collide with the
 # CLI's `strandcut` binary in the same target directory during P0.
