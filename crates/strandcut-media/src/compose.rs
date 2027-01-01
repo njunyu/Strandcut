@@ -645,7 +645,7 @@ pub fn mix_into_with_gain(
     src: &[f32],
     offset: usize,
     channels: usize,
-    gain_at: impl Fn(usize) -> f64,
+    mut gain_at: impl FnMut(usize) -> f64,
 ) {
     mix_into_with_stereo_gain(dst, src, offset, channels, |frame| {
         let gain = gain_at(frame);
@@ -668,28 +668,36 @@ pub fn pan_gains(pan: f64) -> (f64, f64) {
 /// Like [`mix_into_with_gain`], with separate left/right
 /// gains per frame (track pan). Channel parity picks the
 /// side (even = left, odd = right, matching `bus_peaks`);
-/// a mono bus uses the average of the two gains.
+/// a mono bus uses the average of the two gains. `gain_at`
+/// is called once per audio frame, not once per sample.
 pub fn mix_into_with_stereo_gain(
     dst: &mut [f32],
     src: &[f32],
     offset: usize,
     channels: usize,
-    gain_at: impl Fn(usize) -> (f64, f64),
+    mut gain_at: impl FnMut(usize) -> (f64, f64),
 ) {
     let channels = channels.max(1);
+    let mut gains = (0.0f64, 0.0f64);
+    let mut current_frame = usize::MAX;
     for (i, sample) in src.iter().enumerate() {
-        if let Some(slot) = dst.get_mut(offset + i) {
-            let frame = (offset + i) / channels;
-            let (left, right) = gain_at(frame);
-            let gain = if channels == 1 {
-                (left + right) / 2.0
-            } else if (offset + i) % channels % 2 == 0 {
-                left
-            } else {
-                right
-            };
-            *slot += sample * gain as f32;
+        let index = offset + i;
+        let Some(slot) = dst.get_mut(index) else {
+            continue;
+        };
+        let frame = index / channels;
+        if frame != current_frame {
+            gains = gain_at(frame);
+            current_frame = frame;
         }
+        let gain = if channels == 1 {
+            (gains.0 + gains.1) / 2.0
+        } else if index % channels % 2 == 0 {
+            gains.0
+        } else {
+            gains.1
+        };
+        *slot += sample * gain as f32;
     }
 }
 
@@ -1216,6 +1224,15 @@ mod tests {
         let mut bus = vec![0.0f32; 2];
         mix_into_with_stereo_gain(&mut bus, &[1.0, 1.0], 0, 1, |_| (1.0, 0.0));
         assert_eq!(bus, vec![0.5, 0.5]);
+        // Gain callback runs once per audio frame, not per sample.
+        let mut calls = 0usize;
+        let mut bus = vec![0.0f32; 8];
+        mix_into_with_stereo_gain(&mut bus, &[1.0; 8], 0, 2, |frame| {
+            calls += 1;
+            (frame as f64, 0.0)
+        });
+        assert_eq!(calls, 4);
+        assert_eq!(bus, vec![0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 3.0, 0.0]);
     }
 
     /// Golden-frame check (study #18): a fixed synthetic

@@ -93,6 +93,8 @@ strandcut-media::peaks::struct PeakBuilder
 strandcut-media::peaks::struct PeakData
 strandcut-media::peaks::struct WaveColumn
 strandcut-media::proxy::const DEFAULT_PROXY_CACHE_CAP_BYTES
+strandcut-media::proxy::const PROXY_BITRATE_THRESHOLD_BPS
+strandcut-media::proxy::const PROXY_FPS_THRESHOLD
 strandcut-media::proxy::const PROXY_MIN_LONG_EDGE
 strandcut-media::proxy::const PROXY_THRESHOLD_LONG_EDGE
 strandcut-media::proxy::enum ProxyState
@@ -110,13 +112,16 @@ strandcut-media::proxy::fn pub fn from_parts(canonical_path: &str, size_bytes: u
 strandcut-media::proxy::fn pub fn generate_proxy(source: &Path, width: u32, height: u32, dest: &Path) -> Result<(), String> {
 strandcut-media::proxy::fn pub fn is_enabled(&self) -> bool {
 strandcut-media::proxy::fn pub fn needs_proxy(width: u32, height: u32) -> bool {
+strandcut-media::proxy::fn pub fn needs_proxy_heavy(
 strandcut-media::proxy::fn pub fn new() -> Self {
 strandcut-media::proxy::fn pub fn of_file(path: &Path) -> std::io::Result<Self> {
 strandcut-media::proxy::fn pub fn proxy_cache_dir_from(
 strandcut-media::proxy::fn pub fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
+strandcut-media::proxy::fn pub fn proxy_dimensions_for(
 strandcut-media::proxy::fn pub fn prune_cache(dir: &Path, cap_bytes: u64, keep: &[PathBuf]) -> u64 {
 strandcut-media::proxy::fn pub fn prune_named_cache(
 strandcut-media::proxy::fn pub fn request(&self, source: &Path, width: u32, height: u32) -> ProxyState {
+strandcut-media::proxy::fn pub fn request_with_hints(
 strandcut-media::proxy::fn pub fn set_enabled(&mut self, enabled: bool) {
 strandcut-media::proxy::fn pub fn states_snapshot(&self) -> Vec<(PathBuf, ProxyState)> {
 strandcut-media::proxy::fn pub fn status_for(&self, source: &Path) -> Option<ProxyState> {

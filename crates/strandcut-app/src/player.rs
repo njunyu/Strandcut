@@ -25,13 +25,13 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use strandcut_media::compose::{
-    apply_effects, composite, mix_into_with_stereo_gain, pan_gains, preview_canvas_dimensions,
-    soft_clip_in_place, Layer,
+    mix_into_with_stereo_gain, pan_gains, preview_canvas_dimensions, soft_clip_in_place,
 };
 use strandcut_media::decode::RgbaFrame;
 use strandcut_media::loudness::{LoudnessMeter, LoudnessReadings};
 use strandcut_media::scheduler::{ForegroundGate, Priority};
 
+use crate::composite_worker::{CompositeLayer, CompositeRequest, CompositeWorker};
 use crate::decode_thread::{DecodeEvent, DecodeThread, QueuedAudio, SegmentRequest};
 use crate::frame_queue::{FrameQueue, FRAME_QUEUE_CAPACITY};
 use crate::playback::{AudioClock, PlaybackClock};
@@ -243,9 +243,6 @@ struct Lane {
     generation: u64,
     frame_queue: FrameQueue<RgbaFrame>,
     last_frame: Option<RgbaFrame>,
-    /// Effect-applied copy of `last_frame`, keyed by its pts so
-    /// a static frame under a blur is not re-blurred every tick.
-    effected_cache: Option<(f64, RgbaFrame)>,
     audio_pending: VecDeque<QueuedAudio>,
     has_audio: Option<bool>,
     ended: bool,
@@ -259,7 +256,6 @@ impl Lane {
             generation: 0,
             frame_queue: FrameQueue::new(FRAME_QUEUE_CAPACITY),
             last_frame: None,
-            effected_cache: None,
             audio_pending: VecDeque::new(),
             has_audio: None,
             ended: false,
@@ -271,7 +267,6 @@ impl Lane {
         self.segment = None;
         self.frame_queue.clear();
         self.last_frame = None;
-        self.effected_cache = None;
         self.audio_pending.clear();
         self.has_audio = None;
         self.ended = false;
@@ -288,6 +283,8 @@ pub struct Player {
     canvas_h: u32,
     lanes: Vec<Lane>,
     generation: u64,
+    compositor: CompositeWorker,
+    composite_generation: u64,
     audio: Option<AudioOutput>,
     pub audio_error: Option<String>,
     /// True when more than MAX_LANES clips were active and lower
@@ -303,6 +300,9 @@ pub struct Player {
     /// waiting for an assigned lane's audio (None = not waiting).
     /// Bounds the wait so a broken lane cannot freeze playback.
     audio_waiting_since: Option<Instant>,
+    /// Lane indices that produced the last composited frame;
+    /// a change (segment start/end/gap) forces one recomposite.
+    last_active: Vec<usize>,
     /// Peak levels (L, R) of the most recently mixed bus
     /// block, for the timeline meters (adaptation #14).
     /// `None` until a block is mixed (no device / not
@@ -366,6 +366,8 @@ impl Player {
             canvas_h,
             lanes: (0..MAX_LANES).map(|_| Lane::with_gate(&gate)).collect(),
             generation: 0,
+            compositor: CompositeWorker::new(),
+            composite_generation: 0,
             audio,
             audio_error,
             over_lane_limit: false,
@@ -376,6 +378,7 @@ impl Player {
             position_secs: 0.0,
             audio_queued_until: 0.0,
             audio_waiting_since: None,
+            last_active: Vec::new(),
             last_levels: None,
             track_levels: std::collections::HashMap::new(),
             loudness,
@@ -428,6 +431,8 @@ impl Player {
             lane.reset(generation);
         }
         self.over_lane_limit = false;
+        self.last_active.clear();
+        self.composite_generation += 1;
     }
 
     pub fn play_from(&mut self, timeline_secs: f64, now: Instant) -> Result<(), String> {
@@ -507,7 +512,11 @@ impl Player {
         self.drain_lanes(position)?;
         self.fill_audio(position, now);
 
-        // Composite if any lane has a newly-due frame.
+        // Composite only when a lane has a newly-due frame or
+        // the active layer set changed (segment start/end/gap).
+        // At 50fps a frame arrives every 20ms, so compositing on
+        // every 50ms tick used to redo ~2MB of RGBA work for the
+        // same frame and starved the GUI thread.
         let mut dirty = false;
         for lane in &mut self.lanes {
             if let Some(queued) = lane.frame_queue.take_due(position, lane.generation) {
@@ -515,25 +524,31 @@ impl Player {
                 dirty = true;
             }
         }
-        // Also composite when a segment ended/started since the
-        // last frame (active set is position-derived; a cheap
-        // proxy: composite every tick while playing — preview
-        // canvas is ≤960 wide and ticks are 50ms).
-        let frame = if dirty || self.any_active(position) {
-            Some(self.composite_at(position))
-        } else {
-            None
-        };
+        let active: Vec<usize> = self
+            .lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(lane_index, lane)| {
+                let index = lane.segment?;
+                let segment = &self.segments[index];
+                (lane.last_frame.is_some()
+                    && position >= segment.start_secs
+                    && position < segment.render_end_secs())
+                .then_some(lane_index)
+            })
+            .collect();
+        let active_changed = active != self.last_active;
+        if dirty || active_changed {
+            self.last_active = active;
+            self.submit_composite(position);
+        }
+        let frame = self.take_composite();
         Ok((position, frame, false))
     }
 
-    fn any_active(&self, position: f64) -> bool {
-        self.segments
-            .iter()
-            .any(|s| position >= s.start_secs && position < s.render_end_secs())
-    }
-
-    fn composite_at(&mut self, position: f64) -> RgbaFrame {
+    /// Hand owned layer frames to the compositing worker; the GUI
+    /// thread never runs the 960x540 pixel loop or effect chains.
+    fn submit_composite(&mut self, position: f64) {
         // Bottom-to-top: highest track_index first; on the same
         // track the outgoing transition ghost (earlier start)
         // renders below the incoming clip.
@@ -555,58 +570,39 @@ impl Player {
                 segment.start_secs.to_bits(),
             )
         });
-        // Apply effect chains (cached per frame pts) and build
-        // layers with evaluated keyframe properties and
-        // transition weights. Owned frames live in `owned` so
-        // layers can borrow them.
-        let mut owned: Vec<RgbaFrame> = Vec::new();
-        let mut layer_specs: Vec<(usize, strandcut_core::EvaluatedProps, f64)> = Vec::new();
-        for &lane_index in &active {
-            let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
-            let evaluated = segment.clip.evaluated_at(position);
-            let weight = segment.transition_weight_at(position);
-            layer_specs.push((lane_index, evaluated, weight));
-        }
-        for &(lane_index, _, _) in &layer_specs {
-            let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
-            let lane = &mut self.lanes[lane_index];
-            let frame = lane.last_frame.as_ref().unwrap();
-            if segment.clip.p1.effects.iter().any(|e| e.is_active()) {
-                let stale = lane
-                    .effected_cache
-                    .as_ref()
-                    .map(|(pts, _)| *pts != frame.pts_secs)
-                    .unwrap_or(true);
-                if stale {
-                    let effected = match apply_effects(frame, &segment.clip.p1.effects) {
-                        Ok(effected) => effected.into_owned(),
-                        Err(message) => {
-                            // Explicit, not silent: GUI status
-                            // bar shows it; frame stays visible
-                            // un-effected instead of blanking.
-                            self.effect_error = Some(message);
-                            frame.clone()
-                        }
-                    };
-                    lane.effected_cache = Some((frame.pts_secs, effected));
+        let layers: Vec<CompositeLayer> = active
+            .into_iter()
+            .map(|lane_index| {
+                let segment = &self.segments[self.lanes[lane_index].segment.unwrap()];
+                CompositeLayer {
+                    frame: self.lanes[lane_index].last_frame.as_ref().unwrap().clone(),
+                    evaluated: segment.clip.evaluated_at(position),
+                    weight: segment.transition_weight_at(position),
+                    effects: segment.clip.p1.effects.clone(),
                 }
-                owned.push(lane.effected_cache.as_ref().unwrap().1.clone());
-            } else {
-                owned.push(frame.clone());
-            }
-        }
-        let layers: Vec<Layer<'_>> = layer_specs
-            .iter()
-            .zip(&owned)
-            .map(|((_, evaluated, weight), frame)| Layer {
-                frame,
-                opacity: evaluated.opacity * weight,
-                scale: evaluated.scale,
-                offset_x: evaluated.offset_x,
-                offset_y: evaluated.offset_y,
             })
             .collect();
-        composite(self.canvas_w, self.canvas_h, &layers)
+        self.compositor.submit(CompositeRequest {
+            generation: self.composite_generation,
+            canvas_w: self.canvas_w,
+            canvas_h: self.canvas_h,
+            layers,
+        });
+    }
+
+    /// Take the newest finished composite for the current
+    /// generation (older results after a seek are discarded).
+    fn take_composite(&mut self) -> Option<RgbaFrame> {
+        let mut frame = None;
+        while let Some(result) = self.compositor.take_result() {
+            if result.generation == self.composite_generation {
+                if let Some(message) = result.effect_error {
+                    self.effect_error = Some(message);
+                }
+                frame = Some(result.frame);
+            }
+        }
+        frame
     }
 
     /// Assign segments overlapping [position, position+lookahead]
@@ -870,6 +866,17 @@ fn mix_lane_audio(
 ) -> (f32, f32) {
     let channels = channels as usize;
     let mut peaks = (0.0f32, 0.0f32);
+    // Fast path: when neither volume keyframes nor transitions are
+    // active, gain is constant across the whole mix block — no
+    // per-frame keyframe evaluation at all.
+    let static_gain = if segment.clip.p1.keyframes.volume.is_empty()
+        && segment.transition_in.is_none()
+        && segment.transition_out.is_none()
+    {
+        Some(segment.clip.p1.volume * segment.gain)
+    } else {
+        None
+    };
     while let Some(queued) = lane.audio_pending.front() {
         let chunk_start = queued.timeline_start_secs;
         let chunk_end = chunk_start + queued.chunk.duration_secs();
@@ -890,14 +897,16 @@ fn mix_lane_audio(
             let src = &samples
                 [src_offset * channels..((src_offset + frames) * channels).min(samples.len())];
             // Keyframed volume x transition weight x track
-            // mixer gain, panned per side, per sample frame
+            // mixer gain, panned per side, once per audio frame
             // (dst frame 0 = timeline `start`).
             let (pan_left, pan_right) = pan_gains(segment.pan);
             mix_into_with_stereo_gain(bus, src, dst_offset * channels, channels, |frame| {
-                let t = start + frame as f64 / rate as f64;
-                let gain = segment.clip.evaluated_at(t).volume
-                    * segment.transition_audio_weight_at(t)
-                    * segment.gain;
+                let gain = static_gain.unwrap_or_else(|| {
+                    let t = start + frame as f64 / rate as f64;
+                    segment.clip.evaluated_at(t).volume
+                        * segment.transition_audio_weight_at(t)
+                        * segment.gain
+                });
                 (gain * pan_left, gain * pan_right)
             });
             // Contribution peaks for the mixer strip meter

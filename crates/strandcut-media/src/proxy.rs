@@ -49,11 +49,45 @@ pub fn needs_proxy(width: u32, height: u32) -> bool {
     width.max(height) > PROXY_THRESHOLD_LONG_EDGE
 }
 
+/// Bitrate above this warrants a proxy even at/below full HD
+/// (e.g. 50 Mbps 1080p50 camera footage is heavier than many 4K30
+/// files).
+pub const PROXY_BITRATE_THRESHOLD_BPS: u64 = 20_000_000;
+/// Frame rate above this warrants a proxy even at/below full HD.
+pub const PROXY_FPS_THRESHOLD: f64 = 30.0;
+
+/// Full-HD or lighter sources can still be too heavy for real-time
+/// software preview when bitrate or frame rate is high.
+pub fn needs_proxy_heavy(
+    width: u32,
+    height: u32,
+    bitrate_bps: Option<u64>,
+    fps: Option<f64>,
+) -> bool {
+    if width == 0 || height == 0 {
+        return false;
+    }
+    needs_proxy(width, height)
+        || bitrate_bps.is_some_and(|bps| bps > PROXY_BITRATE_THRESHOLD_BPS)
+        || fps.is_some_and(|fps| fps > PROXY_FPS_THRESHOLD)
+}
+
 /// Proxy dimensions for a source: quarter size, long edge at
 /// least [`PROXY_MIN_LONG_EDGE`], never upscale, even dimensions
 /// (H.264 yuv420p). `None` when no proxy is needed.
 pub fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
-    if width == 0 || height == 0 || !needs_proxy(width, height) {
+    proxy_dimensions_for(width, height, None, None)
+}
+
+/// [`proxy_dimensions`] with bitrate/frame-rate overload for
+/// high-bitrate full-HD sources.
+pub fn proxy_dimensions_for(
+    width: u32,
+    height: u32,
+    bitrate_bps: Option<u64>,
+    fps: Option<f64>,
+) -> Option<(u32, u32)> {
+    if width == 0 || height == 0 || !needs_proxy_heavy(width, height, bitrate_bps, fps) {
         return None;
     }
     let long = width.max(height) as f64;
@@ -412,10 +446,23 @@ impl ProxyManager {
     /// not retried implicitly (avoid a failing-ffmpeg loop every
     /// tick); call [`ProxyManager::forget`] to allow a retry.
     pub fn request(&self, source: &Path, width: u32, height: u32) -> ProxyState {
+        self.request_with_hints(source, width, height, None, None)
+    }
+
+    /// Like [`Self::request`], with bitrate (bps) and frame-rate
+    /// hints so high-bitrate full-HD footage also gets a proxy.
+    pub fn request_with_hints(
+        &self,
+        source: &Path,
+        width: u32,
+        height: u32,
+        bitrate_bps: Option<u64>,
+        fps: Option<f64>,
+    ) -> ProxyState {
         if !self.enabled {
             return ProxyState::Disabled;
         }
-        let Some((proxy_w, proxy_h)) = proxy_dimensions(width, height) else {
+        let Some((proxy_w, proxy_h)) = proxy_dimensions_for(width, height, bitrate_bps, fps) else {
             return ProxyState::NotNeeded;
         };
         let key = source.to_path_buf();
@@ -609,6 +656,15 @@ mod tests {
         assert!(!needs_proxy(1920, 1080));
         assert_eq!(proxy_dimensions(1920, 1080), None);
         assert_eq!(proxy_dimensions(1280, 720), None);
+        // High-bitrate / high-fps FHD: proxy even at 1920x1080.
+        assert!(needs_proxy_heavy(1920, 1080, Some(50_000_000), Some(50.0)));
+        assert_eq!(
+            proxy_dimensions_for(1920, 1080, Some(50_000_000), Some(50.0)),
+            Some((960, 540))
+        );
+        assert!(needs_proxy_heavy(1920, 1080, None, Some(60.0)));
+        assert!(needs_proxy_heavy(1920, 1080, Some(25_000_000), None));
+        assert!(!needs_proxy_heavy(1920, 1080, Some(10_000_000), Some(30.0)));
         // 4K: quarter size, long edge 960.
         assert_eq!(proxy_dimensions(3840, 2160), Some((960, 540)));
         // Vertical 4K: long edge is height.

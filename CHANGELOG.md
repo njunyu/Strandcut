@@ -35,6 +35,17 @@
   新增回归测试 `fill_cpal_output_converts_samples_and_counts_underrun`
   与 `playback_delivers_real_audio_without_starvation`。
 
+- **50Mbps/50fps MOV 播放卡顿、拖动窗口与点击失效**：debug 下原片解码
+  仅 49.5fps 且 GUI 线程每 tick 白做合成 + 每采样关键帧求值 + 音频混音
+  阻塞输入，50ms 定时器长期超载，Win32 模态移动/缩放循环又与定时器
+  抢同一线程。修复（P1-1..5）：仅在 `dirty` 或活跃集变化时提交合成；
+  音频混音按音频帧计算增益并线性过渡（消除每采样 `evaluated_at`）；
+  预览合成与效果链移入 `composite_worker` 后台线程（GUI 仅非阻塞取
+  最新成品帧，带 generation 过滤与不阻塞的 drop 关闭）；代理判定加入
+  码率（>20Mbps）与帧率（>30fps）重载条件，使 1080p50 也生成
+  960×540 代理；窗口原生拖动/缩放期间 `native_move_active` 告知 50ms
+  tick 跳过负载。新增 `composite_worker` 与音频混音回归测试。
+
 - 可诊断性（批 1）：libav 播放致命解码错误现在同时显示在监视器
   画面上（不只状态栏）；默认构建开始播放时明确提示"播放无音频，
   音频需 libav 构建"（双语，Key::DefaultBuildNoAudio）；FFmpeg/

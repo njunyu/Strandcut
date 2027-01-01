@@ -117,6 +117,12 @@ pub(crate) fn tick(window: &MainWindow, state: &Shared) {
     // is showing, so leaving Settings mid-check cannot
     // strand the result.
     poll_update_check(window, &mut st);
+    // Win32's modal move/size loop owns the GUI thread during a
+    // native window drag: skip the 50ms playback/refresh load so
+    // dragging stays responsive and clicks are not queued behind it.
+    if crate::ui_window::native_move_active() {
+        return;
+    }
     if st.page == 0 {
         // Home page: cover extractions stream in; no
         // playback/preview/autosave against the placeholder.

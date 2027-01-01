@@ -1,6 +1,16 @@
 //! Split from main.rs (engineering batch A): ui_window domain.
 use super::*;
 
+/// True while Win32's modal move/size loop owns the GUI thread.
+/// The 50ms playback tick checks this and stays out of the way so
+/// dragging the borderless window never fights with decoding or
+/// compositing for the same thread.
+static NATIVE_MOVE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn native_move_active() -> bool {
+    NATIVE_MOVE_ACTIVE.load(Ordering::Relaxed)
+}
+
 /// Tint the native window caption to the app window
 /// background (#191919, Theme.bg-window) so the title bar
 /// and the in-app top bar read as one surface (Windows 11
@@ -71,8 +81,10 @@ pub(crate) fn drag_window(window: &MainWindow) {
             }
             const WM_NCLBUTTONDOWN: u32 = 0x00A1;
             const HTCAPTION: usize = 2;
+            NATIVE_MOVE_ACTIVE.store(true, Ordering::Relaxed);
             ReleaseCapture();
             SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            NATIVE_MOVE_ACTIVE.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -106,8 +118,10 @@ pub(crate) fn resize_window(window: &MainWindow, edge: i32) {
                 ) -> isize;
             }
             const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+            NATIVE_MOVE_ACTIVE.store(true, Ordering::Relaxed);
             ReleaseCapture();
             SendMessageW(hwnd, WM_NCLBUTTONDOWN, ht, 0);
+            NATIVE_MOVE_ACTIVE.store(false, Ordering::Relaxed);
         }
     }
 }

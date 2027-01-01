@@ -35,3 +35,7 @@ pub mod decode_thread;
 /// via ffmpeg subprocess extraction and has no audio.
 #[cfg(feature = "libav")]
 pub mod player;
+
+/// Off-thread preview compositing for the libav player.
+#[cfg(feature = "libav")]
+pub mod composite_worker;

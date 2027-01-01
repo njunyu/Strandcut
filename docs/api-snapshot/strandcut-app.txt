@@ -36,6 +36,13 @@ strandcut-app::autosave::fn pub fn write_journal_meta(
 strandcut-app::autosave::fn pub fn write_journal_snapshot(
 strandcut-app::autosave::fn pub fn write_recovery(project: &Project, recovery_path: &Path) -> Result<(), String> {
 strandcut-app::autosave::struct AutosaveWorker
+strandcut-app::composite_worker::fn pub fn new() -> Self {
+strandcut-app::composite_worker::fn pub fn submit(&self, request: CompositeRequest) -> bool {
+strandcut-app::composite_worker::fn pub fn take_result(&self) -> Option<CompositeResult> {
+strandcut-app::composite_worker::struct CompositeLayer
+strandcut-app::composite_worker::struct CompositeRequest
+strandcut-app::composite_worker::struct CompositeResult
+strandcut-app::composite_worker::struct CompositeWorker
 strandcut-app::decode_thread::enum DecodeEvent
 strandcut-app::decode_thread::fn pub fn drain(&self) {
 strandcut-app::decode_thread::fn pub fn pause(&self) {
@@ -186,6 +193,7 @@ strandcut-app::layout::fn pub fn workspace_shows_source(_workspace: usize) -> bo
 strandcut-app::layout::struct LayoutState
 strandcut-app::layout::struct WorkspaceLayout
 strandcut-app::mod autosave
+strandcut-app::mod composite_worker
 strandcut-app::mod decode_thread
 strandcut-app::mod drag
 strandcut-app::mod effect_browser

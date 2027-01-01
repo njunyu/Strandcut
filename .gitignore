@@ -22,3 +22,6 @@
 /.bootstrap/
 /.ci-rerun
 /.strandcut-write-test
+
+# Local AI review/coverage scratch checkout (not project source)
+/.ai-cov/

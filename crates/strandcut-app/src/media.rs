@@ -7,9 +7,27 @@ use super::*;
 pub(crate) fn request_proxies(st: &mut AppState) {
     for (_, path, width, height) in st.session.media_items() {
         if let (Some(width), Some(height)) = (width, height) {
-            st.proxies.request(&path, width, height);
+            let (bitrate_bps, fps) = heavy_proxy_hints(&path);
+            st.proxies
+                .request_with_hints(&path, width, height, bitrate_bps, fps);
         }
     }
+}
+
+/// Probe bitrate (bps from file size / duration) and frame rate so
+/// high-bitrate full-HD camera footage (e.g. 50 Mbps 1080p50 MOV)
+/// gets a proxy too, not only >1920px sources.
+fn heavy_proxy_hints(path: &Path) -> (Option<u64>, Option<f64>) {
+    let Ok(info) = strandcut_media::probe_file(path) else {
+        return (None, None);
+    };
+    let duration = info.duration_secs.filter(|d| *d > 0.0);
+    let bitrate_bps = duration.and_then(|duration| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| ((meta.len() as f64 * 8.0) / duration) as u64)
+    });
+    (bitrate_bps, info.fps)
 }
 
 /// One-line proxy summary; also the transition-detection key.
