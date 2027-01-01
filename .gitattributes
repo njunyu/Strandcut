@@ -1,0 +1,11 @@
+# Line endings: repo text is LF everywhere (generated-file
+# guards compare bytes; CRLF rewrites break them).
+* text=auto eol=lf
+
+# Binaries
+*.png binary
+*.jpg binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.ttf binary
