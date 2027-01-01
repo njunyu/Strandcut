@@ -249,13 +249,24 @@ jobs:
       - name: Commit regenerated baselines
         if: inputs.update_visual_baseline == true
         run: |
+          # The comparison decodes each baseline to a temp *.png
+          # beside the canonical *.png.b64 (scripts/visual-regression.sh
+          # decode step); commit only the .b64 baselines.
+          rm -f docs/visual-baseline/*.png
           git config user.name "strandcut-ci-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/visual-baseline
+          git add 'docs/visual-baseline/*.b64'
           if git diff --cached --quiet; then
             echo "baselines unchanged; nothing to commit"
-          else
-            git commit -m "chore: 重录应用视觉基线（组件工程 2.0 后） [skip ci]"
+            exit 0
+          fi
+          git commit -m "chore: 重录应用视觉基线 [skip ci]"
+          # Other commits may have landed while this run was in
+          # progress; rebase onto the latest main before pushing
+          # (retry once if main moved again during the rebase push).
+          git pull --rebase origin main
+          if ! git push; then
+            git pull --rebase origin main
             git push
           fi
       - name: Upload visual shots

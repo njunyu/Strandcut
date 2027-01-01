@@ -10,6 +10,17 @@
 #     creation and callback registration. Verified by the Xvfb
 #     screenshot pass + visual regression, not unit tests. All
 #     testable logic lives in session/drag/geometry/i18n/etc.
+#   - Engineering batch A/B (巨石拆分) moved the same main.rs GUI
+#     binding domains into modules — same nature, same exclusion:
+#     crates/strandcut-app/src/wiring/ (per-pane callback wiring)
+#     and the root-level domain files settings_ui.rs, refresh_view.rs,
+#     pointer.rs, color_audio.rs, editor.rs, ai_panel.rs, media.rs,
+#     commands.rs, panels.rs, preview_view.rs, transport.rs,
+#     workspace.rs, ui_window.rs. These register Slint callbacks /
+#     read UI properties and are exercised by the visual-regression
+#     pass instead of headless tests. Tighten later by driving the
+#     headless test harness against these domains and shrinking the
+#     list (see docs/component-engineering.md).
 #   - crates/strandcut-cli/src/main.rs — thin binary shim delegating
 #     to strandcut_cli::main_entry (the logic is in lib.rs, tested).
 #   - Slint-generated code — not present in the report (build dir).
@@ -39,6 +50,6 @@ if [ "${STRANDCUT_COVERAGE_LIBAV:-0}" = "1" ]; then
 fi
 
 cargo llvm-cov --workspace "${FEATURES[@]}" \
-  --ignore-filename-regex 'crates/strandcut-(app|cli)/src/main\.rs' \
+  --ignore-filename-regex 'crates/strandcut-(app|cli)/src/main\.rs|crates/strandcut-app/src/wiring/|crates/strandcut-app/src/(settings_ui|refresh_view|pointer|color_audio|editor|ai_panel|media|commands|panels|preview_view|transport|workspace|ui_window)\.rs' \
   --summary-only --fail-under-lines "$FLOOR"
 echo "coverage gate passed (floor ${FLOOR}%, target 95%)"
