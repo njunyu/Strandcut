@@ -11,6 +11,17 @@
 
 ## [Unreleased] - 2027-01-01
 
+### 修复（Fixed）
+
+- **PCM 音频的 mov 黑屏无声**（尼康/单反 DSC_*.MOV 等）：这类流
+  不带声道布局掩码（UNSPEC order），libav 解码线程在创建 swr
+  重采样器时于 ffmpeg 绑定内部 panic（`mask().unwrap()`），随后
+  swr 又以 `AVERROR_INPUT_CHANGED` 拒帧——解码线程崩溃导致监视器
+  黑屏无声。修复：布局无掩码时回退标准布局并规范化帧布局标记；
+  新增回归测试 `libav_decodes_mov_with_unmasked_pcm_audio`（合成
+  pcm_s16le mov 全程解码）。实测 46.6s/2331 帧 1080p50 素材完整
+  解码，音频块正常产出。
+
 ### 新增（Added）
 
 - 组件工程 2.0（docs/component-engineering-plan.md，执行记录

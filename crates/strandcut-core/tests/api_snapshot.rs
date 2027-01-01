@@ -280,7 +280,7 @@ fn owner_at(lines: &[String], idx: usize) -> Option<String> {
     None
 }
 
-fn render(crate_name: &str, items: &[Item]) -> String {
+fn render(_crate_name: &str, items: &[Item]) -> String {
     let mut lines: Vec<String> = items
         .iter()
         .map(|it| match &it.signature {
@@ -308,6 +308,9 @@ fn update_or_check(update: bool) -> Vec<String> {
         }
         match fs::read_to_string(&snap_path) {
             Ok(existing) => {
+                // Normalize line endings so a CRLF checkout (git
+                // autocrlf on Windows) does not read as a diff.
+                let existing = existing.replace("\r\n", "\n");
                 if existing != rendered {
                     // show a short diff preview to make triage fast
                     let old: Vec<&str> = existing.lines().collect();

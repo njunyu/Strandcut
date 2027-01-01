@@ -593,6 +593,17 @@ mod libav {
                                 frame.ch_layout().channels().clamp(1, u16::MAX as u32) as u16;
                         }
                         if self.want_audio {
+                            let mut frame = frame;
+                            if frame.ch_layout().mask().is_none() {
+                                // PCM-in-mov frames report UNSPEC
+                                // order; swr rejects the mismatch in
+                                // resampler.run (AVERROR_INPUT_CHANGED).
+                                // Stamp the canonical layout that
+                                // resample_chunk configured.
+                                frame.set_ch_layout(ff::ChannelLayout::default_for_channels(
+                                    frame.ch_layout().channels().max(1),
+                                ));
+                            }
                             if let Some(chunk) =
                                 resample_chunk(audio, &frame, pts, out_rate, out_channels)?
                             {
@@ -744,10 +755,23 @@ mod libav {
             out_channels,
         );
         if audio.resample_key != Some(key) {
-            let src_layout = if frame_channels > 0 {
-                frame.ch_layout().clone()
-            } else {
-                ff::ChannelLayout::default_for_channels(src_channels as u32)
+            // PCM streams inside mov (Nikon/DSLR recordings) usually
+            // carry no channel-layout mask (order UNSPEC); swr needs
+            // a native mask layout, and the binding panics on
+            // `mask().unwrap()` when fed one without it. Any layout
+            // lacking a mask falls back to the canonical layout for
+            // that channel count.
+            let src_layout = {
+                let candidate = if frame_channels > 0 {
+                    frame.ch_layout().clone()
+                } else {
+                    ff::ChannelLayout::default_for_channels(src_channels as u32)
+                };
+                if candidate.mask().is_none() {
+                    ff::ChannelLayout::default_for_channels(src_channels as u32)
+                } else {
+                    candidate
+                }
             };
             let dst_layout = ff::ChannelLayout::default_for_channels(out_channels as u32);
             let resampler = ff::software::resampling::Context::get2(
@@ -920,6 +944,72 @@ mod libav_tests {
             .status()
             .ok()?;
         status.success().then_some(path)
+    }
+
+    /// Nikon/DSLR-style mov: H.264 video + **uncompressed PCM audio**
+    /// (`pcm_s16le`). Such streams carry no channel-layout mask
+    /// (order UNSPEC) and previously panicked the decoder inside the
+    /// ffmpeg binding (`mask().unwrap()` in swr context creation) —
+    /// the user-visible symptom was a black, silent monitor.
+    fn make_pcm_audio_mov() -> Option<PathBuf> {
+        if !ffmpeg_available() {
+            return None;
+        }
+        let path = temp_media("pcm-mov").with_extension("mov");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=30:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "pcm_s16le",
+                "-ar",
+                "48000",
+                "-shortest",
+            ])
+            .arg(&path)
+            .status()
+            .ok()?;
+        status.success().then_some(path)
+    }
+
+    #[test]
+    fn libav_decodes_mov_with_unmasked_pcm_audio() {
+        let Some(path) = make_pcm_audio_mov() else {
+            return;
+        };
+        let mut decoder = LibavDecoder::open(&path).expect("open pcm-audio mov");
+        assert!(decoder.has_video() && decoder.has_audio());
+        // Video frames decode (this alone panicked before the fix).
+        let frame = decoder.frame_at(0.0).expect("decode frame");
+        assert!(frame.is_some(), "expected a frame at t=0");
+        // Audio chunks decode without panicking and carry samples.
+        decoder.set_audio_output(48_000, 2);
+        let mut saw_audio = false;
+        for _ in 0..64 {
+            match decoder.next_audio_chunk() {
+                Ok(Some(chunk)) if !chunk.samples.is_empty() => {
+                    saw_audio = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(e) => panic!("audio decode failed: {e}"),
+            }
+        }
+        assert!(saw_audio, "expected at least one non-empty audio chunk");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

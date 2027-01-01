@@ -299,9 +299,11 @@ fn canvas_and_export_settings_flow() {
     let matched = session.match_canvas_to_first_media().unwrap();
     assert_eq!(matched, (320, 240, 25.0));
     assert_eq!(session.canvas(), (320, 240, 25.0));
-    // Canvas change is undoable.
+    // Canvas change is undoable. Undo restores the pre-match
+    // canvas, which the first-clip auto-match already sized to
+    // the source (320x240, keeping the default 30 fps).
     assert!(session.undo().unwrap());
-    assert_eq!(session.canvas(), (1920, 1080, 30.0));
+    assert_eq!(session.canvas(), (320, 240, 30.0));
 
     // 720p source on a 4K canvas, exported at the 1080 tier.
     let source = dir.join("source720.mp4");
