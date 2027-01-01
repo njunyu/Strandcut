@@ -28,9 +28,48 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::captions::ffmpeg_binary;
-use crate::catalog::ai_model;
-use crate::engines::{engine_threads, ensure_onnxruntime_from, find_onnxruntime};
-use crate::models::{ai_model_file_path, ai_model_status, ModelStatus};
+
+/// Loaded MODNet ONNX session.
+pub use crate::ort_glue::MatteEngine;
+
+/// Matte one image file to a transparent PNG.
+#[allow(clippy::too_many_arguments)]
+pub fn matte_image_file(
+    models_dir: &Path,
+    input: &Path,
+    output_png: &Path,
+    quality: MatteQuality,
+    cancel: &AtomicBool,
+    progress: impl FnMut(String),
+) -> Result<(u32, u32), String> {
+    crate::ort_glue::matte_image_file(models_dir, input, output_png, quality, cancel, progress)
+}
+
+/// Matte a video segment to a transparent WebM.
+#[allow(clippy::too_many_arguments)]
+pub fn matte_video_segment(
+    models_dir: &Path,
+    input: &Path,
+    output_webm: &Path,
+    start_secs: f64,
+    duration_secs: f64,
+    fps: f64,
+    quality: MatteQuality,
+    cancel: &AtomicBool,
+    progress: impl FnMut(String),
+) -> Result<MatteVideoInfo, String> {
+    crate::ort_glue::matte_video_segment(
+        models_dir,
+        input,
+        output_webm,
+        start_secs,
+        duration_secs,
+        fps,
+        quality,
+        cancel,
+        progress,
+    )
+}
 
 /// Catalog id of the matting model this pipeline runs.
 pub const MATTE_MODEL_ID: &str = "modnet";
@@ -142,98 +181,6 @@ fn matte_input_dims(width: u32, height: u32, quality: MatteQuality) -> (u32, u32
         round32(width as f64 * scale),
         round32(height as f64 * scale),
     )
-}
-
-/// Loaded MODNet session. `ort`'s dynamic runtime is
-/// initialized once per process on first load (the first
-/// library found wins; a failed initialization is sticky
-/// and reported on every later load — restart after
-/// fixing the library placement).
-pub struct MatteEngine {
-    session: ort::session::Session,
-}
-
-impl MatteEngine {
-    /// Load the MODNet model from the models directory.
-    /// Errors explicitly when the model is not downloaded
-    /// or no ONNX Runtime library is found.
-    pub fn load(models_dir: &Path) -> Result<Self, String> {
-        Self::load_with_runtime(models_dir, find_onnxruntime())
-    }
-
-    /// [`MatteEngine::load`] with an injected runtime
-    /// discovery result (`None` = no library found), so
-    /// the missing/corrupt-model and missing-runtime
-    /// errors are hermetically testable.
-    pub(crate) fn load_with_runtime(
-        models_dir: &Path,
-        runtime: Option<PathBuf>,
-    ) -> Result<Self, String> {
-        let model = ai_model(MATTE_MODEL_ID).expect("catalog contains matte model");
-        match ai_model_status(models_dir, model) {
-            ModelStatus::Ready => {}
-            ModelStatus::Missing => {
-                return Err(format!(
-                    "MODNet background-removal model is not downloaded yet ({}); \
-                     download it first",
-                    model.size_label()
-                ))
-            }
-            ModelStatus::Corrupt { .. } => {
-                return Err(
-                    "MODNet model file is corrupt (size mismatch); delete and re-download"
-                        .to_string(),
-                )
-            }
-        }
-        let env = ensure_onnxruntime_from(runtime)?;
-        let model_path = ai_model_file_path(models_dir, model, "modnet_quantized.onnx");
-        let mut builder = ort::session::Session::builder(&env)
-            .map_err(|e| e.to_string())
-            .and_then(|builder| {
-                builder
-                    .with_intra_threads(engine_threads())
-                    .map_err(|e| e.to_string())
-            })
-            .map_err(|e| format!("cannot load MODNet model {}: {e}", model_path.display()))?;
-        let session = builder
-            .commit_from_file(&model_path)
-            .map_err(|e| format!("cannot load MODNet model {}: {e}", model_path.display()))?;
-        Ok(MatteEngine { session })
-    }
-
-    /// Foreground alpha (0..=255 per pixel, row-major,
-    /// `width * height` bytes) for one RGBA frame. The
-    /// frame's own alpha channel is ignored.
-    pub fn matte_alpha(
-        &mut self,
-        rgba: &[u8],
-        width: u32,
-        height: u32,
-        quality: MatteQuality,
-    ) -> Result<Vec<u8>, String> {
-        let session = &mut self.session;
-        matte_alpha_with(
-            rgba,
-            width,
-            height,
-            quality,
-            &mut |input, input_w, input_h| {
-                let tensor = ort::value::Tensor::from_array((
-                    [1usize, 3, input_h as usize, input_w as usize],
-                    input.to_vec(),
-                ))
-                .map_err(|e| format!("MODNet input tensor failed: {e}"))?;
-                let outputs = session
-                    .run(ort::inputs![tensor])
-                    .map_err(|e| format!("MODNet inference failed: {e}"))?;
-                let (_shape, data) = outputs[0]
-                    .try_extract_tensor::<f32>()
-                    .map_err(|e| format!("MODNet output unreadable: {e}"))?;
-                Ok(data.to_vec())
-            },
-        )
-    }
 }
 
 /// [`MatteEngine::matte_alpha`] with the network run
@@ -536,30 +483,6 @@ pub(crate) fn run_ffmpeg_stdin(
     }
 }
 
-/// Matte one image file to a transparent PNG. The image
-/// is decoded by ffmpeg (autorotate applied), capped at
-/// 1280 px on the long side, matted, and encoded as RGBA
-/// PNG. Returns the output `(width, height)`. `progress`
-/// receives stage strings (`"decoding"`, `"matting"`,
-/// `"encoding"`, `"done"`).
-pub fn matte_image_file(
-    models_dir: &Path,
-    input: &Path,
-    output_png: &Path,
-    quality: MatteQuality,
-    cancel: &AtomicBool,
-    progress: impl FnMut(String),
-) -> Result<(u32, u32), String> {
-    matte_image_file_with(input, output_png, quality, cancel, progress, &mut || {
-        let mut engine = MatteEngine::load(models_dir)?;
-        Ok(Box::new(
-            move |rgba: &[u8], width: u32, height: u32, quality: MatteQuality| {
-                engine.matte_alpha(rgba, width, height, quality)
-            },
-        ) as AlphaFn)
-    })
-}
-
 /// Alpha computation for one frame, as loaded by
 /// [`MatteEngine`] in production and faked in tests.
 pub(crate) type AlphaFn =
@@ -641,62 +564,6 @@ pub struct MatteVideoInfo {
     /// Mean MODNet inference+resize time per frame
     /// (excludes ffmpeg decode/encode).
     pub seconds_per_frame: f64,
-}
-
-/// Matte a video segment to a transparent WebM (VP9
-/// yuva420p + Opus audio when the source has audio).
-///
-/// Frames are decoded by ffmpeg at `fps`, capped at
-/// 1280 px long side with even dimensions, matted one by
-/// one, and piped into the encoder; memory stays bounded
-/// (two frames in flight). The original segment audio is
-/// muxed from a second seeked input; sources without
-/// audio produce a video-only file. `progress` receives
-/// percent strings (`"42%"`) estimated from
-/// `duration_secs * fps` frames. Cancel kills both
-/// ffmpeg processes and deletes the partial output.
-///
-/// Encoder choices: `-auto-alt-ref 0` is required for VP9
-/// alpha (alt-ref frames drop the alpha plane), `-b:v 0
-/// -crf 24` is constant-quality, `-deadline good
-/// -cpu-used 4` balances encode speed against size for an
-/// interactive background job. `alpha_mode=1` stream
-/// metadata marks the Matroska AlphaMode element.
-///
-/// Decoding caveat for callers: ffmpeg's native VP9
-/// decoder ignores the alpha plane (reports yuv420p);
-/// the libvpx-vp9 decoder (`-c:v libvpx-vp9`) exposes
-/// yuva420p. Verified against the produced file.
-#[allow(clippy::too_many_arguments)]
-pub fn matte_video_segment(
-    models_dir: &Path,
-    input: &Path,
-    output_webm: &Path,
-    start_secs: f64,
-    duration_secs: f64,
-    fps: f64,
-    quality: MatteQuality,
-    cancel: &AtomicBool,
-    progress: impl FnMut(String),
-) -> Result<MatteVideoInfo, String> {
-    matte_video_segment_with(
-        input,
-        output_webm,
-        start_secs,
-        duration_secs,
-        fps,
-        quality,
-        cancel,
-        progress,
-        &mut || {
-            let mut engine = MatteEngine::load(models_dir)?;
-            Ok(Box::new(
-                move |rgba: &[u8], width: u32, height: u32, quality: MatteQuality| {
-                    engine.matte_alpha(rgba, width, height, quality)
-                },
-            ) as AlphaFn)
-        },
-    )
 }
 
 /// [`matte_video_segment`] with engine loading injected

@@ -1,5 +1,6 @@
 //! Tests for upscale (split from upscale.rs to stay under the 1500-line cap).
 use super::*;
+use crate::catalog::ai_model;
 
 use super::*;
 

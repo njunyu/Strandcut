@@ -1,5 +1,6 @@
 //! Tests for matte (moved from inline mod tests, engineering batch A).
 use super::*;
+use crate::catalog::ai_model;
 
 #[test]
 fn quality_tiers() {

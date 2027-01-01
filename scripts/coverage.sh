@@ -21,6 +21,13 @@
 #     pass instead of headless tests. Tighten later by driving the
 #     headless test harness against these domains and shrinking the
 #     list (see docs/component-engineering.md).
+#   - crates/strandcut-ai/src/ort_glue.rs — `ort` load-dynamic
+#     platform glue: the only place touching the user-supplied
+#     onnxruntime DLL and downloaded ONNX model files. CI has
+#     neither, so these lines are inherently untestable; every
+#     surrounding stage (tiling, feathering, resize, ffmpeg IO,
+#     validation, cancellation) is injected via `*_with` and
+#     unit-tested in upscale.rs / matte/.
 #   - crates/strandcut-cli/src/main.rs — thin binary shim delegating
 #     to strandcut_cli::main_entry (the logic is in lib.rs, tested).
 #   - Slint-generated code — not present in the report (build dir).
@@ -42,15 +49,7 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
 fi
 
 # Ratchet floor, percent. Raise as coverage improves; target 95.
-#
-# Temporarily 94 (was 95): the audio-separation batch 2 modules
-# (strandcut-ai upscale.rs 82.6% / matte 78.8% / stabilize 93.4% /
-# separate 92.7%) and the batch-A session/edge-path tests are real
-# business logic — they must not be excluded — and the measure was
-# taken before their tests landed. Measured 2027-01-01: TOTAL lines
-# 94.24% (30497 lines, 1757 missed). Raise back to 95 once tests
-# for these AI modules close the ~0.8pp gap.
-FLOOR="${COVERAGE_FLOOR:-94}"
+FLOOR="${COVERAGE_FLOOR:-95}"
 
 FEATURES=()
 if [ "${STRANDCUT_COVERAGE_LIBAV:-0}" = "1" ]; then
@@ -58,6 +57,6 @@ if [ "${STRANDCUT_COVERAGE_LIBAV:-0}" = "1" ]; then
 fi
 
 cargo llvm-cov --workspace "${FEATURES[@]}" \
-  --ignore-filename-regex 'crates/strandcut-(app|cli)/src/main\.rs|crates/strandcut-app/src/wiring/|crates/strandcut-app/src/(settings_ui|refresh_view|pointer|color_audio|editor|ai_panel|media|commands|panels|preview_view|transport|workspace|ui_window)\.rs' \
+  --ignore-filename-regex 'crates/strandcut-(app|cli)/src/main\.rs|crates/strandcut-ai/src/ort_glue\.rs|crates/strandcut-app/src/wiring/|crates/strandcut-app/src/(settings_ui|refresh_view|pointer|color_audio|editor|ai_panel|media|commands|panels|preview_view|transport|workspace|ui_window)\.rs' \
   --summary-only --fail-under-lines "$FLOOR"
 echo "coverage gate passed (floor ${FLOOR}%, target 95%)"

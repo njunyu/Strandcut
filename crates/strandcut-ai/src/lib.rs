@@ -36,6 +36,7 @@ pub mod engines;
 pub mod matte;
 pub mod models;
 pub mod net;
+mod ort_glue;
 pub mod separate;
 mod sha256;
 pub mod stabilize;
